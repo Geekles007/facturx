@@ -729,6 +729,59 @@ it('purger : sans aucune entreprise en base, rien n’est effacé dans aucun buc
   expect(await lister('factures', `${dossier}/`)).toHaveLength(1);
 });
 
+it('purger ciblée (--entreprise) : seule cette entreprise échue est purgée ; une autre échue, un orphelin et une limite restent', async () => {
+  const cible = await entrepriseGarnie();
+  const autre = await entrepriseGarnie();
+  await echoir(cible);
+  await echoir(autre);
+  const orphelin = `${autre.entrepriseId}/orphelin-cible.pdf`;
+  await deposer('factures', orphelin);
+  const maintenant = new Date(Date.now() + heures(25));
+  const cle = `${nouvelleIp()}|/serveur/auth/sign-in/email`;
+  await systeme(
+    sql(),
+    (q) => q`
+      insert into limites_debit (cle, compte, derniere_requete)
+      values (${cle}, 1, ${maintenant.getTime() - heures(30)})`,
+  );
+  const avantAutre = await etat(autre.entrepriseId);
+
+  const bilan = await purger({ sql: sql(), stockage: stockage() }, maintenant, {
+    entreprise: cible.entrepriseId,
+  });
+  expect(bilan).toEqual({ comptes: 1, orphelins: 0, suspects: 0, echecs: 0 });
+  expect(await etat(cible.entrepriseId)).toEqual(await etatVide());
+  expect(await traces(cible)).toEqual(SANS_TRACE);
+  expect(await etat(autre.entrepriseId)).toEqual(avantAutre);
+  expect(await dateDeSuppression(autre.entrepriseId)).toBeInstanceOf(Date);
+  expect(await stockage().lire('factures', orphelin)).toBeDefined();
+  const limites = await systeme(
+    sql(),
+    (q) => q<{ n: number }[]>`select count(*)::int as n from limites_debit where cle = ${cle}`,
+  );
+  expect(premier(limites).n).toBe(1);
+
+  // La commande refuse un identifiant illisible, sans rien faire.
+  const racine = fileURLToPath(new URL('..', import.meta.url));
+  const refus = spawnSync(
+    process.execPath,
+    [
+      '--experimental-strip-types',
+      '--no-warnings',
+      'src/purger-cli.ts',
+      '--entreprise',
+      'pas-un-id',
+    ],
+    { cwd: racine, encoding: 'utf8', env: { PATH: process.env.PATH } },
+  );
+  expect(refus.status).toBe(2);
+  expect(refus.stdout).toBe('');
+
+  // Une passe complète reprend l'autre.
+  await purger({ sql: sql(), stockage: stockage() }, maintenant);
+  expect(await etat(autre.entrepriseId)).toEqual(await etatVide());
+});
+
 it('purger : une limite de débit de plus d’un jour est effacée (elle ne garde que l’adresse IP), une plus récente reste', async () => {
   const maintenant = new Date(Date.now() + heures(72));
   const ip = nouvelleIp();

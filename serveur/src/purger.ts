@@ -51,6 +51,12 @@
  * l'identifiant de l'utilisateur ou son adresse, et celles dont l'identifiant est son adresse (les
  * greffons de code à usage unique rangent ainsi), ce qui couvre aussi un changement de pratique.
  *
+ * Une passe ciblée (`{ entreprise }`, `purger-cli --entreprise <id>`) ne fait que 1, pour cette seule
+ * entreprise si elle est échue : ni balayage des fichiers, ni limites de débit. Elle sert au compte de test
+ * de la bascule (docs/compte.md, 12.4, 4), qui doit disparaître sans que la passe touche aux comptes
+ * repris de Supabase (un compte échu de la copie y serait purgé, et le contrôle qui suit le compterait
+ * comme un écart).
+ *
  * Une erreur sur une entreprise ne bloque ni les autres ni les orphelins : elle est journalisée (son
  * identifiant, le nom et le code de l'erreur, aucune donnée personnelle), comptée dans `echecs`, et la
  * passe continue ; la commande sort alors en erreur. Ce qui n'a pas pu être fait l'est la nuit suivante.
@@ -291,7 +297,15 @@ async function effacerLimites(sql: Sql, maintenant: Date): Promise<void> {
  * Une passe de purge. `maintenant` ne sert qu'à l'âge des PDF orphelins et des limites de débit (les
  * tests l'avancent plutôt que d'attendre) ; l'échéance des comptes est celle de la base.
  */
-export async function purger(deps: DepsPurge, maintenant = new Date()): Promise<BilanPurge> {
+export async function purger(
+  deps: DepsPurge,
+  maintenant = new Date(),
+  options: { entreprise?: string } = {},
+): Promise<BilanPurge> {
+  const cible = options.entreprise;
+  if (cible !== undefined && !UUID.test(cible)) {
+    throw new Error('purger : identifiant d’entreprise illisible');
+  }
   let echecs = 0;
   let comptes = 0;
   let orphelins = 0;
@@ -303,6 +317,7 @@ export async function purger(deps: DepsPurge, maintenant = new Date()): Promise<
       (q) =>
         q<{ id: string }[]>`
           select id from public.entreprises where ${echue(q)}
+             ${cible === undefined ? q`` : q`and id = ${cible}`}
            order by suppression_demandee_le, id`,
     );
   } catch (e) {
@@ -330,8 +345,11 @@ export async function purger(deps: DepsPurge, maintenant = new Date()): Promise<
     }
   }
 
-  // Après les comptes : les fichiers qu'une passe précédente a laissés partent cette nuit.
   let suspects = 0;
+  // Une passe ciblée s'arrête là : ni balayage, ni limites (voir l'en-tête).
+  if (cible !== undefined) return { comptes, orphelins, suspects, echecs };
+
+  // Après les comptes : les fichiers qu'une passe précédente a laissés partent cette nuit.
   try {
     // Disjoncteur : sans entreprise, la base est vide, mauvaise ou rétablie à zéro ; aucun fichier ne
     // se juge d'après elle.

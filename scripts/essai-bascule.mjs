@@ -7,7 +7,10 @@
  *   node scripts/essai-bascule.mjs parcourir    # confirme, se connecte, émet deux factures, lit, supprime
  *
  * Variables (les secrets se lisent par `read -rs`, jamais en argument) :
- *   ESSAI_ORIGINE  l'origine du site et du serveur (https://facturx.ibird.dev par défaut)
+ *   ESSAI_ORIGINE  l'origine du site et du serveur, obligatoire et sans valeur par défaut :
+ *                  https://facturx.ibird.dev (la production, dite explicitement), ou
+ *                  http://localhost:<port> ou http://127.0.0.1:<port> (la pile locale). Toute autre
+ *                  origine est refusée : le mot de passe ne part que vers l'une d'elles.
  *   ESSAI_EMAIL    l'adresse du compte d'essai, une boîte que l'éditeur lit
  *   ESSAI_MDP      son mot de passe (8 caractères au moins)
  *   ESSAI_LIEN     pour `parcourir` : le lien du bouton de l'e-mail de confirmation, copié sans être suivi
@@ -15,8 +18,8 @@
  * `parcourir` : confirme l'adresse (`/serveur/auth/verifier`, le jeton du fragment), se connecte,
  * émet deux factures (le serveur attribue les numéros : le second doit suivre le premier), relit la
  * liste des factures et chacune, ouvre le PDF de la dernière par son URL signée (un PDF, pas autre
- * chose), demande la suppression du compte, puis se déconnecte. Le compte est ensuite purgé à la main
- * (docs/compte.md, 6, « Supprimer le compte d'essai »). Le premier écart arrête tout : code 1, et la
+ * chose), demande la suppression du compte, puis se déconnecte. Le bilan donne `entrepriseId` : le compte est
+ * ensuite purgé par une passe ciblée (`purger-cli.js --entreprise <id>`, docs/compte.md, 12.4, 4). Le premier écart arrête tout : code 1, et la
  * bascule s'arrête. La sortie ne porte ni mot de passe, ni jeton, ni cookie.
  *
  * Le SDK doit être construit (`pnpm build`) : la facture d'essai passe par `computeTotals`, comme celle
@@ -39,6 +42,24 @@ function variable(nom) {
   const valeur = process.env[nom];
   exiger(valeur, `${nom} manque (read -rs ${nom} && export ${nom})`);
   return valeur;
+}
+
+/** Les origines admises : la production, ou la pile locale (un port explicite). */
+const ORIGINES = [/^https:\/\/facturx\.ibird\.dev$/, /^http:\/\/(localhost|127\.0\.0\.1):\d{1,5}$/];
+
+/** L'origine demandée, refusée si elle n'est pas admise. */
+function origineAdmise() {
+  const brute = process.env.ESSAI_ORIGINE;
+  exiger(
+    brute,
+    'ESSAI_ORIGINE manque : https://facturx.ibird.dev, ou http://localhost:<port> (pas de valeur par défaut)',
+  );
+  const origine = brute.trim().replace(/\/+$/, '');
+  exiger(
+    ORIGINES.some((motif) => motif.test(origine)),
+    `ESSAI_ORIGINE refusée (${origine}) : https://facturx.ibird.dev, http://localhost:<port> ou http://127.0.0.1:<port> seulement`,
+  );
+  return origine;
 }
 
 /** La version des CGU que le Studio enregistre : celle que le compte d'essai accepte. */
@@ -195,7 +216,8 @@ async function parcourir(origine, appeler) {
   bilan.connexion = connexion.statut;
 
   const compte = await appeler('GET', '/serveur/compte');
-  exiger(compte.statut === 200, `compte : ${compte.statut}`);
+  exiger(compte.statut === 200 && compte.json?.entrepriseId, `compte : ${compte.statut}`);
+  bilan.entrepriseId = compte.json.entrepriseId;
 
   const facture = await factureDEssai();
   const numeros = [];
@@ -271,9 +293,9 @@ async function parcourir(origine, appeler) {
 
 async function main() {
   const etape = process.argv[2];
-  const origine = (process.env.ESSAI_ORIGINE ?? 'https://facturx.ibird.dev').replace(/\/+$/, '');
-  const appeler = client(origine);
   try {
+    const origine = origineAdmise();
+    const appeler = client(origine);
     if (etape === 'inscrire') {
       console.log(JSON.stringify(await inscrire(origine, appeler)));
     } else if (etape === 'parcourir') {

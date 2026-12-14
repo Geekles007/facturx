@@ -432,11 +432,29 @@ Dans l'ordre, à l'heure annoncée, en notant l'heure de chaque étape. Jusqu'à
 
 1. **Le compte en maintenance, Supabase fermé aux écritures.** Gestes éprouvés avant sur un projet d'essai (12.1), réouverture comprise (12.6, 1) :
    - **le site** : dans Coolify, l'application du site, retirer les variables de construction `FACTURX_SUPABASE_URL` et `FACTURX_SUPABASE_KEY`, puis redéployer `main` (encore l'ancien code) : le Studio n'offre plus le compte ; le Studio sans compte et le validateur restent ;
-   - **la clé publique du projet**, celle que le site utilisait (`FACTURX_SUPABASE_KEY`), mise hors service : une clé `anon` (ancienne clé, un JWT) par *Project Settings → API Keys → Legacy API keys → Disable legacy API keys* ; une clé `sb_publishable_…` en la supprimant (*API Keys*, menu de la clé, *Delete*). Sans elle, PostgREST, Auth et Storage refusent toute requête d'un navigateur, et les fonctions ne peuvent plus vérifier une session. **Noter laquelle** : le retour arrière la rétablit (12.6) ;
-   - **les fonctions**, en plus : `FACTURX_ORIGINES=https://maintenance.invalid` (`supabase secrets set --env-file <fichier hors du dépôt>`, comme tous les secrets des fonctions) ; un navigateur ne peut plus les appeler (CORS) ;
-   - **la purge de nuit de Supabase**, suspendue pour la fenêtre, dans l'éditeur SQL du projet : `select cron.unschedule('purger-chaque-nuit');` (réponse `true`). Elle effacerait des comptes échus entre l'export et le transfert.
+   - **la clé publique du projet**, celle que le site utilisait (`FACTURX_SUPABASE_KEY`), mise hors service : une clé `anon` (ancienne clé, un JWT) par *Project Settings → API Keys → Legacy API keys → Disable legacy API keys* ; une clé `sb_publishable_…` en la supprimant (*API Keys*, menu de la clé, *Delete*). Sans elle, PostgREST, Auth et Storage refusent les requêtes du Studio. Elle ne suffit pas pour les fonctions : elles tournent avec `verify_jwt = false`, vérifient la session avec la clé de service (`supabase/functions/_shared/contexte.ts`) et écrivent en SQL direct (`SUPABASE_DB_URL`, rôle `postgres`) ; c'est la base en lecture seule, ci-dessous, qui les arrête. **Noter laquelle** : le retour arrière la rétablit (12.6) ;
+   - **les fonctions**, en plus : `FACTURX_ORIGINES=https://maintenance.invalid` (`supabase secrets set --env-file <fichier hors du dépôt>`, comme tous les secrets des fonctions) ; un navigateur ne peut plus les appeler (CORS), un client hors navigateur, si : la CORS n'est qu'une protection de plus ;
+   - **la purge de nuit de Supabase**, suspendue pour la fenêtre, dans l'éditeur SQL du projet : `select cron.unschedule('purger-chaque-nuit');` (réponse `true`). Elle effacerait des comptes échus entre l'export et le transfert ;
+   - **la base en lecture seule**, en dernier, dans l'éditeur SQL du projet. Toute nouvelle connexion (PostgREST, Auth, Storage, les fonctions, l'éditeur lui-même) ouvre alors ses transactions en lecture seule ; les connexions déjà ouvertes sont fermées, et se rouvrent en lecture seule :
 
-   Ce qu'on doit voir : le Studio de `https://facturx.ibird.dev` sans bouton de compte ; `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <la clé>" https://<ref>.supabase.co/rest/v1/entreprises` → `401`. Si une écriture passait malgré tout, le contrôle (étapes 3 et 5) la verrait comme un écart.
+     ```sql
+     alter database postgres set default_transaction_read_only = on;
+     select usename, pg_terminate_backend(pid)
+       from pg_stat_activity
+      where datname = 'postgres' and backend_type = 'client backend'
+        and pid <> pg_backend_pid()
+        and usename not in ('supabase_admin', 'supabase_replication_admin');
+     ```
+
+     On épargne `supabase_admin` et `supabase_replication_admin`, les rôles internes de la plateforme (supervision, réplication, tableau de bord) : `postgres` ne peut pas les fermer, et ils n'écrivent pas pour le Service. Tous les autres sont fermés : `authenticator` (PostgREST), `supabase_auth_admin` (Auth), `supabase_storage_admin` (Storage), `postgres` (les fonctions, l'ancien pool), `pgbouncer`. Ils se reconnectent d'eux-mêmes, en lecture seule. Le tableau de bord et `pg_dump` lisent toujours (essayé avec `pg_dump` 18 : l'export de l'étape 2 passe sur une base en lecture seule), de même que `transferer` et `controler`, qui ne font que lire la source (transactions `read only`). Une ligne `false` dans le résultat est une connexion qui n'a pas pu être fermée : la relancer, ou attendre qu'elle se ferme avant l'étape 2.
+
+   Ce qu'on doit voir, les trois écritures refusées :
+   - **PostgREST** : `curl -s -w ' %{http_code}\n' -X POST -H "apikey: <la clé>" -H "Authorization: Bearer <la clé>" -H 'Content-Type: application/json' -d '{}' https://<ref>.supabase.co/rest/v1/clients` → `401` (la clé hors service) ; jamais un `2xx` ;
+   - **une fonction** : `curl -s -w ' %{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{}' https://<ref>.supabase.co/functions/v1/emettre` → `401` (sans session) ; avec le jeton d'une session ouverte avant l'étape 1 (`Authorization: Bearer <access_token>`, copié du `localStorage` du Studio, `sb-<ref>-auth-token`), un `401` ou une erreur qui cite la lecture seule (`25006`, *read-only transaction*), jamais un `2xx` ;
+   - **Auth** : `curl -s -w ' %{http_code}\n' -X POST -H "apikey: <la clé>" -H 'Content-Type: application/json' -d '{"email":"gel@exemple.invalid","password":"gel-essai-1"}' https://<ref>.supabase.co/auth/v1/signup` → `401` ou une erreur, jamais un `200` ;
+   - et, dans l'éditeur SQL, `show default_transaction_read_only` → `on`, `insert into public.entreprises_purgees default values` → *cannot execute INSERT in a read-only transaction*.
+
+   Le Studio de `https://facturx.ibird.dev` n'a plus de bouton de compte. Si une écriture passait malgré tout, le contrôle (étapes 3 et 5) la verrait comme un écart.
 2. **L'export final de Supabase** (spec § 12, 4) : les données de `public` et `auth.users`, au format de `pg_dump` (`--format=custom`), archivées chiffrées, hors du dépôt, gardées jusqu'à la suppression du projet, le `[[DATE+30]]`, puis détruites (12.7). `--schema` et `--table` ne se combinent pas (`--table` l'emporte) : les deux `--table` disent tout. La liste des tables de l'archive est écrite au passage, sans rien déchiffrer :
 
    ```sh
@@ -466,7 +484,20 @@ Dans l'ordre, à l'heure annoncée, en notant l'heure de chaque étape. Jusqu'à
 
    `parcourir` confirme l'adresse, se connecte, émet deux factures (le second numéro suit le premier), relit la liste et chaque facture, ouvre le PDF de la dernière par son URL signée chez Scaleway (un vrai PDF, avec l'en-tête CORS du site), demande la suppression du compte et se déconnecte. Ce qu'on doit voir : une ligne `{"etape":"parcourir",…,"confirmation":200,"connexion":200,"numeros":["F-…-0001","F-…-0002"],"factures":2,"pdf":{"hote":"s3.fr-par.scw.cloud",…},"suppressionDemandee":true,"deconnexion":200}` et `code 0`. **Tout écart (une ligne `{"ecart":…}`, code 1) arrête la bascule** : 12.6.
 
-   Puis le compte d'essai est purgé tout de suite : dans le terminal de la base, la requête de 6 (« Supprimer le compte d'essai », avec son adresse), `UPDATE 1` ; dans le terminal du conteneur `serveur`, `node dist/purger-cli.js` → `{"comptes":1,…,"echecs":0}`.
+   Puis le compte d'essai est purgé tout de suite, **par une passe ciblée** : la passe complète purgerait aussi les comptes de la copie dont le délai de 30 jours est échu, et le contrôle de l'étape 5 les compterait comme des écarts. Le bilan de `parcourir` donne `entrepriseId` :
+
+   ```sh
+   # dans le terminal de la base (psql n'interpole pas :'id' dans -c : l'entrée standard)
+   psql -X -U postgres -d facturx -v ON_ERROR_STOP=1 -v id='<entrepriseId>' <<'SQL'
+   update public.entreprises set suppression_demandee_le = now() - interval '31 days'
+    where id = :'id' and suppression_demandee_le is not null;
+   SQL
+   # → UPDATE 1
+   # dans le terminal du conteneur serveur
+   node dist/purger-cli.js --entreprise <entrepriseId>                    # {"comptes":1,…,"echecs":0}
+   ```
+
+   La passe ciblée ne fait que cette entreprise : ni balayage des fichiers, ni limites de débit. Les comptes échus de la copie partent à la première passe de nuit après la réouverture ; leur nombre se lit dans la source, en lecture seule : `select count(*) from public.entreprises where suppression_demandee_le < now() - interval '30 days'` (le `"comptes"` attendu cette nuit-là).
 5. **Le contrôle, une dernière fois**, dans le terminal de l'étape 3 : `node dist/migration-cli.js controler` → `code 0`, `"nombreEcarts":0`. Le compte d'essai purgé, sa session fermée, la cible est de nouveau celle du transfert : aucune session (`select count(*) from public.sessions` → `0`), aucune facture de plus. Un écart : 12.6. C'est la dernière étape avant que le site pointe vers le serveur.
 6. **Le site pointé vers le serveur** : `pnpm verifier:marqueurs` vert sur la branche (12.1), puis fusionner la branche dans `main` : les pages légales de la version `[[VERSION]]` sont publiées avec elle, le jour où elles prennent effet. Dans Coolify, l'application `serveur` passe sur la branche `main` (5) ; l'application du site reçoit `FACTURX_COMPTE=1` et `FACTURX_S3_PUBLIC` (7). Redéployer : le serveur d'abord, le site ensuite. Ce qu'on doit voir : `https://facturx.ibird.dev/cgu/` à la version `[[VERSION]]`, et sur le Studio, la connexion avec votre propre compte repris : ses factures et leurs PDF sont là (sa première connexion convertit son empreinte, ce que le contrôle admet). Dès ce moment, d'autres comptes peuvent se connecter : un retour arrière se décide en comptant d'abord leurs sessions (`select count(*) from public.sessions`) ; leurs écritures seraient perdues.
 7. **La réouverture** : la tâche `purge` de l'application `serveur` activée (5, 8) ; rien n'est plus écrit dans Supabase. Le retour arrière n'est plus possible : un problème se corrige sur le nouveau serveur.
@@ -511,6 +542,14 @@ Ce qu'on doit voir : `{"transfert":"fait",…}` avec `lignes` et `fichiers` aux 
 Possible jusqu'à la réouverture (12.4, 7), et seulement jusque-là : Supabase n'a pas été touché, sinon fermé.
 
 1. Rouvrir Supabase, dans l'ordre inverse de 12.4, 1 :
+   - la base rendue aux écritures, d'abord, dans l'éditeur SQL du projet. La session de l'éditeur est elle-même en lecture seule : la première instruction la libère, sans quoi `alter database` est refusé (essayé sur Postgres 17) :
+
+     ```sql
+     set default_transaction_read_only = off;
+     alter database postgres reset default_transaction_read_only;
+     ```
+
+     puis fermer les connexions ouvertes pendant le gel, pour qu'elles se rouvrent en écriture (la requête `pg_terminate_backend` de 12.4, 1) ; `show default_transaction_read_only` → `off` dans une nouvelle session ;
    - la purge de nuit replanifiée : rejouer, dans l'éditeur SQL du projet, l'instruction `select cron.schedule('purger-chaque-nuit', …)` de `supabase/migrations/20261104000600_purge.sql` (la rejouer ne la double pas) ; `select jobname, schedule from cron.job` la montre ;
    - la clé publique rétablie : les anciennes clés réactivées (*Legacy API keys → Re-enable*), ou, si une clé `sb_publishable_…` a été supprimée, une nouvelle créée (*API Keys → Create new publishable key*) : sa valeur change, et c'est elle que reçoit `FACTURX_SUPABASE_KEY` ci-dessous ;
    - `FACTURX_ORIGINES=https://facturx.ibird.dev` pour les fonctions (par `--env-file`).
