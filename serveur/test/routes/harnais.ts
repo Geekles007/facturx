@@ -31,6 +31,10 @@ import {
   stockageDeTest,
   urlDe,
 } from '../aide.ts';
+import type { CorpsJson } from './outils.ts';
+
+/** Une réponse de l'API : `json()` rend un objet que les assertions lisent champ par champ. */
+export type Reponse = Omit<Response, 'json'> & { json(): Promise<CorpsJson> };
 
 export { apparenceDeTest, decaler, factureDeTest, NUMERO_PROPOSE } from '../aide.ts';
 
@@ -137,7 +141,7 @@ export function appeler(
   cookie: string,
   corps: unknown,
   enTetes: Record<string, string> = {},
-): Promise<Response> {
+): Promise<Reponse> {
   return appelerTexte(fonction, cookie, toPortableJson(corps), enTetes);
 }
 
@@ -147,7 +151,7 @@ export function appelerTexte(
   cookie: string,
   texte: string,
   enTetes: Record<string, string> = {},
-): Promise<Response> {
+): Promise<Reponse> {
   return appelerBrut(fonction, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...enTetes },
@@ -156,10 +160,12 @@ export function appelerTexte(
 }
 
 /** Une requête quelconque (corps en flux, en-têtes à la main) ; l'en-tête `Origin` est posé s'il manque. */
-export function appelerBrut(fonction: string, init: RequestInit): Promise<Response> {
+export function appelerBrut(fonction: string, init: RequestInit): Promise<Reponse> {
   const headers = new Headers(init.headers);
   if (!headers.has('origin')) headers.set('origin', config().facturxOrigine);
-  return Promise.resolve(app().request(cheminDe(fonction), { ...init, headers }));
+  return Promise.resolve(
+    app().request(cheminDe(fonction), { ...init, headers }),
+  ) as Promise<Reponse>;
 }
 
 /** Un brouillon de l'entreprise, tel que le Studio l'enregistre (version 1). */

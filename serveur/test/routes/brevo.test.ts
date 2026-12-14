@@ -90,14 +90,14 @@ it('brevo : POST sur l’API des e-mails transactionnels, la clé dans api-key',
     },
   );
   expect(appels.length).toEqual(1);
-  expect(appels[0].url).toEqual('https://api.brevo.com/v3/smtp/email');
-  expect(appels[0].methode).toEqual('POST');
-  expect(appels[0].entetes.get('api-key')).toEqual(CLE);
-  expect(appels[0].entetes.get('content-type')).toEqual('application/json');
-  expect(JSON.parse(appels[0].corps)).toEqual(message);
+  expect(appels[0]?.url).toEqual('https://api.brevo.com/v3/smtp/email');
+  expect(appels[0]?.methode).toEqual('POST');
+  expect(appels[0]?.entetes.get('api-key')).toEqual(CLE);
+  expect(appels[0]?.entetes.get('content-type')).toEqual('application/json');
+  expect(JSON.parse(appels[0]?.corps ?? '')).toEqual(message);
   // La clé voyage dans l'en-tête, jamais dans le corps ni dans l'adresse.
-  expect(!appels[0].corps.includes(CLE)).toBeTruthy();
-  expect(!appels[0].url.includes(CLE)).toBeTruthy();
+  expect(!appels[0]?.corps.includes(CLE)).toBeTruthy();
+  expect(!appels[0]?.url.includes(CLE)).toBeTruthy();
 });
 
 it('brevo : un refus lève une erreur qui porte le statut, ni le corps ni la clé', async () => {
@@ -171,7 +171,7 @@ it('brevo : la requête porte un délai, que l’abandon de la requête interrom
     globalThis.fetch = reel;
   }
   expect(signal instanceof AbortSignal).toBeTruthy();
-  expect(signal.aborted).toEqual(false);
+  expect(signal?.aborted).toEqual(false);
 });
 
 it('brevo : un succès sans identifiant lisible : issue inconnue, l’e-mail a pu partir', async () => {
@@ -276,7 +276,7 @@ it('expediteurConfigure : la clé « simule » choisit le simulateur, une autre 
         ).toEqual({ messageId: 'reel' });
       },
     );
-    expect(appels[0].entetes.get('api-key')).toEqual(CLE);
+    expect(appels[0]?.entetes.get('api-key')).toEqual(CLE);
   } finally {
     vi.unstubAllEnvs();
   }

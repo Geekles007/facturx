@@ -23,6 +23,7 @@ import {
   pdfFactureX,
   stockage,
 } from './harnais.ts';
+import { premier } from './outils.ts';
 
 beforeAll(() => demarrer());
 afterAll(arreter);
@@ -46,8 +47,10 @@ async function supprimerCompte(
 /** `suppression_demandee_le` de l'entreprise (`undefined` : l'entreprise n'existe plus). */
 function dateDeSuppression(entrepriseId: string): Promise<Date | null | undefined> {
   return base(async (sql) => {
-    const [ligne] = await sql<{ d: Date | null }[]>`
-      select suppression_demandee_le as d from entreprises where id = ${entrepriseId}`;
+    const ligne = premier(
+      await sql<{ d: Date | null }[]>`
+      select suppression_demandee_le as d from entreprises where id = ${entrepriseId}`,
+    );
     return ligne?.d;
   });
 }
@@ -170,9 +173,11 @@ function estRefuse(status: number, corps: Corps): void {
 /** Le nombre de lignes de `table` pour l'entreprise. */
 function lignes(table: 'factures' | 'brouillons' | 'relances', entrepriseId: string) {
   return base(async (sql) => {
-    const [{ n }] = await sql.unsafe<{ n: number }[]>(
-      `select count(*)::int as n from public.${table} where entreprise_id = $1`,
-      [entrepriseId],
+    const { n } = premier(
+      await sql.unsafe<{ n: number }[]>(
+        `select count(*)::int as n from public.${table} where entreprise_id = $1`,
+        [entrepriseId],
+      ),
     );
     return n;
   });
@@ -192,8 +197,10 @@ it('emettre : refusé pendant le délai (403 SUPPRESSION), rien n’est consomm�
   };
   const prochain = () =>
     base(async (sql) => {
-      const [n] = await sql<{ prochain: number }[]>`
-        select prochain from numerotation where entreprise_id = ${compte.entrepriseId}`;
+      const n = premier(
+        await sql<{ prochain: number }[]>`
+        select prochain from numerotation where entreprise_id = ${compte.entrepriseId}`,
+      );
       return n?.prochain;
     });
 

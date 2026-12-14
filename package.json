@@ -12,7 +12,7 @@
     "test": "pnpm --filter facturx-sdk test",
     "build": "pnpm --filter facturx-sdk build",
     "examples:check": "pnpm -r --filter \"./examples/*\" run check",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm site:check && pnpm examples:check",
+    "check": "pnpm lint && pnpm typecheck && pnpm serveur:typecheck && pnpm test && pnpm build && pnpm site:check && pnpm examples:check",
     "bump": "node scripts/bump.mjs",
     "release:check": "node scripts/release-check.mjs",
     "schemas:fetch": "node scripts/fetch-schemas.mjs",
@@ -31,6 +31,7 @@
     "serveur:test": "pnpm --filter facturx-serveur test",
     "serveur:test:sql": "node scripts/serveur-test-sql.mjs",
     "serveur:migrer": "pnpm --filter facturx-serveur migrer",
+    "serveur:typecheck": "tsc --noEmit -p serveur",
     "serveur:build": "pnpm --filter facturx-serveur build"
   },
   "devDependencies": {

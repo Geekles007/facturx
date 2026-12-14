@@ -66,7 +66,8 @@ const NUMERO_MAX = 35;
 const MESSAGE_MAX = 300;
 
 /**
- * Limites de lecture du PDF, à la mesure d'un processus qui garde sa mémoire pour les autres requêtes : le PDF tient dans le corps
+ * Limites de lecture du PDF, à la mesure d'un processus qui garde sa mémoire pour les autres
+ * requêtes : le PDF tient dans le corps
  * (`PLAFOND_CORPS`), et aucun de ses flux ne se décompresse au-delà ; le XML d'une facture du
  * Studio pèse quelques dizaines de Ko. Les défauts du SDK (100 Mio, 64 Mio) laisseraient une pièce
  * de quelques Ko gonfler jusqu'à 128 Mio avant d'être refusée.

@@ -11,7 +11,8 @@
  *   - le destinataire est une seule adresse (`destinataireValide`, site-src/shared/destinataire.ts,
  *     la règle que le Studio applique aussi avant d'activer « Envoyer »).
  *
- * L'adresse d'expédition est celle du domaine de facturx (`RELANCES_EXPEDITEUR`, `config.relancesExpediteur`) ; `Reply-To` est
+ * L'adresse d'expédition est celle du domaine de facturx (`RELANCES_EXPEDITEUR`,
+ * `config.relancesExpediteur`) ; `Reply-To` est
  * l'adresse du compte, de sorte qu'une réponse du client arrive à l'entreprise.
  */
 import { fileStem } from '../../../site-src/shared/numerotation.ts';

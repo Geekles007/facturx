@@ -108,7 +108,9 @@ it('le gabarit : rien de ce qui est saisi n’échappe à l’échappement', asy
   const { htmlContent } = await compose({ corps: hostile });
   // Le gabarit est fixe : il ne contient que ses propres balises.
   const balises = new Set(
-    [...htmlContent.matchAll(/<\/?([a-z0-9]+)/gi)].map((trouvee) => trouvee[1].toLowerCase()),
+    [...htmlContent.matchAll(/<\/?([a-z0-9]+)/gi)].map((trouvee) =>
+      (trouvee[1] ?? '').toLowerCase(),
+    ),
   );
   expect([...balises].sort()).toEqual(['body', 'br', 'head', 'html', 'meta', 'p']);
   for (const motif of ['<img', '<script', '<svg', '<iframe', '<a ', '<u>', '<i>']) {
@@ -149,7 +151,7 @@ it('le nom de l’expéditeur : ni guillemet, ni retour à la ligne, ni chevron'
     ['Atelier‮', 'Atelier via facturx'],
     ['At​elier⁦ Exemple⁩', 'Atelier Exemple via facturx'],
     ['﻿‮', 'facturx'],
-  ]) {
+  ] as [string, string][]) {
     expect((await compose({ entreprise: nom })).sender.name).toEqual(attendu);
   }
 });
@@ -176,16 +178,16 @@ it('uneLigne : une ligne, de la longueur demandée, sans caractère de contrôle
 it('la pièce jointe : le PDF en base64, sous le nom du numéro', async () => {
   const m = await compose();
   expect(m.attachment.length).toEqual(1);
-  expect(m.attachment[0].name).toEqual('F-2026-0001.pdf');
-  expect(fromBase64(m.attachment[0].content)).toEqual(base.pdf);
+  expect(m.attachment[0]?.name).toEqual('F-2026-0001.pdf');
+  expect(fromBase64(m.attachment[0]?.content ?? '')).toEqual(base.pdf);
   // Le nom vient de `fileStem` : un numéro n'emmène pas de chemin.
-  expect((await compose({ numero: 'F/2026/../0001' })).attachment[0].name).toEqual(
+  expect((await compose({ numero: 'F/2026/../0001' })).attachment[0]?.name).toEqual(
     'F-2026-..-0001.pdf',
   );
-  expect((await compose({ numero: '' })).attachment[0].name).toEqual('facture.pdf');
+  expect((await compose({ numero: '' })).attachment[0]?.name).toEqual('facture.pdf');
   // Un PDF de plusieurs centaines de Kio ne déborde pas la pile.
   const gros = Uint8Array.from({ length: 700_000 }, (_, i) => (i * 31 + 7) % 256);
-  expect(fromBase64((await compose({ pdf: gros })).attachment[0].content)).toEqual(gros);
+  expect(fromBase64((await compose({ pdf: gros })).attachment[0]?.content ?? '')).toEqual(gros);
 });
 
 it('sans adresse d’expédition, composer lève au lieu d’envoyer sans expéditeur', async () => {

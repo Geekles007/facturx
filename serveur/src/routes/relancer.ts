@@ -225,7 +225,8 @@ export function gestionnaire(deps: Dependances): (req: Request) => Promise<Respo
     // panne du serveur (500), pas une relance refusée.
     const expediteur = expediteurConfigure(deps.config, deps.stockage);
 
-    // Le PDF de la facture, lu avant le verrou (la facture est figée, et la lecture est lente) : son chemin est celui que la ligne de l'entreprise porte, et il doit être
+    // Le PDF de la facture, lu avant le verrou (la facture est figée, et la lecture est lente) :
+    // son chemin est celui que la ligne de l'entreprise porte, et il doit être
     // dans le dossier de l'entreprise (spec § 11).
     if (!facture.pdf_chemin.startsWith(`${e}/`)) {
       throw new Error('Le chemin du PDF de la facture sort du dossier de l’entreprise.');

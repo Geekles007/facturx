@@ -23,6 +23,7 @@ import {
   lister,
   telecharger as telechargerDe,
 } from './harnais.ts';
+import { premier } from './outils.ts';
 
 beforeAll(() => demarrer());
 afterAll(arreter);
@@ -93,18 +94,20 @@ function numerotation(
   entrepriseId: string,
 ): Promise<{ gabarit: string; prochain: number; annuelle: boolean; annee: number }> {
   return base(async (sql) => {
-    const [n] = await sql<
-      { gabarit: string; prochain: number; annuelle: boolean; annee: number }[]
-    >`
-      select gabarit, prochain, annuelle, annee from numerotation where entreprise_id = ${entrepriseId}`;
+    const n = premier(
+      await sql<{ gabarit: string; prochain: number; annuelle: boolean; annee: number }[]>`
+      select gabarit, prochain, annuelle, annee from numerotation where entreprise_id = ${entrepriseId}`,
+    );
     return n;
   });
 }
 
 function nombreDeFactures(entrepriseId: string): Promise<number> {
   return base(async (sql) => {
-    const [n] = await sql<{ n: number }[]>`
-      select count(*)::int as n from factures where entreprise_id = ${entrepriseId}`;
+    const n = premier(
+      await sql<{ n: number }[]>`
+      select count(*)::int as n from factures where entreprise_id = ${entrepriseId}`,
+    );
     return n.n;
   });
 }
@@ -150,10 +153,12 @@ const numerosDeRemplissage = (nombre: number): string[] =>
  */
 async function attendreLeVerrou(pid: number): Promise<void> {
   for (let essai = 0; essai < 300; essai++) {
-    const [{ attente }] = await base(
-      (sql) => sql<{ attente: number }[]>`
+    const { attente } = premier(
+      await base(
+        (sql) => sql<{ attente: number }[]>`
       select count(*)::int as attente from pg_stat_activity
        where wait_event_type = 'Lock' and pg_blocking_pids(pid) @> array[${pid}]::int[]`,
+      ),
     );
     if (attente > 0) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -176,13 +181,15 @@ it('nominal : 201, facture lue dans le PDF, origine importee, numérotation into
   expect(corps.id).toBeDefined();
   expect(Object.keys(corps).sort()).toEqual(['id', 'numero']);
 
-  const [ligne] = await base(
-    (sql) => sql`
+  const ligne = premier(
+    await base(
+      (sql) => sql`
     select entreprise_id, numero, type_code, date_emission::text, date_echeance::text, client_id,
            client_nom, client_email, devise, ht::text, ttc::text, net_a_payer::text, pdf_chemin,
            sdk_version, brouillon_id, origine, emise_par, facture_origine_id,
            invoice ->> 'id' as invoice_id, form, emise_le > now() - interval '1 minute' as recente
       from factures where id = ${corps.id}`,
+    ),
   );
   expect(ligne).toEqual({
     entreprise_id: compte.entrepriseId,
@@ -238,11 +245,13 @@ it('form, appearance et facture sont stockés en objets jsonb, sans être lus', 
   });
   expect(status).toEqual(201);
 
-  const [ligne] = await base(
-    (sql) => sql`
+  const ligne = premier(
+    await base(
+      (sql) => sql`
     select jsonb_typeof(form) as form_type, jsonb_typeof(appearance) as appearance_type,
            jsonb_typeof(invoice) as invoice_type, form, appearance
       from factures where id = ${corps.id}`,
+    ),
   );
   expect(ligne.form_type).toEqual('object');
   expect(ligne.appearance_type).toEqual('object');
@@ -267,12 +276,14 @@ it('jsonb : l’écriture compacte stocke exactement ce que l’écriture indent
   // Ce que les trois colonnes auraient reçu de `toPortableJson` indenté, la sérialisation d'avant,
   // comparé par Postgres lui-même, en `jsonb`.
   const lue = (await extractInvoice(pdf, { validate: false }))?.invoice;
-  const [ligne] = await base(
-    (sql) => sql`
+  const ligne = premier(
+    await base(
+      (sql) => sql`
     select invoice = ${toPortableJson(lue)}::text::jsonb as facture,
            form = ${toPortableJson(form)}::text::jsonb as formulaire,
            appearance = ${toPortableJson(appearance)}::text::jsonb as apparence
       from factures where id = ${corps.id}`,
+    ),
   );
   expect(ligne).toEqual({ facture: true, formulaire: true, apparence: true });
 });
@@ -312,11 +323,11 @@ it('l’import attend le verrou de la numérotation, puis voit le numéro valid�
         // Une émission, ou un autre import, tient le verrou de l'entreprise : l'import doit patienter,
         // et non contrôler le numéro sur ce que la base montre déjà.
         await tx`select 1 from numerotation where entreprise_id = ${compte.entrepriseId} for update`;
-        const [{ pid }] = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
+        const { pid } = premier(await tx<{ pid: number }[]>`select pg_backend_pid() as pid`);
         enCours = importer(compte, pdf);
         await attendreLeVerrou(pid);
         // Elle valide la facture de ce numéro, puis rend le verrou.
-        await ecrireFactures(tx, compte, ['F-2025-0042']);
+        await ecrireFactures(tx as unknown as Sql, compte, ['F-2025-0042']);
       }),
     );
   } finally {
@@ -505,7 +516,7 @@ it('form avec des caractères hors du plan de base (paire de substituts valide) 
     form,
   });
   expect(status).toEqual(201);
-  const [ligne] = await base((sql) => sql`select form from factures where id = ${corps.id}`);
+  const ligne = premier(await base((sql) => sql`select form from factures where id = ${corps.id}`));
   expect(ligne.form).toEqual(form);
 });
 
@@ -579,7 +590,7 @@ it('avoir importé : rattaché à la facture de l’entreprise qui porte le num�
   expect((await importerFacture(autre, factureLocale('F-2025-0042'))).status).toEqual(201);
   const etrangere = await importerFacture(compte, avoirDe('A-2025-0002', 'F-2025-0042'));
   expect(etrangere.status).toEqual(201);
-  expect((await origineDe(etrangere.corps.id)).facture_origine_id).toEqual(null);
+  expect((await origineDe(etrangere.corps.id))?.facture_origine_id).toEqual(null);
 
   // Elle est de l'entreprise : l'avoir (381 puis 396) la cite pour origine.
   const propre = await importerFacture(compte, factureLocale('F-2025-0042'));
@@ -643,8 +654,10 @@ it('une facture qui n’est pas un avoir ne prend pas d’origine, même si elle
 
   const { status, corps } = await importerFacture(compte, rectificative);
   expect(status).toEqual(201);
-  const [ligne] = await base(
-    (sql) => sql`select type_code, facture_origine_id from factures where id = ${corps.id}`,
+  const ligne = premier(
+    await base(
+      (sql) => sql`select type_code, facture_origine_id from factures where id = ${corps.id}`,
+    ),
   );
   expect(ligne).toEqual({ type_code: '384', facture_origine_id: null });
 });

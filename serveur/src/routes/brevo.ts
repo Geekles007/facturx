@@ -138,7 +138,10 @@ export function simule(): Expediteur {
   };
 }
 
-/** Où les tests lisent les messages remis au simulateur : `simule/<numéro>/<uuid>.json`, bucket `factures` du stockage. */
+/**
+ * Où les tests lisent les messages remis au simulateur : `simule/<numéro>/<uuid>.json`, dans le
+ * bucket `factures` du stockage.
+ */
 export const DOSSIER_TRACES = 'simule';
 
 /** Dépose `m` (pièce jointe comprise) dans le stockage, sous le nom de sa pièce jointe. */

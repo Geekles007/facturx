@@ -28,6 +28,7 @@ import {
   stockage,
   telecharger,
 } from './harnais.ts';
+import { premier, premierEtReste } from './outils.ts';
 
 // L'adresse d'expédition que les tests des Edge Functions posaient dans `RELANCES_EXPEDITEUR`.
 beforeAll(() => demarrer({ relancesExpediteur: 'relances@localhost' }));
@@ -165,10 +166,12 @@ async function relancesDe(factureId: string): Promise<Corps[]> {
 
 function envoyeesDuJour(entrepriseId: string): Promise<number> {
   return base(async (sql) => {
-    const [{ n }] = await sql<{ n: number }[]>`
+    const { n } = premier(
+      await sql<{ n: number }[]>`
       select count(*)::int as n from relances
        where entreprise_id = ${entrepriseId} and etat = 'envoyee'
-         and envoyee_le >= (now() at time zone 'Europe/Paris')::date::timestamp at time zone 'Europe/Paris'`;
+         and envoyee_le >= (now() at time zone 'Europe/Paris')::date::timestamp at time zone 'Europe/Paris'`,
+    );
     return n;
   });
 }
@@ -176,8 +179,10 @@ function envoyeesDuJour(entrepriseId: string): Promise<number> {
 /** Minuit à Paris, au début du jour suivant `jour` (ISO), calculé par la base. */
 function minuitSuivant(jour: string): Promise<string> {
   return base(async (sql) => {
-    const [{ t }] = await sql<{ t: Date }[]>`
-      select ((${jour}::date + 1)::timestamp at time zone 'Europe/Paris') as t`;
+    const { t } = premier(
+      await sql<{ t: Date }[]>`
+      select ((${jour}::date + 1)::timestamp at time zone 'Europe/Paris') as t`,
+    );
     return t.toISOString();
   });
 }
@@ -232,7 +237,7 @@ it('nominal : 201 { id, niveau }, relance consignée envoyee avec l’identifian
   expect(Object.keys(corps).sort()).toEqual(['id', 'niveau']);
   expect(corps.niveau).toEqual(1);
 
-  const [ligne, ...autres] = await relancesDe(factureId);
+  const [ligne, autres] = premierEtReste(await relancesDe(factureId));
   expect(autres).toEqual([]);
   expect(ligne.message_id).toMatch(/^simule-[0-9a-f-]{36}$/);
   expect({ ...ligne, message_id: undefined, envoyee_le: undefined }).toEqual({
@@ -251,7 +256,7 @@ it('nominal : 201 { id, niveau }, relance consignée envoyee avec l’identifian
   });
 
   // Le message remis au service d'envoi : ce qui part chez Brevo, de bout en bout.
-  const [remis, ...autresRemis] = await messagesRemis(factureId);
+  const [remis, autresRemis] = premierEtReste(await messagesRemis(factureId));
   expect(autresRemis).toEqual([]);
   expect(remis.sender).toEqual({
     name: 'Atelier Exemple SAS via facturx',
@@ -268,14 +273,14 @@ it('nominal : 201 { id, niveau }, relance consignée envoyee avec l’identifian
   expect(!remis.htmlContent.includes('<b>')).toBeTruthy();
   // La pièce jointe est le PDF de la facture, octet pour octet, sous le nom de son numéro.
   expect(remis.attachment.map((pj) => pj.name)).toEqual([`${numeroDe(factureId)}.pdf`]);
-  expect(fromBase64(remis.attachment[0].content)).toEqual(PDF);
+  expect(fromBase64(remis.attachment[0]?.content ?? '')).toEqual(PDF);
 });
 
 it('deuxième relance immédiate : 429 LIMITE, avec l’heure où réessayer, rien de consigné', async () => {
   const compte = await compteRelanceur();
   const factureId = await creerFacture(compte);
   expect((await relancer(compte, factureId)).status).toEqual(201);
-  const [premiere] = await relancesDe(factureId);
+  const premiere = premier(await relancesDe(factureId));
 
   const { status, corps } = await relancer(compte, factureId);
   expect(status).toEqual(429);
@@ -351,7 +356,7 @@ it('refus de Brevo : la relance est consignée refusee, validée, et la réponse
   expect(Object.keys(corps).sort()).toEqual(['code', 'message']);
 
   // La ligne a survécu à l'erreur : consignée, sans identifiant de message.
-  const [refusee, ...autres] = await relancesDe(factureId);
+  const [refusee, autres] = premierEtReste(await relancesDe(factureId));
   expect(autres).toEqual([]);
   expect({ ...refusee, id: undefined, envoyee_le: undefined }).toEqual({
     id: undefined,
@@ -390,7 +395,7 @@ it('issue inconnue (Brevo n’a pas répondu) : 201 incertain, consignée envoye
   expect(corps.niveau).toEqual(1);
 
   // L'e-mail a pu partir : consigné comme envoyé, sans identifiant de message.
-  const [ligne, ...autres] = await relancesDe(factureId);
+  const [ligne, autres] = premierEtReste(await relancesDe(factureId));
   expect(autres).toEqual([]);
   expect({ etat: ligne.etat, message_id: ligne.message_id, niveau: ligne.niveau }).toEqual({
     etat: 'envoyee',
@@ -471,7 +476,7 @@ it('échéance : « passée » se juge au jour de Paris que la fonction lit (auj
   const veille = await relancer(compte, factureId, {
     enTetes: { 'x-facturx-aujourdhui': '2026-07-10' },
   });
-  expect(issues(veille.status, veille.corps)[0].code).toEqual('PAS_DE_RETARD');
+  expect(issues(veille.status, veille.corps)[0]?.code).toEqual('PAS_DE_RETARD');
   expect(await relancesDe(factureId)).toEqual([]);
 
   const lendemain = await relancer(compte, factureId, {
@@ -510,7 +515,7 @@ it('pas de retard : échéance à venir, sans échéance, payée, avoir : 422 PA
     soldeeParAvoir,
   })) {
     const { status, corps } = await relancer(compte, factureId);
-    const [anomalie] = issues(status, corps);
+    const anomalie = premier(issues(status, corps));
     expect(anomalie.code, cas).toEqual('PAS_DE_RETARD');
     expect(await relancesDe(factureId), cas).toEqual([]);
   }
@@ -547,14 +552,14 @@ it('destinataire mal formé : 422, path destinataire, rien d’envoyé ni de con
     'Nom <a@b.fr>',
   ]) {
     const { status, corps } = await relancer(compte, factureId, { destinataire: mauvais });
-    const [anomalie] = issues(status, corps);
+    const anomalie = premier(issues(status, corps));
     expect(anomalie.path, JSON.stringify(mauvais)).toEqual('destinataire');
     expect(anomalie.code, JSON.stringify(mauvais)).toEqual('DESTINATAIRE');
   }
   // Absent, ou d'un autre type que du texte : le corps de la requête est mal formé, au même endroit.
   for (const mauvais of [undefined, null, 12, ['a@b.fr'], { email: 'a@b.fr' }]) {
     const { status, corps } = await relancer(compte, factureId, { destinataire: mauvais });
-    expect(issues(status, corps)[0].path, JSON.stringify(mauvais)).toEqual('destinataire');
+    expect(issues(status, corps)[0]?.path, JSON.stringify(mauvais)).toEqual('destinataire');
   }
   expect(await relancesDe(factureId)).toEqual([]);
 
@@ -562,7 +567,7 @@ it('destinataire mal formé : 422, path destinataire, rien d’envoyé ni de con
   expect(
     (await relancer(compte, factureId, { destinataire: 'a.b+c@sous.exemple.fr' })).status,
   ).toEqual(201);
-  expect((await relancesDe(factureId))[0].destinataire).toEqual('a.b+c@sous.exemple.fr');
+  expect((await relancesDe(factureId))[0]?.destinataire).toEqual('a.b+c@sous.exemple.fr');
 });
 
 it('corps de requête : facture, objet et message vérifiés, 422 sur le champ en cause', async () => {
@@ -588,13 +593,13 @@ it('corps de requête : facture, objet et message vérifiés, 422 sur le champ e
       'factureId' in options ? options.factureId : factureId,
       options,
     );
-    expect(issues(status, corps)[0].path, JSON.stringify(options)).toEqual(champ);
+    expect(issues(status, corps)[0]?.path, JSON.stringify(options)).toEqual(champ);
   }
   expect(await relancesDe(factureId)).toEqual([]);
 
   const illisible = await appelerTexte('relancer', compte.cookie, 'pas du JSON');
   const corpsIllisible = await illisible.json();
-  expect(issues(illisible.status, corpsIllisible)[0].code).toEqual('CORPS');
+  expect(issues(illisible.status, corpsIllisible)[0]?.code).toEqual('CORPS');
 
   // La limite est inclusive : 10 000 caractères passent, et un objet long est coupé, pas refusé.
   const long = await relancer(compte, factureId, {
@@ -602,12 +607,12 @@ it('corps de requête : facture, objet et message vérifiés, 422 sur le champ e
     objet: 'o'.repeat(500),
   });
   expect(long.status).toEqual(201);
-  expect((await relancesDe(factureId))[0].objet).toEqual('o'.repeat(200));
+  expect((await relancesDe(factureId))[0]?.objet).toEqual('o'.repeat(200));
 
   // La limite compte des caractères, non des unités UTF-16 : un émoji vaut un.
   const emoji = await creerFacture(compte);
   const trop = await relancer(compte, emoji, { corps: '🙂'.repeat(10_001) });
-  expect(issues(trop.status, trop.corps)[0].path).toEqual('corps');
+  expect(issues(trop.status, trop.corps)[0]?.path).toEqual('corps');
   expect((await relancer(compte, emoji, { corps: '🙂'.repeat(10_000) })).status).toEqual(201);
 });
 
@@ -628,7 +633,7 @@ it('caractère que la base refuse : 422 avant l’envoi, le simulateur n’est j
   ];
   for (const [champ, options] of cas) {
     const { status, corps } = await relancer(compte, factureId, options);
-    const [anomalie] = issues(status, corps);
+    const anomalie = premier(issues(status, corps));
     expect([anomalie.code, anomalie.path], JSON.stringify(options)).toEqual(['CORPS', champ]);
   }
   // Ni 500, ni e-mail remis, ni ligne : les limites n'ont rien compté de plus.
@@ -703,7 +708,7 @@ it('l’identifiant que Brevo rend est nettoyé avant d’être consigné : une 
   });
   expect(status, JSON.stringify(corps)).toEqual(201);
   expect(corps.incertain).toEqual(undefined);
-  const [ligne] = await relancesDe(factureId);
+  const ligne = premier(await relancesDe(factureId));
   expect(ligne.etat).toEqual('envoyee');
   expect(ligne.message_id).toMatch(/^simule-[0-9a-f-]{36} Bcc: x@yxxx/);
   expect(ligne.message_id.length).toEqual(200);
@@ -748,7 +753,7 @@ it('SIREN du vendeur vide : 422 ANOMALIES SIREN, path company.seller.siren', asy
   const compte = await creerCompte();
   const factureId = await creerFacture(compte);
   const { status, corps } = await relancer(compte, factureId);
-  const [anomalie, ...autres] = issues(status, corps);
+  const [anomalie, autres] = premierEtReste(issues(status, corps));
   expect(autres).toEqual([]);
   expect(anomalie.code).toEqual('SIREN');
   expect(anomalie.path).toEqual('company.seller.siren');
@@ -762,7 +767,7 @@ it('SIREN du vendeur vide : 422 ANOMALIES SIREN, path company.seller.siren', asy
        where id = ${compte.entrepriseId}`,
   );
   const espaces = await relancer(compte, factureId);
-  expect(issues(espaces.status, espaces.corps)[0].code).toEqual('SIREN');
+  expect(issues(espaces.status, espaces.corps)[0]?.code).toEqual('SIREN');
 
   // Renseigné, la relance part.
   await base(
@@ -885,11 +890,13 @@ it('la 20e et la 21e relance du jour lancées ensemble : une part, l’autre don
  */
 async function attendreVerrou(entrepriseId: string, etat: 'tenu' | 'attendu'): Promise<void> {
   for (let essai = 0; essai < 200; essai++) {
-    const [{ n }] = await base(
-      (sql) => sql<{ n: number }[]>`
+    const { n } = premier(
+      await base(
+        (sql) => sql<{ n: number }[]>`
         select count(*)::int as n from pg_locks
          where locktype = 'advisory' and granted = ${etat === 'tenu'}
            and ((classid::bigint << 32) | objid::bigint) = hashtextextended(${cleDuVerrou(entrepriseId)}, 0)`,
+      ),
     );
     if (n > 0) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -916,7 +923,7 @@ it('verrou : la relance attend celui de l’entreprise, puis compte ce qui a ét
     }),
   );
   expect(envoi.reponse).toBeDefined();
-  const { status, corps } = await envoi.reponse;
+  const { status, corps } = (await envoi.reponse) as Awaited<ReturnType<typeof relancer>>;
   // Elle compte après le verrou : la relance concurrente est vue, le délai s'applique.
   expect(status, JSON.stringify(corps)).toEqual(429);
   expect(corps.code).toEqual('LIMITE');
@@ -931,10 +938,14 @@ it('envoi sous le verrou : pendant l’envoi, le verrou de l’entreprise est te
   const regarder = () =>
     base((sql) =>
       sql.begin(async (tx) => {
-        const [{ libre }] = await tx<{ libre: boolean }[]>`
-          select pg_try_advisory_xact_lock(hashtextextended(${cle}, 0)) as libre`;
-        const [{ n }] = await tx<{ n: number }[]>`
-          select count(*)::int as n from relances where facture_id = ${factureId}`;
+        const { libre } = premier(
+          await tx<{ libre: boolean }[]>`
+          select pg_try_advisory_xact_lock(hashtextextended(${cle}, 0)) as libre`,
+        );
+        const { n } = premier(
+          await tx<{ n: number }[]>`
+          select count(*)::int as n from relances where facture_id = ${factureId}`,
+        );
         return { libre, n };
       }),
     );

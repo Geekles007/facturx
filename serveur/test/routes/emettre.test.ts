@@ -31,6 +31,7 @@ import {
   NUMERO_PROPOSE,
   telecharger,
 } from './harnais.ts';
+import { premier } from './outils.ts';
 
 beforeAll(() => demarrer());
 afterAll(arreter);
@@ -73,16 +74,20 @@ async function emettre(
 
 function numerotation(entrepriseId: string): Promise<{ prochain: number; annee: number }> {
   return base(async (sql) => {
-    const [n] = await sql<{ prochain: number; annee: number }[]>`
-      select prochain, annee from numerotation where entreprise_id = ${entrepriseId}`;
+    const n = premier(
+      await sql<{ prochain: number; annee: number }[]>`
+      select prochain, annee from numerotation where entreprise_id = ${entrepriseId}`,
+    );
     return { prochain: n.prochain, annee: n.annee };
   });
 }
 
 function nombreDeFactures(entrepriseId: string): Promise<number> {
   return base(async (sql) => {
-    const [n] = await sql<{ n: number }[]>`
-      select count(*)::int as n from factures where entreprise_id = ${entrepriseId}`;
+    const n = premier(
+      await sql<{ n: number }[]>`
+      select count(*)::int as n from factures where entreprise_id = ${entrepriseId}`,
+    );
     return n.n;
   });
 }
@@ -162,13 +167,15 @@ it('nominal : numéro attribué, facture enregistrée, brouillon supprimé, PDF 
   expect(corps.numero).toEqual(numero);
   expect(corps.id).toBeDefined();
 
-  const [ligne] = await base(
-    (sql) => sql`
+  const ligne = premier(
+    await base(
+      (sql) => sql`
     select entreprise_id, numero, type_code, date_emission::text, date_echeance::text, client_nom,
            client_email, devise, ht::text, ttc::text, net_a_payer::text, pdf_chemin, sdk_version,
            brouillon_id, origine, emise_par, facture_origine_id, invoice ->> 'id' as invoice_id,
            invoice ->> 'remittanceInformation' as reference, form, appearance ->> 'font' as police
       from factures where id = ${corps.id}`,
+    ),
   );
   expect(ligne).toEqual({
     entreprise_id: compte.entrepriseId,
@@ -395,9 +402,11 @@ it('avoir : la facture citée doit être de l’entreprise, puis facture_origine
   expect(propre.corps.numero).toEqual(etrangere.corps.numero);
   const avoir = await emettre(compte, avoirDe(propre.corps.numero));
   expect(avoir.status).toEqual(201);
-  const [ligne] = await base(
-    (sql) => sql`
+  const ligne = premier(
+    await base(
+      (sql) => sql`
     select type_code, facture_origine_id from factures where id = ${avoir.corps.id}`,
+    ),
   );
   expect(ligne).toEqual({ type_code: '381', facture_origine_id: propre.corps.id });
 });
@@ -575,7 +584,7 @@ it('libellés : seuls ceux que le Studio laisse renommer s’appliquent', async 
 it('un caractère absent de la police : 422, et non une erreur du serveur', async () => {
   const compte = await creerCompte();
   const facture = factureDeTest();
-  facture.lines = [{ ...facture.lines[0], name: 'Licorne 🦄' }];
+  facture.lines = [{ ...premier(facture.lines), name: 'Licorne 🦄' }];
 
   const { status, corps, brouillon } = await emettre(compte, facture);
   expect(status).toEqual(422);
@@ -610,7 +619,7 @@ it('client de la facture : retenu s’il est de l’entreprise, null sinon, sans
   for (const [entrepriseId, id] of [
     [compte.entrepriseId, 'u-client-propre'],
     [autre.entrepriseId, 'u-client-autre'],
-  ]) {
+  ] as [string, string][]) {
     await base(
       (sql) => sql`insert into clients (id, entreprise_id, party, nom)
                    values (${id}, ${entrepriseId}, '{}'::jsonb, 'Client Démo SARL')`,
@@ -626,7 +635,9 @@ it('client de la facture : retenu s’il est de l’entreprise, null sinon, sans
   for (const [clientId, attendu] of cas) {
     const { status, corps } = await emettre(compte, factureDeTest(), { clientId });
     expect(status).toEqual(201);
-    const [ligne] = await base((sql) => sql`select client_id from factures where id = ${corps.id}`);
+    const ligne = premier(
+      await base((sql) => sql`select client_id from factures where id = ${corps.id}`),
+    );
     expect(ligne.client_id).toEqual(attendu);
   }
 });
@@ -787,10 +798,12 @@ it('référence de paiement distincte du numéro proposé : laissée telle quell
 
   const { status, corps } = await emettre(compte, facture);
   expect(status).toEqual(201);
-  const [ligne] = await base(
-    (sql) => sql`
+  const ligne = premier(
+    await base(
+      (sql) => sql`
     select invoice ->> 'id' as numero, invoice ->> 'remittanceInformation' as reference
       from factures where id = ${corps.id}`,
+    ),
   );
   expect(ligne).toEqual({ numero: corps.numero, reference: 'CLIENT-REF-42' });
 });

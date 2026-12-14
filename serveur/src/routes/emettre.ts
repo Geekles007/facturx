@@ -144,7 +144,8 @@ function lireCorps(texte: string): Corps {
  * l'entreprise sont lues : un numéro d'une autre entreprise ne laisse rien voir de sa devise (il
  * reste inconnu, `ORIGINE` à l'étape 8). Une facture émise ne change plus : le contrôle n'a pas besoin
  * du verrou. Les numéros passent en un seul tableau (`= any($1::text[])`), quel que soit leur nombre :
- * une liste dépliée compterait un paramètre par numéro, au-delà du plafond de Postgres (65 535). Une facture que le SDK ne saurait lire (type, devise ou références absents) passe ici
+ * une liste dépliée compterait un paramètre par numéro, au-delà du plafond de Postgres (65 535).
+ * Une facture que le SDK ne saurait lire (type, devise ou références absents) passe ici
  * sans contrôle : la validation la refusera.
  */
 async function controlerDeviseDeLAvoir(q: Sql, e: string, invoice: Invoice): Promise<void> {

@@ -71,10 +71,10 @@ it('le verrou est pris avant tout comptage, et le jour est lu après lui, dans l
   expect(await appliquerLimites(tx, 'entreprise-1', 'facture-1', requete(), avecTests)).toEqual(1);
 
   // L'attente du verrou est bornée, puis le verrou de l'entreprise, puis les comptes.
-  expect(requetes[0].texte.includes('lock_timeout'), requetes[0].texte).toBeTruthy();
-  expect(requetes[0].valeurs).toEqual(['10s']);
-  expect(requetes[1].texte.includes('pg_advisory_xact_lock'), requetes[1].texte).toBeTruthy();
-  expect(requetes[1].valeurs).toEqual([cleDuVerrou('entreprise-1')]);
+  expect(requetes[0]?.texte.includes('lock_timeout'), requetes[0]?.texte).toBeTruthy();
+  expect(requetes[0]?.valeurs).toEqual(['10s']);
+  expect(requetes[1]?.texte.includes('pg_advisory_xact_lock'), requetes[1]?.texte).toBeTruthy();
+  expect(requetes[1]?.valeurs).toEqual([cleDuVerrou('entreprise-1')]);
   expect(requetes.length).toEqual(4);
   for (const compte of requetes.slice(2))
     expect(compte.texte.includes('public.relances')).toBeTruthy();
@@ -84,10 +84,10 @@ it('le verrou est pris avant tout comptage, et le jour est lu après lui, dans l
     .map((r, i) => ({ r, i }))
     .filter(({ r }) => r.texte.includes('clock_timestamp() at time zone'));
   expect(horloges.length).toEqual(1);
-  expect(horloges[0].i > 1, 'l’horloge de la base est lue avant le verrou').toBeTruthy();
-  expect(horloges[0].r.texte.includes("'Europe/Paris'")).toBeTruthy();
+  expect((horloges[0]?.i ?? 0) > 1, 'l’horloge de la base est lue avant le verrou').toBeTruthy();
+  expect(horloges[0]?.r.texte.includes("'Europe/Paris'")).toBeTruthy();
   // Aucun jour n'est passé en paramètre : c'est la base qui le donne.
-  expect(horloges[0].r.valeurs.includes(null)).toBeTruthy();
+  expect(horloges[0]?.r.valeurs.includes(null)).toBeTruthy();
 });
 
 it('le jour que l’en-tête de test impose remplace l’horloge de la base, sous les mêmes gardes', async () => {
@@ -114,7 +114,7 @@ it('le niveau : relances envoyées de la facture plus un, au plus 3', async () =
     [2, 3],
     [3, 3],
     [7, 3],
-  ]) {
+  ] as [number, number][]) {
     const { tx } = fausseTransaction({ envoyees });
     expect(await appliquerLimites(tx, 'e', 'f', requete(), sansTests)).toEqual(niveau);
   }
@@ -134,7 +134,8 @@ async function limite(etat: Etat): Promise<{ status: number; corps: Record<strin
   const { tx } = fausseTransaction(etat);
   const reponse = await leve(appliquerLimites(tx, 'e', 'f', requete(), sansTests));
   expect(reponse instanceof Response).toBeTruthy();
-  return { status: reponse.status, corps: await reponse.json() };
+  const lue = reponse as Response;
+  return { status: lue.status, corps: (await lue.json()) as Record<string, unknown> };
 }
 
 it('le délai, le plafond du jour et le plafond des refus : 429 LIMITE, la plus tardive des échéances', async () => {
