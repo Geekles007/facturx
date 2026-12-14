@@ -10,10 +10,18 @@
 #
 # Aucune valeur secrète ici : seulement des références `${…}`, que Coolify remplit depuis ses variables
 # (marquées secrètes). `:?` arrête le déploiement si l'une manque. `FACTURX_TESTS` n'existe pas ici.
+#
+# Les journaux des conteneurs tournent : trois fichiers de 10 Mo au plus par conteneur, effacés avec
+# lui à chaque déploiement. La politique de confidentialité le dit (journaux techniques du serveur).
 x-image: &image
   build:
     context: ..
     dockerfile: serveur/Dockerfile
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '3'
 
 services:
   migrer:

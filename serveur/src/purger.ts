@@ -39,6 +39,11 @@
  *    - disjoncteur : sans une seule ligne dans `entreprises`, aucun balayage n'a lieu, la passe compte
  *      un échec et le journal dit pourquoi.
  *
+ * 3. Les limites de débit de Better Auth (`limites_debit`), dont la clé porte l'adresse IP
+ *    (`<ip>|<chemin>`) : une ligne dont la dernière requête date de plus d'un jour
+ *    (`AGE_LIMITE_JOURS`) est effacée. Les fenêtres de Better Auth se comptent en secondes ou en
+ *    minutes : une ligne plus vieille ne limite plus rien, elle ne garderait que l'adresse.
+ *
  * Les `verifications` de Better Auth (1.7.30) ne portent pas l'adresse : l'identifiant d'une
  * réinitialisation est `reset-password:{jeton}` et sa valeur l'identifiant de l'utilisateur ; celui d'une
  * suppression de compte `delete-account-{jeton}`, de même valeur ; les confirmations d'adresse (inscription,
@@ -61,6 +66,12 @@ const AGE_ORPHELIN_JOURS = 1;
 
 /** Au-delà, un PDF sans facture est suspect, jamais effacé (voir l'en-tête), en jours. */
 const AGE_SUSPECT_JOURS = 7;
+
+/**
+ * Âge au-delà duquel une ligne de `limites_debit` est effacée, en jours. `derniere_requete` est en
+ * millisecondes depuis l'époque Unix (`Date.now()` de Better Auth).
+ */
+const AGE_LIMITE_JOURS = 1;
 
 /** Objets examinés (ou effacés) par lot. */
 const LOT = 100;
@@ -270,9 +281,15 @@ async function balayerDossiers(deps: DepsPurge): Promise<number> {
   return effaces;
 }
 
+/** Efface les limites de débit dont la dernière requête a plus de `AGE_LIMITE_JOURS` jours. */
+async function effacerLimites(sql: Sql, maintenant: Date): Promise<void> {
+  const seuil = maintenant.getTime() - AGE_LIMITE_JOURS * 24 * 3_600_000;
+  await systeme(sql, (q) => q`delete from public.limites_debit where derniere_requete < ${seuil}`);
+}
+
 /**
- * Une passe de purge. `maintenant` ne sert qu'à l'âge des PDF orphelins (les tests l'avancent plutôt
- * que d'attendre) ; l'échéance des comptes est celle de la base.
+ * Une passe de purge. `maintenant` ne sert qu'à l'âge des PDF orphelins et des limites de débit (les
+ * tests l'avancent plutôt que d'attendre) ; l'échéance des comptes est celle de la base.
  */
 export async function purger(deps: DepsPurge, maintenant = new Date()): Promise<BilanPurge> {
   let echecs = 0;
@@ -346,6 +363,14 @@ export async function purger(deps: DepsPurge, maintenant = new Date()): Promise<
   } catch (e) {
     echecs++;
     journaliser('balayage des fichiers impossible', e);
+  }
+
+  // Les limites de débit ne dépendent ni des comptes ni des fichiers : effacées même si le reste échoue.
+  try {
+    await effacerLimites(deps.sql, maintenant);
+  } catch (e) {
+    echecs++;
+    journaliser('limites de débit non effacées, reprises à la prochaine passe', e);
   }
 
   return { comptes, orphelins, suspects, echecs };

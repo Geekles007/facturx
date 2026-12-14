@@ -729,6 +729,29 @@ it('purger : sans aucune entreprise en base, rien n’est effacé dans aucun buc
   expect(await lister('factures', `${dossier}/`)).toHaveLength(1);
 });
 
+it('purger : une limite de débit de plus d’un jour est effacée (elle ne garde que l’adresse IP), une plus récente reste', async () => {
+  const maintenant = new Date(Date.now() + heures(72));
+  const ip = nouvelleIp();
+  const vieille = `${ip}|/serveur/auth/sign-in/email`;
+  const recente = `${ip}|/serveur/auth/sign-up/email`;
+  await systeme(
+    sql(),
+    (q) => q`
+      insert into limites_debit (cle, compte, derniere_requete) values
+        (${vieille}, 1, ${maintenant.getTime() - heures(25)}),
+        (${recente}, 1, ${maintenant.getTime() - heures(23)})`,
+  );
+
+  const bilan = await passe(maintenant);
+  expect(bilan.echecs).toBe(0);
+  const restantes = await systeme(
+    sql(),
+    (q) => q<{ cle: string }[]>`
+      select cle from limites_debit where cle = any(${[vieille, recente]}::text[])`,
+  );
+  expect(restantes.map((l) => l.cle)).toEqual([recente]);
+});
+
 // ---------------------------------------------------------------------------------------------
 // La commande
 // ---------------------------------------------------------------------------------------------

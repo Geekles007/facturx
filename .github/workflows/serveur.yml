@@ -63,6 +63,8 @@ jobs:
             and (.services.serveur.ports == null)
             and (.services.migrer.ports == null)
             and (.services.serveur.depends_on.migrer.condition == "service_completed_successfully")
+            and ([.services.migrer, .services.serveur] | all(.logging.driver == "json-file"
+              and .logging.options["max-size"] == "10m" and .logging.options["max-file"] == "3"))
           ' /tmp/coolify.json
           unset DATABASE_URL_PROPRIETAIRE
           if docker compose -f serveur/coolify.compose.yml config -q 2>/dev/null; then
