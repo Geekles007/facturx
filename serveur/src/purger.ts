@@ -44,6 +44,10 @@
  *    (`AGE_LIMITE_JOURS`) est effacée. Les fenêtres de Better Auth se comptent en secondes ou en
  *    minutes : une ligne plus vieille ne limite plus rien, elle ne garderait que l'adresse.
  *
+ * 4. Les sessions et les vérifications de Better Auth expirées (`expire_le < now()`) : une session
+ *    expirée garderait sans fin l'adresse IP et le navigateur. Une session dure au plus 60 jours sans
+ *    visite (`auth/index.ts`) ; elle s'efface donc à la première passe qui suit son échéance.
+ *
  * Les `verifications` de Better Auth (1.7.30) ne portent pas l'adresse : l'identifiant d'une
  * réinitialisation est `reset-password:{jeton}` et sa valeur l'identifiant de l'utilisateur ; celui d'une
  * suppression de compte `delete-account-{jeton}`, de même valeur ; les confirmations d'adresse (inscription,
@@ -52,10 +56,10 @@
  * greffons de code à usage unique rangent ainsi), ce qui couvre aussi un changement de pratique.
  *
  * Une passe ciblée (`{ entreprise }`, `purger-cli --entreprise <id>`) ne fait que 1, pour cette seule
- * entreprise si elle est échue : ni balayage des fichiers, ni limites de débit. Elle sert au compte de test
- * de la bascule (docs/compte.md, 12.4, 4), qui doit disparaître sans que la passe touche aux comptes
- * repris de Supabase (un compte échu de la copie y serait purgé, et le contrôle qui suit le compterait
- * comme un écart).
+ * entreprise si elle est échue : ni balayage des fichiers, ni limites de débit, ni sessions
+ * expirées. Elle sert au compte de test de la bascule (docs/compte.md, 12.4, 4), qui doit disparaître
+ * sans que la passe touche aux comptes repris de Supabase (un compte échu de la copie y serait purgé,
+ * et le contrôle qui suit le compterait comme un écart).
  *
  * Une erreur sur une entreprise ne bloque ni les autres ni les orphelins : elle est journalisée (son
  * identifiant, le nom et le code de l'erreur, aucune donnée personnelle), comptée dans `echecs`, et la
@@ -294,6 +298,18 @@ async function effacerLimites(sql: Sql, maintenant: Date): Promise<void> {
 }
 
 /**
+ * Efface les sessions et les vérifications de Better Auth expirées : une session expirée ne s'ouvre
+ * plus, mais garderait l'adresse IP et le navigateur ; une vérification expirée ne sert plus à rien.
+ * L'échéance est celle de la base (`now()`), comme celle des comptes.
+ */
+async function effacerExpirees(sql: Sql): Promise<void> {
+  await systeme(sql, async (q) => {
+    await q`delete from public.sessions where expire_le < now()`;
+    await q`delete from public.verifications where expire_le < now()`;
+  });
+}
+
+/**
  * Une passe de purge. `maintenant` ne sert qu'à l'âge des PDF orphelins et des limites de débit (les
  * tests l'avancent plutôt que d'attendre) ; l'échéance des comptes est celle de la base.
  */
@@ -346,7 +362,7 @@ export async function purger(
   }
 
   let suspects = 0;
-  // Une passe ciblée s'arrête là : ni balayage, ni limites (voir l'en-tête).
+  // Une passe ciblée s'arrête là : ni balayage, ni limites, ni sessions expirées (voir l'en-tête).
   if (cible !== undefined) return { comptes, orphelins, suspects, echecs };
 
   // Après les comptes : les fichiers qu'une passe précédente a laissés partent cette nuit.
@@ -389,6 +405,17 @@ export async function purger(
   } catch (e) {
     echecs++;
     journaliser('limites de débit non effacées, reprises à la prochaine passe', e);
+  }
+
+  // Les sessions et vérifications expirées, à part elles aussi.
+  try {
+    await effacerExpirees(deps.sql);
+  } catch (e) {
+    echecs++;
+    journaliser(
+      'sessions et vérifications expirées non effacées, reprises à la prochaine passe',
+      e,
+    );
   }
 
   return { comptes, orphelins, suspects, echecs };

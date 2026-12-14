@@ -829,6 +829,75 @@ it('purger : une limite de débit de plus d’un jour est effacée (elle ne gard
   expect(restantes.map((l) => l.cle)).toEqual([recente]);
 });
 
+/** Une session et une vérification de `compte`, expirées (`expiree`) ou encore valables ; leurs ids. */
+async function sessionEtVerification(
+  userId: string,
+  expiree: boolean,
+): Promise<{ session: string; verification: string }> {
+  const expire = expiree ? '-1 minute' : '1 day';
+  const [s] = await systeme(
+    sql(),
+    (q) => q<{ id: string }[]>`
+      insert into sessions (utilisateur_id, jeton, expire_le)
+      values (${userId}, ${crypto.randomUUID()}, now() + ${expire}::interval) returning id`,
+  );
+  const [v] = await systeme(
+    sql(),
+    (q) => q<{ id: string }[]>`
+      insert into verifications (identifiant, valeur, expire_le)
+      values (${`reset-password:${crypto.randomUUID()}`}, ${userId}, now() + ${expire}::interval)
+      returning id`,
+  );
+  return { session: premier([s]).id, verification: premier([v]).id };
+}
+
+async function restantes(ids: { session: string; verification: string }[]) {
+  const sessions = await systeme(
+    sql(),
+    (q) => q<{ id: string }[]>`
+      select id from sessions where id = any(${ids.map((i) => i.session)}::uuid[])`,
+  );
+  const verifications = await systeme(
+    sql(),
+    (q) => q<{ id: string }[]>`
+      select id from verifications where id = any(${ids.map((i) => i.verification)}::uuid[])`,
+  );
+  return {
+    sessions: sessions.map((l) => l.id).sort(),
+    verifications: verifications.map((l) => l.id).sort(),
+  };
+}
+
+it('purger : les sessions et vérifications expirées sont effacées, les valables restent', async () => {
+  const compte = await creerCompte();
+  const expirees = await sessionEtVerification(compte.userId, true);
+  const valables = await sessionEtVerification(compte.userId, false);
+
+  const bilan = await passe();
+  expect(bilan.echecs).toBe(0);
+  expect(await restantes([expirees, valables])).toEqual({
+    sessions: [valables.session],
+    verifications: [valables.verification],
+  });
+  expect(await seConnecte(compte)).toBe(true);
+});
+
+it('purger ciblée (--entreprise) : les sessions et vérifications expirées restent', async () => {
+  const cible = await entrepriseGarnie();
+  await echoir(cible);
+  const temoin = await creerCompte();
+  const expirees = await sessionEtVerification(temoin.userId, true);
+
+  const bilan = await purger({ sql: sql(), stockage: stockage() }, new Date(), {
+    entreprise: cible.entrepriseId,
+  });
+  expect(bilan.comptes).toBe(1);
+  expect(await restantes([expirees])).toEqual({
+    sessions: [expirees.session],
+    verifications: [expirees.verification],
+  });
+});
+
 // ---------------------------------------------------------------------------------------------
 // La commande
 // ---------------------------------------------------------------------------------------------
