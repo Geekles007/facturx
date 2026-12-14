@@ -11,8 +11,9 @@
 #      dépôt, manifeste, rien de secret dans le journal ; clé privée refusée comme destinataire ;
 #   3. la rétention : une nuit en échec n'efface rien, une nuit réussie efface l'ancienne seulement ;
 #   4. la base et les buckets sont vidés ; refus d'une cible non vide (bucket, puis base) ;
-#   5. la restauration ; mêmes lignes (empreinte de chaque table), mêmes fichiers (SHA-256), objets
-#      aux bons propriétaires, droits et RLS en place ; une seconde restauration est refusée ;
+#   5. la restauration ; mêmes lignes (empreinte de chaque table), sauf les sessions et vérifications
+#      de Better Auth, vidées ; mêmes fichiers (SHA-256), objets aux bons propriétaires, droits et RLS
+#      en place ; une seconde restauration est refusée ;
 #   6. un manifeste qui ment (un compte de trop) fait échouer la restauration, bruyamment ;
 #      `--base-seule` ne touche pas aux buckets.
 #
@@ -131,6 +132,13 @@ select f.id, f.entreprise_id, 'F-' || f.n, '380', date '2026-12-01', 'Client ' |
           from public.membres m join public.utilisateurs u on u.id = m.user_id,
                generate_series(1, 3) n
          where u.email in ('a@exemple.fr', 'b@exemple.fr')) f;
+-- Une session et une vérification : sauvegardées, mais vidées à la restauration.
+insert into public.sessions (utilisateur_id, jeton, expire_le, adresse_ip)
+select id, 'jeton-essai', now() + interval '1 day', '203.0.113.9'
+  from public.utilisateurs where email = 'a@exemple.fr';
+insert into public.verifications (identifiant, valeur, expire_le)
+select 'reset-password:essai', id::text, now() + interval '1 hour'
+  from public.utilisateurs where email = 'a@exemple.fr';
 SQL
 mkdir -p "$tmp/graine/factures" "$tmp/graine/fichiers"
 while IFS='|' read -r entreprise facture; do
@@ -159,6 +167,11 @@ empreintes_fichiers() {
 }
 avant_base=$(empreintes_base)
 avant_fichiers=$(empreintes_fichiers)
+grep -qE '^sessions 1 ' <<<"$avant_base" && grep -qE '^verifications 1 ' <<<"$avant_base" ||
+  echec 'graine : une session et une vérification attendues.'
+# Après une restauration, les sessions et vérifications sont vides (restaurer-coolify.sh les vide :
+# elles rouvriraient des sessions fermées depuis la sauvegarde) ; md5 de la chaîne vide.
+attendu_base=$(sed -E 's/^(sessions|verifications) .*/\1 0 d41d8cd98f00b204e9800998ecf8427e/' <<<"$avant_base")
 [[ $(wc -l <<<"$avant_fichiers") -eq 10 ]] || echec "graine : 10 fichiers attendus, $(wc -l <<<"$avant_fichiers") trouvés."
 ok "graine : $(wc -l <<<"$avant_base" | tr -d ' ') tables, 10 fichiers"
 
@@ -268,12 +281,12 @@ sortie=$(dans_image "${env_restauration[@]}" -- restaurer-coolify.sh /essai/arch
 sed 's/^/    /' <<<"$sortie"
 grep -q 'SUSPENDRE la tâche planifiée « purge »' <<<"$sortie" || echec 'le rappel de la purge manque.'
 apres_base=$(empreintes_base)
-[[ "$apres_base" == "$avant_base" ]] || {
-  diff <(echo "$avant_base") <(echo "$apres_base") || true
-  echec 'les tables restaurées diffèrent de celles sauvegardées.'
+[[ "$apres_base" == "$attendu_base" ]] || {
+  diff <(echo "$attendu_base") <(echo "$apres_base") || true
+  echec 'les tables restaurées diffèrent de celles sauvegardées (sessions et vérifications vidées).'
 }
 [[ "$(empreintes_fichiers)" == "$avant_fichiers" ]] || echec 'les fichiers restaurés diffèrent des sauvegardés.'
-ok 'mêmes lignes (empreinte de chaque table) et mêmes fichiers (SHA-256)'
+ok 'mêmes lignes (empreinte de chaque table), sessions et vérifications vidées ; mêmes fichiers (SHA-256)'
 
 # Propriétaires et droits : tout à facturx_proprietaire, les droits des rôles et la RLS en place.
 autres=$(outil_sql "$BASE" -c "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -329,7 +342,7 @@ echo 'x' >"$tmp/intrus.txt"
 rc copyto /essai/intrus.txt "m:$BF/intrus.txt"
 sortie=$(dans_image -e "RESTAURATION_DB_URL=$URL_PROPRIETAIRE" -- restaurer-coolify.sh /essai/archive.tar.age \
   --cle /essai/cle.txt --base-seule 2>&1) || { echo "$sortie"; echec '--base-seule a échoué.'; }
-[[ "$(empreintes_base)" == "$avant_base" ]] || echec '--base-seule : tables différentes.'
+[[ "$(empreintes_base)" == "$attendu_base" ]] || echec '--base-seule : tables différentes (sessions et vérifications vidées ?).'
 [[ $(rc lsjson "m:$BF" --files-only | jq length) -eq 1 ]] || echec '--base-seule a touché au bucket.'
 ok '--base-seule : base restaurée, buckets intacts'
 
@@ -360,7 +373,7 @@ sortie=$(dans_image -e RESTAURATION_S3_ENDPOINT=http://minio:9000 -e RESTAURATIO
   -- restaurer-coolify.sh /essai/archive.tar.age --cle /essai/cle.txt --buckets-seuls 2>&1) ||
   { echo "$sortie"; echec '--buckets-seuls a échoué.'; }
 [[ "$(empreintes_fichiers)" == "$avant_fichiers" ]] || echec '--buckets-seuls : fichiers différents.'
-[[ "$(empreintes_base)" == "$avant_base" ]] || echec '--buckets-seuls a touché à la base.'
+[[ "$(empreintes_base)" == "$attendu_base" ]] || echec '--buckets-seuls a touché à la base.'
 if dans_image -e RESTAURATION_S3_ENDPOINT=http://minio:9000 -e RESTAURATION_S3_REGION=fr-par \
   -e "RESTAURATION_S3_CLE=$S3_CLE" -e "RESTAURATION_S3_SECRET=$S3_SECRET" \
   -e "RESTAURATION_BUCKET_FACTURES=$BF" -e "RESTAURATION_BUCKET_FICHIERS=$BI" \

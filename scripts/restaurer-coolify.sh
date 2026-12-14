@@ -23,7 +23,8 @@
 # 3. `pg_restore --no-owner --single-transaction` : tout appartient au rôle connecté, donc à
 #    `facturx_proprietaire`, et les droits (GRANT), la RLS et les déclencheurs sont ceux de la
 #    sauvegarde. `pg_dump` range les déclencheurs et les contraintes après les données : aucun ne joue
-#    pendant le chargement.
+#    pendant le chargement. Puis `truncate public.sessions, public.verifications` : une session ou un
+#    lien de la sauvegarde ne se rouvre pas (les comptes se reconnectent).
 # 4. Envoie les fichiers dans les deux buckets, avec leur type (PDF ; PNG, JPEG, TTF).
 # 5. Recompte les lignes de CHAQUE table, les migrations, et les objets et octets de chaque bucket, et
 #    les compare au manifeste de l'archive : un écart est dit, et le script sort en erreur.
@@ -222,6 +223,10 @@ if [[ -z "$buckets_seuls" ]]; then
   echo 'restauration : base'
   "$PG_RESTORE" --no-owner --single-transaction --exit-on-error --dbname="$PGDATABASE" \
     "$clair/base.dump" || echec 'pg_restore a échoué ; la transaction est annulée, la base est restée vide.'
+  # Les sessions et vérifications de Better Auth de la sauvegarde rouvriraient des sessions fermées
+  # depuis (déconnexion, mot de passe changé) et des liens déjà servis : vidées. Chacun se reconnecte.
+  cible_sql -c 'truncate public.sessions, public.verifications' >/dev/null ||
+    echec 'les sessions et vérifications restaurées n’ont pas pu être vidées : ne pas ouvrir le serveur.'
 fi
 
 # --- 4. Les fichiers, type par type.
@@ -243,6 +248,8 @@ ecarts=0
 if [[ -z "$buckets_seuls" ]]; then
   while IFS=' ' read -r table attendu; do
     [[ -n "$table" ]] || continue
+    # Vidées après le chargement (étape 3).
+    [[ "$table" != public.sessions && "$table" != public.verifications ]] || attendu=0
     trouve=$(cible_sql -c "select count(*) from $table")
     if [[ "$trouve" != "$attendu" ]]; then
       echo "restauration : $table : $attendu lignes sauvegardées, $trouve restaurées" >&2
