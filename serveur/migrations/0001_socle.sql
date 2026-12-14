@@ -88,8 +88,9 @@ create table public.verifications (
 );
 create index verifications_identifiant_idx on public.verifications (identifiant);
 
+-- Better Auth n'y donne pas d'identifiant à la création : la base le tire.
 create table public.limites_debit (
-  id text primary key,
+  id uuid primary key default gen_random_uuid(),
   cle text not null unique,
   compte integer not null,
   derniere_requete bigint not null

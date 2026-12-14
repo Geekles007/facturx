@@ -1,0 +1,366 @@
+/**
+ * Les comptes (spec § 6) : Better Auth, monté sur `/serveur/auth/*`, sur nos tables de la migration
+ * 0001 (`utilisateurs`, `comptes_auth`, `sessions`, `verifications`, `limites_debit`).
+ *
+ * Better Auth a son propre pool `pg`, dont chaque connexion démarre en `facturx_systeme`
+ * (`-c role=…`) : la connexion du serveur (`facturx_serveur`, `noinherit`) ne lit rien seule, et
+ * Better Auth ne sait pas poser `set local role` à chaque transaction.
+ *
+ * Les liens des courriels mènent au Studio, qui appelle ensuite l'API de Better Auth :
+ *   `{FACTURX_ORIGINE}/studio/?action=…&jeton=…` (ou `/en/studio/` en anglais), où `action` vaut
+ *   - `confirmer` : confirmer l'adresse d'inscription, `GET /serveur/auth/verify-email?token=jeton` ;
+ *   - `reinitialiser` : choisir un nouveau mot de passe,
+ *     `POST /serveur/auth/reset-password { token: jeton, newPassword }` ;
+ *   - `changer-adresse` : l'ancienne adresse confirme le changement, `GET …/verify-email?token=jeton`,
+ *     qui envoie le second lien à la nouvelle adresse ;
+ *   - `confirmer-adresse` : la nouvelle adresse se confirme, `GET …/verify-email?token=jeton` ;
+ *     l'adresse change alors, pas avant.
+ * La langue d'un courriel est le paramètre `langue` (`fr` ou `en`) de la demande qui l'envoie :
+ * `POST /serveur/auth/sign-up/email?langue=en`, et de même pour `verify-email` au premier temps du
+ * changement d'adresse, dont la réponse envoie le second courriel.
+ */
+import { betterAuth } from 'better-auth';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
+import type { Context, MiddlewareHandler } from 'hono';
+import { deleteCookie, getCookie } from 'hono/cookie';
+import pg from 'pg';
+import type { Sql } from 'postgres';
+import type { CodeErreur, EnvServeur } from '../app.js';
+import { resumer } from '../app.js';
+import type { Config } from '../config.js';
+import { systeme } from '../db.js';
+import type { Envoyeur } from './courriels.js';
+import { composer, type Gabarit, langueDe } from './gabarits.js';
+import { estBcrypt, hacher, verifier } from './mots-de-passe.js';
+
+export type { Envoyeur } from './courriels.js';
+
+/** Sept jours, la durée par défaut de Better Auth ; prolongée à l'usage. */
+const DUREE_SESSION = 7 * 24 * 60 * 60;
+
+/** Le cookie témoin, lisible du Studio : une session est ouverte, le code du compte peut se charger. */
+export const TEMOIN = 'facturx_connecte';
+const ATTRIBUTS_TEMOIN = { path: '/', sameSite: 'strict', secure: true, httpOnly: false } as const;
+
+/** Les routes dont la réponse perd le jeton de session (voir le crochet `after`). */
+const SANS_JETON = new Set(['/sign-in/email', '/sign-up/email', '/get-session']);
+
+function estObjet(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !(v instanceof Response) && !(v instanceof Error);
+}
+
+/** La version des CGU acceptée, `AAAA-MM`, comme le déclencheur d'inscription l'exige. */
+const VERSION_CGU = /^[0-9]{4}-[0-9]{2}$/;
+
+/** Le lien du Studio pour `action`, dans la langue du courriel. */
+function lienStudio(config: Config, langue: 'fr' | 'en', action: string, jeton: string): string {
+  const url = new URL(`${langue === 'en' ? '/en' : ''}/studio/`, config.facturxOrigine);
+  url.searchParams.set('action', action);
+  url.searchParams.set('jeton', jeton);
+  return url.href;
+}
+
+/**
+ * Le type de demande que porte un jeton de vérification (un JWT signé de Better Auth) :
+ * `change-email-verification` pour le second temps du changement d'adresse. On lit la charge sans
+ * vérifier la signature : Better Auth vient de signer ce jeton, et il ne sert qu'à choisir le gabarit.
+ */
+function typeDeDemande(jeton: string): string | undefined {
+  try {
+    const charge = JSON.parse(Buffer.from(jeton.split('.')[1] ?? '', 'base64url').toString('utf8'));
+    return typeof charge?.requestType === 'string' ? charge.requestType : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) {
+  async function envoyerGabarit(
+    a: string,
+    gabarit: Gabarit,
+    action: string,
+    jeton: string,
+    requete: Request | undefined,
+    nouvelleAdresse?: string,
+  ): Promise<void> {
+    const langue = langueDe(requete);
+    const lien = lienStudio(config, langue, action, jeton);
+    await envoyer({ a, ...composer(gabarit, langue, { lien, nouvelleAdresse }) });
+  }
+
+  /**
+   * Après une connexion réussie, une empreinte bcrypt (compte repris de Supabase) est remplacée par
+   * une empreinte scrypt. La mise à jour ne touche que l'empreinte lue : une connexion concurrente
+   * qui l'a déjà remplacée n'est pas écrasée. Un échec n'empêche pas la connexion : il est journalisé,
+   * et la prochaine connexion réessaie.
+   */
+  async function convertirEmpreinte(userId: string, motDePasse: string): Promise<void> {
+    try {
+      const [compte] = await systeme(
+        sql,
+        (q) => q`select mot_de_passe from comptes_auth
+                 where utilisateur_id = ${userId} and fournisseur = 'credential'`,
+      );
+      const ancienne = compte?.mot_de_passe as string | null | undefined;
+      if (!ancienne || !estBcrypt(ancienne)) return;
+      const nouvelle = await hacher(motDePasse);
+      await systeme(
+        sql,
+        (q) => q`update comptes_auth set mot_de_passe = ${nouvelle}, modifie_le = now()
+                 where utilisateur_id = ${userId} and fournisseur = 'credential'
+                   and mot_de_passe = ${ancienne}`,
+      );
+    } catch (e) {
+      console.error(JSON.stringify({ auth: 'conversion-empreinte', erreur: resumer(e) }));
+    }
+  }
+
+  return betterAuth({
+    appName: 'facturx',
+    baseURL: config.facturxOrigine,
+    basePath: '/serveur/auth',
+    secret: config.facturxSecretAuth,
+    trustedOrigins: [config.facturxOrigine],
+    database: pool,
+    telemetry: { enabled: false },
+    // Une ligne JSON par erreur, le message seul : les arguments de Better Auth peuvent porter une
+    // requête SQL et ses valeurs (adresse, empreinte, jeton).
+    logger: {
+      level: 'error',
+      log: (niveau, message) => console.error(JSON.stringify({ auth: niveau, message })),
+    },
+
+    user: {
+      modelName: 'utilisateurs',
+      fields: {
+        name: 'nom',
+        email: 'email',
+        emailVerified: 'email_verifie',
+        image: 'image',
+        createdAt: 'cree_le',
+        updatedAt: 'modifie_le',
+      },
+      additionalFields: {
+        // Requise à l'inscription ; le crochet `before` en vérifie la forme et refuse de la changer.
+        cgu_version: { type: 'string', required: true, input: true },
+      },
+      // Better Auth envoie d'abord la demande à l'ancienne adresse (`changement-ancienne`) ; une fois
+      // confirmée, le lien de la nouvelle (`changement-nouvelle`, par `sendVerificationEmail`) ;
+      // l'adresse ne change qu'à la confirmation de la nouvelle. Pour un compte non confirmé, seule la
+      // nouvelle confirme : sans session (connexion refusée tant qu'il n'est pas confirmé), ce cas ne
+      // se présente pas.
+      changeEmail: {
+        enabled: true,
+        sendChangeEmailConfirmation: async ({ user, newEmail, token }, requete) => {
+          await envoyerGabarit(
+            user.email,
+            'changement-ancienne',
+            'changer-adresse',
+            token,
+            requete,
+            newEmail,
+          );
+        },
+      },
+    },
+    session: {
+      modelName: 'sessions',
+      fields: {
+        userId: 'utilisateur_id',
+        token: 'jeton',
+        expiresAt: 'expire_le',
+        ipAddress: 'adresse_ip',
+        userAgent: 'agent',
+        createdAt: 'cree_le',
+        updatedAt: 'modifie_le',
+      },
+      expiresIn: DUREE_SESSION,
+    },
+    account: {
+      modelName: 'comptes_auth',
+      fields: {
+        userId: 'utilisateur_id',
+        accountId: 'compte_id',
+        providerId: 'fournisseur',
+        password: 'mot_de_passe',
+        accessToken: 'jeton_acces',
+        refreshToken: 'jeton_rafraichissement',
+        idToken: 'jeton_id',
+        accessTokenExpiresAt: 'jeton_acces_expire_le',
+        refreshTokenExpiresAt: 'jeton_rafraichissement_expire_le',
+        scope: 'portee',
+        createdAt: 'cree_le',
+        updatedAt: 'modifie_le',
+      },
+    },
+    verification: {
+      modelName: 'verifications',
+      fields: {
+        identifier: 'identifiant',
+        value: 'valeur',
+        expiresAt: 'expire_le',
+        createdAt: 'cree_le',
+        updatedAt: 'modifie_le',
+      },
+    },
+    // Les limites intégrées (connexion, inscription : 3 par 10 s et par adresse IP ; courriels : 3
+    // par minute), en base : elles valent pour toutes les instances du serveur.
+    rateLimit: {
+      enabled: true,
+      storage: 'database',
+      modelName: 'limites_debit',
+      fields: { key: 'cle', count: 'compte', lastRequest: 'derniere_requete' },
+    },
+
+    // La longueur minimale ne vaut que pour l'inscription, la réinitialisation et le changement :
+    // Better Auth ne la contrôle pas à la connexion (`sign-in/email` ne vérifie que la longueur
+    // maximale), et un compte repris de Supabase avec 6 caractères se connecte.
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: true,
+      minPasswordLength: 8,
+      autoSignIn: false,
+      revokeSessionsOnPasswordReset: true,
+      password: { hash: hacher, verify: verifier },
+      sendResetPassword: async ({ user, token }, requete) => {
+        await envoyerGabarit(user.email, 'reinitialisation', 'reinitialiser', token, requete);
+      },
+    },
+    emailVerification: {
+      sendOnSignUp: true,
+      autoSignInAfterVerification: false,
+      sendVerificationEmail: async ({ user, token }, requete) => {
+        if (typeDeDemande(token) === 'change-email-verification') {
+          await envoyerGabarit(
+            user.email,
+            'changement-nouvelle',
+            'confirmer-adresse',
+            token,
+            requete,
+          );
+        } else {
+          await envoyerGabarit(user.email, 'confirmation', 'confirmer', token, requete);
+        }
+      },
+    },
+
+    advanced: {
+      database: { generateId: 'uuid' },
+      // Cookies propres à l'hôte (aucun `Domain`), `Secure`, `HttpOnly`, `SameSite=Strict`.
+      useSecureCookies: true,
+      cookiePrefix: 'facturx',
+      defaultCookieAttributes: { secure: true, httpOnly: true, sameSite: 'strict', path: '/' },
+    },
+
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === '/sign-up/email') {
+          const version = (ctx.body as { cgu_version?: unknown } | undefined)?.cgu_version;
+          if (typeof version !== 'string' || !VERSION_CGU.test(version)) {
+            throw new APIError('BAD_REQUEST', {
+              code: 'CGU_ABSENTES',
+              message: 'L’acceptation des CGU (version AAAA-MM) est requise.',
+            });
+          }
+        }
+        // La version des CGU est celle acceptée à l'inscription : le compte ne la change pas.
+        if (ctx.path === '/update-user' && ctx.body && 'cgu_version' in ctx.body) {
+          throw new APIError('BAD_REQUEST', {
+            code: 'CGU_FIGEES',
+            message: 'La version des CGU ne se change pas.',
+          });
+        }
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        const nouvelle = ctx.context.newSession;
+        if (nouvelle) {
+          ctx.setCookie(TEMOIN, '1', { ...ATTRIBUTS_TEMOIN, maxAge: DUREE_SESSION });
+          if (ctx.path === '/sign-in/email') {
+            const motDePasse = (ctx.body as { password?: unknown }).password;
+            if (typeof motDePasse === 'string') {
+              await convertirEmpreinte(nouvelle.user.id, motDePasse);
+            }
+          }
+        }
+        if (ctx.path === '/sign-out') {
+          ctx.setCookie(TEMOIN, '', { ...ATTRIBUTS_TEMOIN, maxAge: 0 });
+        }
+        // Le jeton de session ne vit que dans le cookie `HttpOnly` : Better Auth le recopie dans le
+        // corps de la connexion et de `get-session`, où le JavaScript de la page le lirait.
+        const rendu = ctx.context.returned;
+        if (SANS_JETON.has(ctx.path) && estObjet(rendu)) {
+          const { token: _, ...reste } = rendu;
+          if (estObjet(reste.session)) {
+            const { token: __, ...session } = reste.session;
+            return ctx.json({ ...reste, session });
+          }
+          return ctx.json(reste);
+        }
+      }),
+    },
+  });
+}
+
+export type Auth = ReturnType<typeof construire>;
+
+const pools = new WeakMap<Auth, pg.Pool>();
+
+export function creerAuth(config: Config, sql: Sql, envoyer: Envoyeur): Auth {
+  const pool = new pg.Pool({
+    connectionString: config.databaseUrl,
+    options: '-c role=facturx_systeme',
+    max: 5,
+    idleTimeoutMillis: 20_000,
+  });
+  const auth = construire(config, pool, sql, envoyer);
+  pools.set(auth, pool);
+  return auth;
+}
+
+/** Ferme le pool de Better Auth (arrêt du serveur, fin des tests). */
+export async function fermerAuth(auth: Auth): Promise<void> {
+  await pools.get(auth)?.end();
+}
+
+export interface Utilisateur {
+  userId: string;
+  email: string;
+  confirme: boolean;
+}
+
+/**
+ * L'utilisateur de la session de la requête, ou `undefined` (pas de cookie, session expirée ou
+ * révoquée). Les cookies que Better Auth renvoie (session prolongée, cookie effacé) sont recopiés
+ * sur la réponse ; sans session, le cookie témoin est effacé aussi.
+ */
+export async function session(c: Context<EnvServeur>): Promise<Utilisateur | undefined> {
+  const { headers, response } = await c
+    .get('auth')
+    .api.getSession({ headers: c.req.raw.headers, returnHeaders: true });
+  for (const v of headers.getSetCookie()) c.header('set-cookie', v, { append: true });
+  if (!response) {
+    if (getCookie(c, TEMOIN)) deleteCookie(c, TEMOIN, ATTRIBUTS_TEMOIN);
+    return undefined;
+  }
+  return {
+    userId: response.user.id,
+    email: response.user.email,
+    confirme: response.user.emailVerified,
+  };
+}
+
+/** Les routes de données : sans session, 401 `SESSION` ; sinon `c.get('utilisateur')`. */
+export const exigerSession: MiddlewareHandler<EnvServeur> = async (c, next) => {
+  const u = await session(c);
+  if (!u) {
+    return c.json(
+      {
+        code: 'SESSION' satisfies CodeErreur,
+        message: 'Session absente ou expirée : reconnectez-vous.',
+      },
+      401,
+    );
+  }
+  c.set('utilisateur', u);
+  await next();
+};

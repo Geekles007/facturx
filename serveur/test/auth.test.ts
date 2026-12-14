@@ -1,0 +1,490 @@
+import { randomUUID } from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import type { Hono } from 'hono';
+import type { Sql } from 'postgres';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { creerApp, type EnvServeur } from '../src/app.ts';
+import { brevoEnvoyeur, mailpitEnvoyeur } from '../src/auth/courriels.ts';
+import { type Auth, creerAuth, exigerSession, fermerAuth } from '../src/auth/index.ts';
+import { systeme } from '../src/db.ts';
+import type { Stockage } from '../src/stockage.ts';
+import {
+  baseDeTest,
+  configDeTest,
+  courriels,
+  creerUtilisateur,
+  detruireBases,
+  nombreDeCourriels,
+  urlDe,
+} from './aide.ts';
+
+const ORIGINE = configDeTest.facturxOrigine;
+const COOKIE_SESSION = '__Secure-facturx.session_token';
+
+let sql: Sql;
+let auth: Auth;
+let app: Hono<EnvServeur>;
+
+beforeAll(async () => {
+  sql = await baseDeTest();
+  const config = { ...configDeTest, databaseUrl: urlDe(sql) };
+  auth = creerAuth(config, sql, mailpitEnvoyeur);
+  app = creerApp({ config, sql, stockage: {} as Stockage, auth });
+  // Une route de données type : la session exigée, l'utilisateur rendu.
+  app.get('/serveur/essai/moi', exigerSession, (c) => c.json(c.get('utilisateur')));
+});
+
+afterAll(async () => {
+  await fermerAuth(auth);
+  await detruireBases();
+});
+
+// Chaque test a sa propre adresse IP : les limites de débit (3 connexions par 10 s et par adresse)
+// ne se croisent pas d'un test à l'autre.
+let compteurIp = 0;
+function nouvelleIp(): string {
+  compteurIp++;
+  return `10.0.${Math.floor(compteurIp / 250)}.${(compteurIp % 250) + 1}`;
+}
+
+function adresse(prefixe: string): string {
+  return `${prefixe}-${randomUUID().slice(0, 8)}@exemple.fr`;
+}
+
+async function appeler(
+  chemin: string,
+  {
+    methode = 'POST',
+    corps,
+    cookie,
+    ip,
+  }: { methode?: string; corps?: unknown; cookie?: string; ip: string },
+): Promise<Response> {
+  const headers: Record<string, string> = { origin: ORIGINE, 'x-forwarded-for': ip };
+  if (corps !== undefined) headers['content-type'] = 'application/json';
+  if (cookie) headers.cookie = cookie;
+  return app.request(chemin, {
+    method: methode,
+    headers,
+    ...(corps === undefined ? {} : { body: JSON.stringify(corps) }),
+  });
+}
+
+/** Les `Set-Cookie` d'une réponse, par nom. */
+function setCookies(rep: Response): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const ligne of rep.headers.getSetCookie()) m.set(ligne.split('=')[0] as string, ligne);
+  return m;
+}
+
+/** L'en-tête `Cookie` que le navigateur renverrait après `rep` (les cookies non vides). */
+function enTeteCookie(rep: Response): string {
+  return rep.headers
+    .getSetCookie()
+    .map((ligne) => ligne.split(';')[0] as string)
+    .filter((paire) => !paire.endsWith('='))
+    .join('; ');
+}
+
+/** Le lien vers le Studio d'un courriel, et ses paramètres. */
+function lien(texte: string): URL {
+  const trouve = texte.match(/http:\/\/localhost:3000\/(?:en\/)?studio\/\?[^\s"<>]+/);
+  if (!trouve) throw new Error(`aucun lien vers le Studio dans :\n${texte}`);
+  return new URL(trouve[0]);
+}
+
+async function inscrire(email: string, ip: string, motDePasse = 'motdepasse-1', langue?: string) {
+  return appeler(`/serveur/auth/sign-up/email${langue ? `?langue=${langue}` : ''}`, {
+    ip,
+    corps: { email, password: motDePasse, name: '', cgu_version: '2026-11' },
+  });
+}
+
+async function connecter(email: string, motDePasse: string, ip: string) {
+  return appeler('/serveur/auth/sign-in/email', { ip, corps: { email, password: motDePasse } });
+}
+
+/** Inscrit et confirme un compte, puis le connecte : l'en-tête `Cookie` de sa session. */
+async function compteConnecte(email: string, ip: string, motDePasse = 'motdepasse-1') {
+  expect((await inscrire(email, ip, motDePasse)).status).toBe(200);
+  const [c] = await courriels(email);
+  const jeton = lien(c?.texte ?? '').searchParams.get('jeton');
+  const conf = await appeler(`/serveur/auth/verify-email?token=${jeton}`, { methode: 'GET', ip });
+  expect(conf.status).toBe(200);
+  const rep = await connecter(email, motDePasse, ip);
+  expect(rep.status).toBe(200);
+  return enTeteCookie(rep);
+}
+
+async function utilisateur(email: string) {
+  const lignes = await systeme(
+    sql,
+    (q) => q`select id, email, email_verifie, cgu_version from utilisateurs where email = ${email}`,
+  );
+  return lignes[0];
+}
+
+/** Un compte repris de Supabase : son empreinte bcrypt, telle que `auth.users` la tenait. */
+async function compteMigre(email: string, motDePasse: string): Promise<string> {
+  const id = await creerUtilisateur(sql, email, { confirme: true });
+  const empreinte = bcrypt.hashSync(motDePasse, 4);
+  await systeme(
+    sql,
+    (q) => q`insert into comptes_auth (utilisateur_id, compte_id, fournisseur, mot_de_passe)
+             values (${id}, ${id}, 'credential', ${empreinte})`,
+  );
+  return id;
+}
+
+async function empreinte(id: string): Promise<string> {
+  const [l] = await systeme(
+    sql,
+    (q) => q`select mot_de_passe from comptes_auth where utilisateur_id = ${id}`,
+  );
+  return l?.mot_de_passe as string;
+}
+
+describe('inscription', () => {
+  it('inscription sans CGU refusée', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('sans-cgu');
+    const sans = await appeler('/serveur/auth/sign-up/email', {
+      ip,
+      corps: { email, password: 'motdepasse-1', name: '' },
+    });
+    expect(sans.status).toBe(400);
+    const mauvaise = await appeler('/serveur/auth/sign-up/email', {
+      ip,
+      corps: { email, password: 'motdepasse-1', name: '', cgu_version: 'oui' },
+    });
+    expect(mauvaise.status).toBe(400);
+    expect(await utilisateur(email)).toBeUndefined();
+    expect(await nombreDeCourriels(email)).toBe(0);
+  });
+
+  it('inscription, lien reçu, confirmation, connexion', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('inscription');
+    const rep = await inscrire(email, ip);
+    expect(rep.status).toBe(200);
+    // Pas de session avant la confirmation.
+    expect(setCookies(rep).has(COOKIE_SESSION)).toBe(false);
+    const u = await utilisateur(email);
+    expect(u?.email_verifie).toBe(false);
+    expect(u?.cgu_version).toBe('2026-11');
+    // Le déclencheur d'inscription a créé l'entreprise du compte.
+    const membres = await systeme(sql, (q) => q`select 1 from membres where user_id = ${u?.id}`);
+    expect(membres).toHaveLength(1);
+
+    // Connexion refusée tant que l'adresse n'est pas confirmée.
+    expect((await connecter(email, 'motdepasse-1', ip)).status).toBe(403);
+
+    const [c] = await courriels(email);
+    expect(c?.objet).toMatch(/Confirmez/);
+    const url = lien(c?.texte ?? '');
+    expect(url.pathname).toBe('/studio/');
+    expect(url.searchParams.get('action')).toBe('confirmer');
+    expect(c?.html).toContain(url.searchParams.get('jeton'));
+
+    const conf = await appeler(
+      `/serveur/auth/verify-email?token=${url.searchParams.get('jeton')}`,
+      {
+        methode: 'GET',
+        ip,
+      },
+    );
+    expect(conf.status).toBe(200);
+    expect((await utilisateur(email))?.email_verifie).toBe(true);
+
+    const connexion = await connecter(email, 'motdepasse-1', ip);
+    expect(connexion.status).toBe(200);
+    const poses = setCookies(connexion);
+    const session = poses.get(COOKIE_SESSION) ?? '';
+    expect(session).toMatch(/; HttpOnly/);
+    expect(session).toMatch(/; Secure/);
+    expect(session).toMatch(/; SameSite=Strict/);
+    expect(session).toMatch(/; Path=\//);
+    expect(session).not.toMatch(/Domain=/i);
+    const temoin = poses.get('facturx_connecte') ?? '';
+    expect(temoin).toMatch(/^facturx_connecte=1;/);
+    expect(temoin).toMatch(/; Path=\//);
+    expect(temoin).toMatch(/; Secure/);
+    expect(temoin).toMatch(/; SameSite=Strict/);
+    expect(temoin).not.toMatch(/HttpOnly/);
+    expect(temoin).not.toMatch(/Domain=/i);
+
+    // Le jeton de session ne figure que dans le cookie, jamais dans un corps lisible par la page.
+    const jeton = decodeURIComponent(session.split(';')[0]?.split('=')[1] ?? '').split('.')[0];
+    expect(jeton).not.toBe('');
+    const corpsConnexion = (await connexion.json()) as Record<string, unknown>;
+    expect(corpsConnexion.user).toBeDefined();
+    expect(JSON.stringify(corpsConnexion)).not.toContain(jeton);
+    const lue = await appeler('/serveur/auth/get-session', {
+      methode: 'GET',
+      ip,
+      cookie: enTeteCookie(connexion),
+    });
+    const corpsSession = (await lue.json()) as { session: { id: string } };
+    expect(corpsSession.session.id).toBeDefined();
+    expect(JSON.stringify(corpsSession)).not.toContain(jeton);
+
+    const moi = await appeler('/serveur/essai/moi', {
+      methode: 'GET',
+      ip,
+      cookie: enTeteCookie(connexion),
+    });
+    expect(moi.status).toBe(200);
+    expect(await moi.json()).toEqual({ userId: u?.id, email, confirme: true });
+  });
+
+  it('le courriel suit la langue de la demande : en anglais, lien vers /en/studio/', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('anglais');
+    expect((await inscrire(email, ip, 'motdepasse-1', 'en')).status).toBe(200);
+    const [c] = await courriels(email);
+    expect(c?.objet).toMatch(/Confirm/);
+    expect(lien(c?.texte ?? '').pathname).toBe('/en/studio/');
+  });
+
+  it('mot de passe de 7 caractères refusé à l’inscription', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('court');
+    const rep = await inscrire(email, ip, 'abcdefg');
+    expect(rep.status).toBe(400);
+    expect(((await rep.json()) as { code: string }).code).toBe('PASSWORD_TOO_SHORT');
+    expect(await utilisateur(email)).toBeUndefined();
+  });
+
+  it('la version des CGU ne se change pas après l’inscription', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('cgu-figee');
+    const cookie = await compteConnecte(email, ip);
+    const rep = await appeler('/serveur/auth/update-user', {
+      ip,
+      cookie,
+      corps: { cgu_version: '2027-01' },
+    });
+    expect(rep.status).toBe(400);
+    expect((await utilisateur(email))?.cgu_version).toBe('2026-11');
+  });
+});
+
+describe('comptes migrés', () => {
+  it('compte migré, mot de passe de 6 caractères', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('migre');
+    const id = await compteMigre(email, 'abcdef');
+    expect(await empreinte(id)).toMatch(/^\$2/);
+
+    expect((await connecter(email, 'abcdefg', ip)).status).toBe(401);
+    expect(await empreinte(id)).toMatch(/^\$2/);
+
+    const rep = await connecter(email, 'abcdef', ip);
+    expect(rep.status).toBe(200);
+    expect(setCookies(rep).has(COOKIE_SESSION)).toBe(true);
+    const nouvelle = await empreinte(id);
+    expect(nouvelle).not.toMatch(/^\$2/);
+
+    // L'empreinte scrypt reconnaît le même mot de passe.
+    expect((await connecter(email, 'abcdef', nouvelleIp())).status).toBe(200);
+    expect(await empreinte(id)).toBe(nouvelle);
+  });
+
+  it('adresse en majuscules', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('marie');
+    await compteMigre(email, 'motdepasse-1');
+    const majuscules = email.replace('marie', 'Marie').replace('exemple.fr', 'Exemple.fr');
+    expect(majuscules).not.toBe(email);
+    expect((await connecter(majuscules, 'motdepasse-1', ip)).status).toBe(200);
+
+    // Une inscription en majuscules range l'adresse en minuscules.
+    const autre = adresse('jean');
+    const rep = await inscrire(autre.toUpperCase(), nouvelleIp());
+    expect(rep.status).toBe(200);
+    expect((await utilisateur(autre))?.email).toBe(autre);
+  });
+});
+
+describe('réinitialisation', () => {
+  it('réinitialisation', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('oubli');
+    await compteMigre(email, 'ancien-mdp');
+
+    const demande = await appeler('/serveur/auth/request-password-reset', {
+      ip,
+      corps: { email },
+    });
+    expect(demande.status).toBe(200);
+    const [c] = await courriels(email);
+    expect(c?.objet).toMatch(/mot de passe/i);
+    const url = lien(c?.texte ?? '');
+    expect(url.searchParams.get('action')).toBe('reinitialiser');
+    const jeton = url.searchParams.get('jeton');
+
+    const court = await appeler('/serveur/auth/reset-password', {
+      ip,
+      corps: { token: jeton, newPassword: 'abcdefg' },
+    });
+    expect(court.status).toBe(400);
+
+    const rep = await appeler('/serveur/auth/reset-password', {
+      ip,
+      corps: { token: jeton, newPassword: 'nouveau-mdp' },
+    });
+    expect(rep.status).toBe(200);
+    expect((await connecter(email, 'ancien-mdp', nouvelleIp())).status).toBe(401);
+    expect((await connecter(email, 'nouveau-mdp', nouvelleIp())).status).toBe(200);
+
+    // Le jeton ne sert qu'une fois.
+    const encore = await appeler('/serveur/auth/reset-password', {
+      ip: nouvelleIp(),
+      corps: { token: jeton, newPassword: 'troisieme-mdp' },
+    });
+    expect(encore.status).toBe(400);
+  });
+});
+
+describe('changement d’adresse', () => {
+  it('changement d’adresse : rien ne change avant les deux confirmations', async () => {
+    const ip = nouvelleIp();
+    const ancienne = adresse('ancienne');
+    const nouvelle = adresse('nouvelle');
+    const cookie = await compteConnecte(ancienne, ip);
+    const id = (await utilisateur(ancienne))?.id;
+
+    const demande = await appeler('/serveur/auth/change-email', {
+      ip,
+      cookie,
+      corps: { newEmail: nouvelle.toUpperCase() },
+    });
+    expect(demande.status).toBe(200);
+
+    // 1. L'ancienne adresse reçoit la demande de confirmation ; rien n'a changé.
+    const recus = await courriels(ancienne, 2);
+    const premier = recus[1];
+    expect(premier?.objet).toMatch(/adresse/i);
+    expect(premier?.texte).toContain(nouvelle);
+    const url1 = lien(premier?.texte ?? '');
+    expect(url1.searchParams.get('action')).toBe('changer-adresse');
+    expect(await nombreDeCourriels(nouvelle)).toBe(0);
+    expect((await utilisateur(ancienne))?.id).toBe(id);
+
+    // 2. L'ancienne confirme : la nouvelle reçoit son lien ; rien n'a changé.
+    const conf1 = await appeler(
+      `/serveur/auth/verify-email?token=${url1.searchParams.get('jeton')}`,
+      { methode: 'GET', ip, cookie },
+    );
+    expect(conf1.status).toBe(200);
+    expect((await utilisateur(ancienne))?.id).toBe(id);
+    expect(await utilisateur(nouvelle)).toBeUndefined();
+    const [second] = await courriels(nouvelle);
+    const url2 = lien(second?.texte ?? '');
+    expect(url2.searchParams.get('action')).toBe('confirmer-adresse');
+
+    // 3. La nouvelle confirme : l'adresse change, en minuscules, toujours confirmée.
+    const conf2 = await appeler(
+      `/serveur/auth/verify-email?token=${url2.searchParams.get('jeton')}`,
+      { methode: 'GET', ip },
+    );
+    expect(conf2.status).toBe(200);
+    expect(await utilisateur(ancienne)).toBeUndefined();
+    const apres = await utilisateur(nouvelle);
+    expect(apres?.id).toBe(id);
+    expect(apres?.email_verifie).toBe(true);
+  });
+});
+
+describe('sessions', () => {
+  it('déconnexion efface les deux cookies', async () => {
+    const ip = nouvelleIp();
+    const cookie = await compteConnecte(adresse('sortie'), ip);
+    const rep = await appeler('/serveur/auth/sign-out', { ip, cookie, corps: {} });
+    expect(rep.status).toBe(200);
+    const poses = setCookies(rep);
+    expect(poses.get(COOKIE_SESSION)).toMatch(/Max-Age=0/);
+    expect(poses.get('facturx_connecte')).toMatch(/^facturx_connecte=;.*Max-Age=0/);
+    expect(poses.get('facturx_connecte')).toMatch(/; Path=\//);
+    const moi = await appeler('/serveur/essai/moi', { methode: 'GET', ip, cookie });
+    expect(moi.status).toBe(401);
+  });
+
+  it('session expirée : 401 SESSION', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('expiree');
+    const cookie = await compteConnecte(email, ip);
+    expect((await appeler('/serveur/essai/moi', { methode: 'GET', ip, cookie })).status).toBe(200);
+
+    const id = (await utilisateur(email))?.id;
+    await systeme(
+      sql,
+      (q) => q`update sessions set expire_le = now() - interval '1 minute'
+               where utilisateur_id = ${id}`,
+    );
+    const rep = await appeler('/serveur/essai/moi', { methode: 'GET', ip, cookie });
+    expect(rep.status).toBe(401);
+    // Le cookie témoin s'efface avec la session.
+    expect(setCookies(rep).get('facturx_connecte')).toMatch(/Max-Age=0/);
+    const corps = (await rep.json()) as { code: string; message: string };
+    expect(corps.code).toBe('SESSION');
+    expect(corps.message).not.toBe('');
+
+    const sans = await appeler('/serveur/essai/moi', { methode: 'GET', ip });
+    expect(sans.status).toBe(401);
+    expect(((await sans.json()) as { code: string }).code).toBe('SESSION');
+  });
+
+  it('les limites de débit sont tenues en base', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('debit');
+    const statuts: number[] = [];
+    for (let i = 0; i < 4; i++) statuts.push((await connecter(email, 'motdepasse-1', ip)).status);
+    expect(statuts).toEqual([401, 401, 401, 429]);
+    const lignes = await systeme(
+      sql,
+      (q) => q`select compte from limites_debit where cle like ${`${ip}%`}`,
+    );
+    expect(lignes).toHaveLength(1);
+  });
+});
+
+describe('brevoEnvoyeur', () => {
+  const message = { a: 'marie@exemple.fr', objet: 'Objet', html: '<p>x</p>', texte: 'x' };
+
+  it('envoie par l’API transactionnelle depuis COMPTE_EXPEDITEUR, la clé en en-tête', async () => {
+    const appel = vi.fn(async () => new Response('{"messageId":"m"}', { status: 201 }));
+    vi.stubGlobal('fetch', appel);
+    try {
+      await brevoEnvoyeur(configDeTest)(message);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const [url, init] = appel.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://api.brevo.com/v3/smtp/email');
+    expect((init.headers as Record<string, string>)['api-key']).toBe(configDeTest.brevoApiKey);
+    expect(JSON.parse(init.body as string)).toEqual({
+      sender: { email: configDeTest.compteExpediteur, name: 'facturx' },
+      to: [{ email: 'marie@exemple.fr' }],
+      subject: 'Objet',
+      htmlContent: '<p>x</p>',
+      textContent: 'x',
+    });
+  });
+
+  it('un refus lève sans citer la réponse ni la clé', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('marie@exemple.fr refusée', { status: 400 })),
+    );
+    try {
+      const e = await brevoEnvoyeur(configDeTest)(message).catch((x: Error) => x);
+      expect(e).toBeInstanceOf(Error);
+      expect((e as Error).message).toContain('400');
+      expect((e as Error).message).not.toContain('marie');
+      expect((e as Error).message).not.toContain(configDeTest.brevoApiKey);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

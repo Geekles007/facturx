@@ -103,6 +103,11 @@ export async function baseDeTest(): Promise<Sql> {
   return sql;
 }
 
+/** L'URL de connexion (en `facturx_serveur`) d'une base de `baseDeTest`. */
+export function urlDe(sql: Sql): string {
+  return urls.get(sql) as string;
+}
+
 /** Un pool d'une seule connexion sur la même base : deux requêtes de suite passent par la même. */
 export function poolUnique(sql: Sql): Sql {
   return postgres(urls.get(sql) as string, { max: 1, onnotice: () => {} });
@@ -190,4 +195,50 @@ export async function nettoyerStockages(): Promise<void> {
       if (chemins.length > 0) await reel.supprimer(bucket, chemins);
     }
   }
+}
+
+// Mailpit, l'API HTTP de la pile locale : où les tests lisent les courriels que `mailpitEnvoyeur`
+// y a déposés.
+const MAILPIT = 'http://localhost:8025/api/v1';
+
+export interface Courriel {
+  objet: string;
+  html: string;
+  texte: string;
+}
+
+/**
+ * Les courriels reçus par `adresse`, du plus ancien au plus récent, quand il y en a `nombre` au
+ * moins ; attend jusqu'à 5 secondes, puis lève.
+ */
+export async function courriels(adresse: string, nombre = 1): Promise<Courriel[]> {
+  const requete = encodeURIComponent(`to:"${adresse}"`);
+  for (let essai = 0; essai < 50; essai++) {
+    const liste = (await (await fetch(`${MAILPIT}/search?query=${requete}`)).json()) as {
+      messages: { ID: string }[];
+    };
+    if (liste.messages.length >= nombre) {
+      const lus: Courriel[] = [];
+      for (const { ID } of liste.messages.reverse()) {
+        const m = (await (await fetch(`${MAILPIT}/message/${ID}`)).json()) as {
+          Subject: string;
+          HTML: string;
+          Text: string;
+        };
+        lus.push({ objet: m.Subject, html: m.HTML, texte: m.Text });
+      }
+      return lus;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`Mailpit : moins de ${nombre} courriel(s) pour ${adresse}`);
+}
+
+/** Le nombre de courriels reçus par `adresse`, sans attendre. */
+export async function nombreDeCourriels(adresse: string): Promise<number> {
+  const requete = encodeURIComponent(`to:"${adresse}"`);
+  const liste = (await (await fetch(`${MAILPIT}/search?query=${requete}`)).json()) as {
+    messages: unknown[];
+  };
+  return liste.messages.length;
 }
