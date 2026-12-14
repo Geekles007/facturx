@@ -2,6 +2,7 @@ import type { Sql } from 'postgres';
 import { describe, expect, it, vi } from 'vitest';
 import { creerApp } from '../src/app.js';
 import { lireConfig } from '../src/config.js';
+import type { Stockage } from '../src/stockage.js';
 
 const ENV = {
   DATABASE_URL: 'postgres://x',
@@ -19,11 +20,12 @@ const ENV = {
 };
 
 const config = lireConfig(ENV);
+const stockage = {} as Stockage;
 
 describe('GET /serveur/sante', () => {
   it('200 { base: ok } quand la base répond', async () => {
     const sql = vi.fn().mockResolvedValue([{ '?column?': 1 }]) as unknown as Sql;
-    const rep = await creerApp({ config, sql }).request('/serveur/sante');
+    const rep = await creerApp({ config, sql, stockage }).request('/serveur/sante');
     expect(rep.status).toBe(200);
     expect(await rep.json()).toEqual({ base: 'ok' });
   });
@@ -31,7 +33,7 @@ describe('GET /serveur/sante', () => {
   it('503 { base: indisponible } quand la base lève', async () => {
     const sql = vi.fn().mockRejectedValue(new Error('connexion refusée')) as unknown as Sql;
     const erreurs = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const rep = await creerApp({ config, sql }).request('/serveur/sante');
+    const rep = await creerApp({ config, sql, stockage }).request('/serveur/sante');
     expect(rep.status).toBe(503);
     expect(await rep.json()).toEqual({ base: 'indisponible' });
     erreurs.mockRestore();
@@ -41,7 +43,7 @@ describe('GET /serveur/sante', () => {
 describe('erreurs imprévues', () => {
   it('500 INTERNE avec un identifiant de requête, journalisé sur une ligne JSON sans le corps', async () => {
     const sql = vi.fn() as unknown as Sql;
-    const app = creerApp({ config, sql });
+    const app = creerApp({ config, sql, stockage });
     app.get('/serveur/boum', () => {
       throw new Error('secret-dans-le-message');
     });

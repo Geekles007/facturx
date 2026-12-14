@@ -1,0 +1,184 @@
+/**
+ * Les aides des tests du serveur, contre la pile locale (`docker compose up -d`) : une base neuve
+ * par appel, jouée comme en production (rôles, migrations en propriétaire, connexion en
+ * `facturx_serveur`), et un stockage MinIO confiné à un préfixe unique.
+ */
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import postgres, { type Sql } from 'postgres';
+import { lireConfig } from '../src/config.ts';
+import { connecter, systeme } from '../src/db.ts';
+import { migrer } from '../src/migrer.ts';
+import { type Bucket, type Stockage, s3Stockage } from '../src/stockage.ts';
+
+// Superutilisateur de la pile locale : il ne crée et ne détruit que des bases jetables.
+const ADMIN = 'postgres://postgres:postgres@localhost:54329';
+// Mot de passe de développement local seulement, comme ceux de docker-compose.yml.
+const MOT_DE_PASSE_LOCAL = 'facturx';
+
+const racine = new URL('../', import.meta.url);
+const rolesSql = readFileSync(fileURLToPath(new URL('sql/roles.sql', racine)), 'utf8');
+
+const bases: { nom: string; sql: Sql }[] = [];
+
+/**
+ * Joue `roles.sql` dans le conteneur, en superutilisateur (le fichier emploie des méta-commandes
+ * psql). Les rôles sont ceux de la grappe : un verrou consultatif sérialise les fichiers de test
+ * qui le rejouent en parallèle.
+ */
+let rolesPrets = false;
+function installerRoles(): void {
+  if (rolesPrets) return;
+  const r = spawnSync(
+    'docker',
+    [
+      'compose',
+      'exec',
+      '-T',
+      'postgres',
+      'psql',
+      '-X',
+      '-q',
+      '-t',
+      '-o',
+      '/dev/null',
+      '-U',
+      'postgres',
+      '-d',
+      'postgres',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-v',
+      `mot_de_passe_proprietaire=${MOT_DE_PASSE_LOCAL}`,
+      '-v',
+      `mot_de_passe_serveur=${MOT_DE_PASSE_LOCAL}`,
+      '-f',
+      '-',
+    ],
+    {
+      cwd: fileURLToPath(new URL('../../', import.meta.url)),
+      input: `select pg_advisory_lock(7461002);\n${rolesSql}`,
+      encoding: 'utf8',
+    },
+  );
+  if (r.status !== 0) throw new Error(`roles.sql : code ${r.status}\n${r.stderr}`);
+  rolesPrets = true;
+}
+
+/** Une base neuve et migrée, connectée en `facturx_serveur` (qui ne lit rien sans `set local role`). */
+export async function baseDeTest(): Promise<Sql> {
+  installerRoles();
+  const nom = `test_serveur_${randomUUID().replaceAll('-', '')}`;
+  const admin = postgres(`${ADMIN}/postgres`, { onnotice: () => {}, max: 1 });
+  try {
+    await admin.unsafe(`create database ${nom}`);
+  } finally {
+    await admin.end({ timeout: 5 });
+  }
+  // `roles.sql` a été joué sur `postgres` : le schéma `public` de cette base est à reprendre.
+  const superu = postgres(`${ADMIN}/${nom}`, { onnotice: () => {}, max: 1 });
+  try {
+    await superu.unsafe('alter schema public owner to facturx_proprietaire');
+    await superu.unsafe('revoke create on schema public from public');
+  } finally {
+    await superu.end({ timeout: 5 });
+  }
+  const proprietaire = postgres(
+    `postgres://facturx_proprietaire:${MOT_DE_PASSE_LOCAL}@localhost:54329/${nom}`,
+    { onnotice: () => {}, max: 2 },
+  );
+  try {
+    await migrer(proprietaire, fileURLToPath(new URL('migrations/', racine)));
+  } finally {
+    await proprietaire.end({ timeout: 5 });
+  }
+  const sql = connecter(`postgres://facturx_serveur:${MOT_DE_PASSE_LOCAL}@localhost:54329/${nom}`);
+  bases.push({ nom, sql });
+  return sql;
+}
+
+/** Ferme les connexions et détruit les bases créées par `baseDeTest` ; à appeler dans `afterAll`. */
+export async function detruireBases(): Promise<void> {
+  const admin = postgres(`${ADMIN}/postgres`, { onnotice: () => {}, max: 1 });
+  try {
+    for (const { nom, sql } of bases.splice(0)) {
+      await sql.end({ timeout: 5 });
+      await admin.unsafe(`drop database if exists ${nom} with (force)`);
+    }
+  } finally {
+    await admin.end({ timeout: 5 });
+  }
+}
+
+/** Crée un utilisateur (le déclencheur d'inscription lui donne entreprise, membre et numérotation). */
+export async function creerUtilisateur(
+  sql: Sql,
+  email: string,
+  { confirme = true }: { confirme?: boolean } = {},
+): Promise<string> {
+  const lignes = await systeme(
+    sql,
+    (q) => q`insert into public.utilisateurs (email, email_verifie, cgu_version)
+             values (${email.toLowerCase()}, ${confirme}, '2026-11')
+             returning id`,
+  );
+  return lignes[0]?.id as string;
+}
+
+/** La config de la pile locale (valeurs de serveur/.env.example). */
+export const configDeTest = lireConfig({
+  DATABASE_URL: `postgres://facturx_serveur:${MOT_DE_PASSE_LOCAL}@localhost:54329/facturx`,
+  FACTURX_ORIGINE: 'http://localhost:3000',
+  FACTURX_SECRET_AUTH: '0123456789abcdef0123456789abcdef-local',
+  S3_ENDPOINT: 'http://localhost:9000',
+  S3_REGION: 'fr-par',
+  S3_CLE: 'facturx',
+  S3_SECRET: 'facturx-local-secret',
+  S3_BUCKET_FACTURES: 'facturx-factures',
+  S3_BUCKET_FICHIERS: 'facturx-fichiers',
+  BREVO_API_KEY: 'local',
+  COMPTE_EXPEDITEUR: 'compte@ibird.dev',
+  RELANCES_EXPEDITEUR: 'relances@ibird.dev',
+  FACTURX_TESTS: '1',
+});
+
+const prefixes: string[] = [];
+
+/**
+ * Un stockage sur MinIO dont tous les chemins sont confinés à un préfixe unique : deux tests ne se
+ * croisent pas. `nettoyerStockages()` efface ce qu'ils ont laissé.
+ */
+export function stockageDeTest(): Stockage {
+  const reel = s3Stockage(configDeTest);
+  const prefixe = `test-${randomUUID()}/`;
+  prefixes.push(prefixe);
+  return {
+    deposer: (b, chemin, octets, type, o) => reel.deposer(b, prefixe + chemin, octets, type, o),
+    lire: (b, chemin) => reel.lire(b, prefixe + chemin),
+    supprimer: (b, chemins) =>
+      reel.supprimer(
+        b,
+        chemins.map((c) => prefixe + c),
+      ),
+    async *lister(b, p) {
+      for await (const o of reel.lister(b, prefixe + p)) {
+        yield { ...o, chemin: o.chemin.slice(prefixe.length) };
+      }
+    },
+    urlSignee: (b, chemin, secondes) => reel.urlSignee(b, prefixe + chemin, secondes),
+  };
+}
+
+/** Efface, dans les deux buckets, tout ce que les `stockageDeTest` ont écrit ; pour `afterAll`. */
+export async function nettoyerStockages(): Promise<void> {
+  const reel = s3Stockage(configDeTest);
+  for (const prefixe of prefixes.splice(0)) {
+    for (const bucket of ['factures', 'fichiers'] satisfies Bucket[]) {
+      const chemins: string[] = [];
+      for await (const o of reel.lister(bucket, prefixe)) chemins.push(o.chemin);
+      if (chemins.length > 0) await reel.supprimer(bucket, chemins);
+    }
+  }
+}

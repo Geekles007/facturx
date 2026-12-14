@@ -1,11 +1,13 @@
 import { Hono } from 'hono';
 import type { Sql } from 'postgres';
 import type { Config } from './config.js';
+import type { Stockage } from './stockage.js';
 
 /** Ce que les routes reçoivent ; les champs s'ajoutent tâche après tâche. */
 export interface Dependances {
   config: Config;
   sql: Sql;
+  stockage: Stockage;
 }
 
 /** Le format d'erreur du Studio : `{ code, message, details? }`. */

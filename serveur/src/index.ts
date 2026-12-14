@@ -1,11 +1,12 @@
 import { serve } from '@hono/node-server';
-import postgres from 'postgres';
 import { creerApp } from './app.js';
 import { lireConfig } from './config.js';
+import { connecter } from './db.js';
+import { s3Stockage } from './stockage.js';
 
 const config = lireConfig();
-const sql = postgres(config.databaseUrl);
-const app = creerApp({ config, sql });
+const sql = connecter(config.databaseUrl);
+const app = creerApp({ config, sql, stockage: s3Stockage(config) });
 
 const port = Number(process.env.PORT ?? 3000);
 serve({ fetch: app.fetch, port }, () => {
