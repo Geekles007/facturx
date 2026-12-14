@@ -109,13 +109,11 @@ describe('pagePubliee', () => {
     expect(compteOffert({ FACTURX_COMPTE: 'oui' })).toBe(false);
   });
 
-  it('le compte est offert avec l’URL et la clé, comme dans le Studio', () => {
+  it('les variables de l’ancien projet Supabase n’offrent plus le compte', () => {
     expect(compteOffert({})).toBe(false);
-    expect(compteOffert({ FACTURX_SUPABASE_URL: 'https://x.supabase.co' })).toBe(false);
-    expect(compteOffert({ FACTURX_SUPABASE_URL: ' ', FACTURX_SUPABASE_KEY: 'cle' })).toBe(false);
     expect(
       compteOffert({ FACTURX_SUPABASE_URL: 'https://x.supabase.co', FACTURX_SUPABASE_KEY: 'cle' }),
-    ).toBe(true);
+    ).toBe(false);
   });
 });
 

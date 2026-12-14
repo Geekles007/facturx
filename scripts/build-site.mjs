@@ -6,8 +6,6 @@
  * - bundle du validateur : site-src/validateur/main.ts → site/validateur/app.js (+ fragments chargés à la demande)
  * - bundle du Studio : site-src/studio/main.tsx → site/studio/app.js (+ fragments), et ses polices ;
  *   FACTURX_COMPTE=1 y offre le compte (`__FACTURX_COMPTE__`) ; sans cela, le Studio reste local.
- *   Le projet Supabase (FACTURX_SUPABASE_URL et FACTURX_SUPABASE_KEY, clé publique ; une clé de
- *   service interrompt la construction) y est injecté tant que la sortie de Supabase n'est pas finie
  * - exemples cliquables dérivés des fichiers de référence du SDK
  *
  * Les jeux de règles et le runtime XSLT viennent de `pnpm validator:fetch`.
@@ -25,7 +23,6 @@ import {
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { verifierCleSupabase } from './cle-supabase.mjs';
 import { buildBrokenFacturX, buildExampleFacturX } from './example-invoice.mjs';
 import { FONTS, LICENCES } from './polices-studio.mjs';
 
@@ -41,19 +38,6 @@ if (!existsSync(join(root, 'packages/facturx/dist/index.js'))) {
 // Le compte est offert quand `FACTURX_COMPTE=1` : le Studio parle alors au serveur du site (`/serveur/`),
 // sans aucune variable de plus. Sans cela, il reste local.
 const compte = process.env.FACTURX_COMPTE?.trim() === '1';
-
-// Le projet Supabase du compte : URL et clé publique, lues dans l'environnement (tant que les modules
-// du Studio y sont encore attachés ; la fin de la sortie de Supabase retire ces variables). Il n'offre
-// le compte, sans `FACTURX_COMPTE`, que s'il est renseigné en entier. Le bundle est public : une clé
-// de service arrête tout avant la moindre écriture.
-const supabaseUrl = process.env.FACTURX_SUPABASE_URL?.trim() ?? '';
-const supabaseKey = process.env.FACTURX_SUPABASE_KEY?.trim() ?? '';
-try {
-  verifierCleSupabase(supabaseKey);
-} catch (error) {
-  console.error(`site:build — ${error.message}`);
-  process.exit(1);
-}
 
 mkdirSync(outDir, { recursive: true });
 // Les fragments portent une empreinte : on nettoie pour ne pas accumuler d’anciens fichiers.
@@ -106,8 +90,6 @@ const studio = await build({
   loader: { '.icc': 'binary' },
   define: {
     __FACTURX_COMPTE__: JSON.stringify(compte),
-    __FACTURX_SUPABASE_URL__: JSON.stringify(supabaseUrl),
-    __FACTURX_SUPABASE_KEY__: JSON.stringify(supabaseKey),
   },
 });
 let studioBytes = 0;

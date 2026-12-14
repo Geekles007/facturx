@@ -2,12 +2,9 @@ import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  // Le compte est offert à la construction (`FACTURX_COMPTE=1`) ; les tests n'en ont aucun. Le projet
-  // Supabase, injecté jusqu'à la fin de la sortie de Supabase, non plus.
+  // Le compte est offert à la construction (`FACTURX_COMPTE=1`) ; les tests n'en ont aucun.
   define: {
     __FACTURX_COMPTE__: 'false',
-    __FACTURX_SUPABASE_URL__: '""',
-    __FACTURX_SUPABASE_KEY__: '""',
   },
   // Le Studio est en TSX avec Preact (tsconfig.site.json) : un test qui importe un module `.tsx`
   // le compile de même, et non pour React.

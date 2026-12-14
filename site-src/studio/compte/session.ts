@@ -5,11 +5,10 @@
 
 /**
  * Vrai si ce site a été construit avec un compte (`FACTURX_COMPTE=1`, voir `scripts/build-site.mjs`,
- * qui l'injecte comme `__FACTURX_COMPTE__`). Pendant la sortie de Supabase, un projet Supabase
- * renseigné l'offre encore (même règle dans `scripts/publier-site.mjs`).
+ * qui l'injecte comme `__FACTURX_COMPTE__`) ; même règle dans `scripts/publier-site.mjs`.
  */
 export function compteActif(): boolean {
-  return __FACTURX_COMPTE__ || (__FACTURX_SUPABASE_URL__ !== '' && __FACTURX_SUPABASE_KEY__ !== '');
+  return __FACTURX_COMPTE__;
 }
 
 /** Le cookie témoin que le serveur pose à la connexion (non `HttpOnly`) : `facturx_connecte=1`. */

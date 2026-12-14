@@ -255,7 +255,7 @@ describe('oublierSession', () => {
 });
 
 describe('compteActif', () => {
-  it('est faux quand le site est construit sans compte (FACTURX_COMPTE absent, pas de projet Supabase)', () => {
+  it('est faux quand le site est construit sans compte (FACTURX_COMPTE absent)', () => {
     expect(compteActif()).toBe(false);
   });
 });
