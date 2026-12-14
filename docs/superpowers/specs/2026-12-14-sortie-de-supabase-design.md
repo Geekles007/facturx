@@ -112,6 +112,7 @@ D'après le relevé du dépôt (14 décembre 2026) :
 
 - **Purge** : tâche planifiée de Coolify, chaque nuit à 03:17 (Europe/Paris), `node dist/purger-cli.js` dans le conteneur du serveur (note du 14 décembre 2026 : le commentaire de `0001_socle.sql` dit encore `dist/purger.js`, le fichier réel est `dist/purger-cli.js` ; une migration publiée ne se modifie pas, son empreinte est vérifiée). Plus de `pg_cron`, `pg_net`, `vault` ni secret HTTP. Elle supprime les comptes dont le délai de 30 jours est passé (tables, fichiers, utilisateur, sessions) et les PDF orphelins de plus d'un jour.
 - **Sauvegarde** : le script actuel adapté (`pg_dump` de la base entière, copie des deux buckets, chiffrement `age`, dépôt chez Scaleway, 12 semaines). Il tourne en tâche planifiée de Coolify, au plus près de la base, et non plus dans GitHub Actions, qui n'atteindrait pas une base privée. `restaurer.sh` est adapté, et **une restauration complète est essayée avant la bascule**.
+  *Note du 14 décembre 2026 (revue finale de la branche) : écart à ce paragraphe, par D77 et D79. Le script de sauvegarde et la restauration sont faits et éprouvés (`pnpm sauvegarde:test`, en CI), mais la tâche `sauvegarde` n'est pas planifiée : les textes ne promettent aucune sauvegarde (D77), et D79 garde cette promesse pour la sortie de Supabase. La restauration complète avant la bascule ne s'essaie donc que sur des données d'essai, jamais sur les données de production ; la planifier demande d'abord de l'annoncer dans les textes. `docs/compte.md`, 9, 10 et 12.3.*
 - **Journaux** : ceux du conteneur, sans corps de requête, sans cookie, sans mot de passe ni jeton.
 
 ## 10. Développement local et tests
@@ -142,6 +143,7 @@ D'après le relevé du dépôt (14 décembre 2026) :
    - réouverture.
 5. **Retour arrière** possible jusqu'à la réouverture, et seulement jusque-là : on redéploie l'ancien site, Supabase n'ayant pas été touché. Avant de rouvrir, seuls les contrôles du § 13 écrivent dans la nouvelle base, avec un compte de test supprimé ensuite. Après la réouverture, un problème se corrige sur le nouveau serveur : aucune écriture ne repart vers Supabase.
 6. **Après 30 jours** sans incident, et une sauvegarde du nouveau serveur restaurée avec succès : le projet Supabase est supprimé, après un dernier export archivé.
+   *Note du 14 décembre 2026 (revue finale de la branche) : écart par D77 et D79, comme au § 9. Sans sauvegarde planifiée, « une sauvegarde du nouveau serveur restaurée avec succès » est la restauration essayée sur des données d'essai avant la bascule. L'export final du jour J est archivé chiffré, hors ligne, puis détruit avec le projet, 30 jours après la bascule ; ce n'est pas une sauvegarde. `docs/compte.md`, 12.4 (2) et 12.7.*
 
 ## 13. Contrôles de la migration
 

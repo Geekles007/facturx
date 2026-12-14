@@ -34,6 +34,7 @@
 2. **Compte migré non confirmé.** Ses anciens liens de confirmation sont morts. Il doit pouvoir en demander un nouveau, confirmer, puis émettre. Test : tâche 16, « non confirmé à la migration : renvoi, confirmation, émission ».
 3. **Adresse en majuscules.** `Marie@Exemple.fr` à la connexion trouve le compte migré `marie@exemple.fr`. Supabase rangeait les adresses en minuscules. Test : tâche 5, « adresse en majuscules ».
 4. **Identifiant d'une autre entreprise dans l'adresse.** `GET /serveur/donnees/factures/<id d'une autre entreprise>` répond 404, comme un identifiant inexistant, sans rien révéler. Un chemin de fichier avec `..`, `%2e%2e` ou un autre `entreprise_id` répond 400. Tests : tâche 9, « facture d'une autre entreprise : 404 » ; tâche 10, « chemin hors de l'entreprise ».
+   *Note du 14 décembre 2026 (revue finale de la branche) : l'identifiant d'une autre entreprise placé dans un chemin de fichier ne donne pas 400. Le chemin est toujours rangé sous le dossier de l'entreprise de l'appelant : `<autre id>/logo` devient le sous-dossier `<son id>/<autre id>/logo` de sa propre entreprise, qui n'existe pas, et la réponse est 404. Aucun objet d'une autre entreprise n'est atteint ; c'est aussi sûr que le 400 prévu. Pas de changement de code.*
 5. **Deux émissions simultanées avec le nouveau pool.** Elles obtiennent deux numéros consécutifs, sans doublon ni trou, et le quota horaire compte les deux. Test : tâche 7, « deux émissions simultanées ».
 
 ---
