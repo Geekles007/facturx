@@ -1,16 +1,11 @@
 /**
- * Aides des tests du compte contre la pile Supabase locale : un compte neuf, le client de service,
- * un jeton que le serveur refuse, une facture insérée comme `emettre` l'enregistre. Et, sans pile,
- * ce que les tests de la relance partagent : un refus d'Edge Function, une facture en retard.
+ * Aides des tests du compte. Sans serveur : une conservation en mémoire, un `Serveur` simulé et les
+ * refus qu'il lève, ce que les tests de la relance partagent (une facture en retard).
  *
- * Les variables sont celles de `supabase status -o env`, que le job CI `compte` pose sans les
- * afficher : `SUPABASE_URL` (`API_URL`), `SUPABASE_ANON_KEY` et `SUPABASE_SERVICE_ROLE_KEY`. Chaque
- * appel de `compteDeTest` crée son propre compte, sous une adresse unique : aucun test ne dépend
- * d'un autre, ni de l'ordre, ni de ce que la pile contient déjà.
- *
- * Elles ont un pendant pour le serveur à nous (`siteDeTest`, plus bas) : le vrai `creerApp` de `serveur/`
- * sur un port libre, devant une base neuve et MinIO, et un `Serveur` (`serveur.ts`) qui lui parle comme le
- * navigateur le fait au site. Les aides de Supabase restent jusqu'à la fin de la sortie de Supabase.
+ * Contre le serveur à nous (`siteDeTest`, `FACTURX_SERVEUR_TESTS=1`, la pile Compose lancée) : le vrai
+ * `creerApp` de `serveur/` sur un port libre, devant une base neuve et MinIO, et un `Serveur`
+ * (`serveur.ts`) qui lui parle comme le navigateur le fait au site. Chaque compte de test est créé sous
+ * une adresse unique : aucun test ne dépend d'un autre, ni de l'ordre.
  *
  * Seuls des tests importent ce module : il n'entre pas dans le bundle du Studio.
  */
@@ -18,174 +13,36 @@
 import type { Server } from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createClient, FunctionsHttpError, type SupabaseClient } from '@supabase/supabase-js';
+import { afterAll } from 'vitest';
 import { dimensionsImage, logoTropGrand } from '../../shared/image.js';
 import { defaultAppearance, defaultNumbering, type Numbering } from '../library.js';
 import { ErreurConservation, type Persistence } from '../persistence.js';
 import type { DonneesRelance } from './relances.js';
-import { type Serveur, serveurHttp } from './serveur.js';
+import { ErreurServeur, faireListe, type Page, type Serveur, serveurHttp } from './serveur.js';
 import { aujourdhuiParis, type LigneSuivi } from './suivi.js';
-
-function variable(nom: string): string {
-  const valeur = process.env[nom];
-  if (!valeur) throw new Error(`${nom} : à définir (voir supabase status -o env).`);
-  return valeur;
-}
-
-const sansSession = { auth: { persistSession: false, autoRefreshToken: false } };
-
-/** Client de service de la pile : il passe outre la RLS, pour préparer et vérifier. */
-export function adminDeTest(): SupabaseClient {
-  return createClient(variable('SUPABASE_URL'), variable('SUPABASE_SERVICE_ROLE_KEY'), sansSession);
-}
-
-/** Où `supabase-js` range la session des clients de test : une mémoire par client. */
-const CLE_SESSION = 'sb-essai-auth-token';
-const memoires = new WeakMap<SupabaseClient, Map<string, string>>();
-
-/**
- * Un compte confirmé, qui a accepté les CGU (sans quoi l'inscription est refusée), connecté par un
- * client à lui, et l'entreprise que l'inscription lui a créée. Le client ne renouvelle pas son
- * jeton de lui-même : un test ne laisse aucune minuterie derrière lui.
- */
-export async function compteDeTest(): Promise<{ sb: SupabaseClient; entrepriseId: string }> {
-  const email = `essai-${crypto.randomUUID()}@facturx.test`;
-  const password = crypto.randomUUID();
-  const cree = await adminDeTest().auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-    user_metadata: { cgu: '2026-11' },
-  });
-  if (cree.error) throw new Error(`création du compte : ${cree.error.message}`);
-
-  const memoire = new Map<string, string>();
-  const sb = createClient(variable('SUPABASE_URL'), variable('SUPABASE_ANON_KEY'), {
-    auth: {
-      storageKey: CLE_SESSION,
-      storage: {
-        getItem: (cle) => memoire.get(cle) ?? null,
-        setItem: (cle, valeur) => {
-          memoire.set(cle, valeur);
-        },
-        removeItem: (cle) => {
-          memoire.delete(cle);
-        },
-      },
-      persistSession: true,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
-    },
-  });
-  const connexion = await sb.auth.signInWithPassword({ email, password });
-  if (connexion.error) throw new Error(`connexion : ${connexion.error.message}`);
-  memoires.set(sb, memoire);
-
-  const membre = await sb
-    .from('membres')
-    .select('entreprise_id')
-    .eq('user_id', cree.data.user.id)
-    .single<{ entreprise_id: string }>();
-  if (membre.error) throw new Error(`membre : ${membre.error.message}`);
-  return { sb, entrepriseId: membre.data.entreprise_id };
-}
-
-/** Une partie d'un JWT, décodée. */
-const decoder = (partie: string): Record<string, unknown> =>
-  JSON.parse(Buffer.from(partie, 'base64url').toString('utf8'));
-const encoder = (valeur: unknown): string =>
-  Buffer.from(JSON.stringify(valeur), 'utf8').toString('base64url');
-
-/**
- * Remplace le jeton de la session du client par un jeton expiré depuis une heure : un onglet resté
- * ouvert pendant que la session prenait fin. La session conservée garde son `expires_at`, de sorte
- * que `supabase-js` croit le jeton bon, ne tente aucun renouvellement et l'envoie ; le serveur le
- * refuse (401). La pile ne donne pas de quoi signer un jeton : celui-ci garde la signature de
- * l'ancien, qui ne correspond plus, et le serveur le refuse de la même façon.
- *
- * Rend de quoi rétablir la session d'avant, comme une reconnexion.
- */
-export function perimerJeton(sb: SupabaseClient): () => void {
-  const memoire = memoires.get(sb);
-  const texte = memoire?.get(CLE_SESSION);
-  if (!memoire || !texte) throw new Error('perimerJeton : client sans session de test');
-  const session = JSON.parse(texte) as { access_token: string };
-  const [entete = '', charge = '', signature = ''] = session.access_token.split('.');
-  const perime = { ...decoder(charge), exp: Math.floor(Date.now() / 1000) - 3600 };
-  session.access_token = `${entete}.${encoder(perime)}.${signature}`;
-  memoire.set(CLE_SESSION, JSON.stringify(session));
-  return () => memoire.set(CLE_SESSION, texte);
-}
 
 /** Un PDF de test : `relancer` le joint tel quel, et le simulateur d'envoi vérifie seulement `%PDF`. */
 const PDF_DE_TEST = new TextEncoder().encode('%PDF-1.7\n% essai\n%%EOF\n');
 
-/**
- * Une facture insérée comme `emettre` l'enregistre, par la clé de service. Rend son identifiant.
- * Sans PDF, sauf `pdf` (déposé au chemin de la facture : la relance le joint à son e-mail).
- *
- * Son numéro est unique sur toute la pile : ces lignes y restent (une facture ne se supprime pas), à
- * côté des jeux de données des tests de la base (supabase/tests/), qui numérotent les leurs `F-1`,
- * `A-1`… (03-suivi.test.sql les retrouve par entreprise, et s'assure que des factures d'une autre
- * entreprise aux mêmes numéros ne le gênent pas).
- */
-export async function insererFacture(
-  entrepriseId: string,
-  options: {
-    prefixe: string;
-    /** Le numéro, s'il doit être celui-là ; sinon un numéro unique tiré du préfixe. */
-    numero?: string;
-    typeCode?: string;
-    ht?: number;
-    ttc?: number;
-    devise?: string;
-    /** Dates `AAAA-MM-JJ` : émise aujourd'hui (à Paris) et sans échéance, sauf mention contraire. */
-    emission?: string;
-    echeance?: string;
-    origine?: string;
-    pdfChemin?: (id: string) => string;
-    clientEmail?: string;
-    form?: unknown;
-    appearance?: unknown;
-    pdf?: boolean;
-  },
-): Promise<string> {
-  const admin = adminDeTest();
-  const membre = await admin.from('membres').select('user_id').eq('entreprise_id', entrepriseId);
-  const id = crypto.randomUUID();
-  const ttc = options.ttc ?? 12000;
-  const pdfChemin = options.pdfChemin?.(id) ?? `${entrepriseId}/${id}.pdf`;
-  const { error } = await admin.from('factures').insert({
-    id,
-    entreprise_id: entrepriseId,
-    numero: options.numero ?? `${options.prefixe}-SUIVI-${id.slice(0, 8)}`,
-    type_code: options.typeCode ?? '380',
-    date_emission: options.emission ?? aujourdhuiParis(),
-    date_echeance: options.echeance ?? null,
-    client_nom: 'Client',
-    client_email: options.clientEmail ?? null,
-    devise: options.devise ?? 'EUR',
-    ht: options.ht ?? 10000,
-    ttc,
-    net_a_payer: ttc,
-    invoice: {},
-    form: options.form ?? {},
-    appearance: options.appearance ?? defaultAppearance(),
-    pdf_chemin: pdfChemin,
-    sdk_version: 'essai',
-    origine: 'emise',
-    facture_origine_id: options.origine ?? null,
-    emise_par: membre.data?.[0]?.user_id,
-  });
-  if (error) throw new Error(`facture : ${error.message}`);
-  if (options.pdf) {
-    const depot = await admin.storage
-      .from('factures')
-      .upload(pdfChemin, PDF_DE_TEST, { contentType: 'application/pdf' });
-    if (depot.error) throw new Error(`PDF de test : ${depot.error.message}`);
-  }
-  return id;
-}
+/** Ce qu'une facture insérée pour un essai peut préciser. */
+export type OptionsFacture = {
+  prefixe: string;
+  /** Le numéro, s'il doit être celui-là ; sinon un numéro unique tiré du préfixe. */
+  numero?: string;
+  typeCode?: string;
+  ht?: number;
+  ttc?: number;
+  devise?: string;
+  /** Dates `AAAA-MM-JJ` : émise aujourd'hui (à Paris) et sans échéance, sauf mention contraire. */
+  emission?: string;
+  echeance?: string;
+  origine?: string;
+  pdfChemin?: (id: string) => string;
+  clientEmail?: string;
+  form?: unknown;
+  appearance?: unknown;
+  pdf?: boolean;
+};
 
 /**
  * Une image réduite à ses en-têtes — PNG : signature, IHDR, puis un bloc de remplissage et IEND ;
@@ -289,18 +146,70 @@ export function conservationEnMemoire(
   return { p, kv, listes, fichiers, journal };
 }
 
-// ---------- la relance, sans pile ----------
+// ---------- un serveur simulé, sans pile ----------
 
-/** Un refus d'Edge Function, tel que `functions.invoke` le rend (`corps` : un objet, ou du texte brut). */
-export const refusDeFonction = (statut: number, corps: unknown) => ({
-  data: null,
-  error: new FunctionsHttpError(
-    new Response(typeof corps === 'string' ? corps : JSON.stringify(corps), {
-      status: statut,
-      headers: { 'content-type': 'application/json' },
-    }),
-  ),
-});
+/** Les méthodes du `Serveur` qui sont des listes (une page par appel, et `.tout()`). */
+const LISTES = new Set<string>([
+  'listerBrouillons',
+  'listerClients',
+  'listerProduits',
+  'listerFactures',
+  'listerSuivi',
+  'listerFichiers',
+]);
+
+/** Ce qu'un test fait répondre à une méthode : une liste rend une page (`{ lignes, suivant? }`). */
+// biome-ignore lint/suspicious/noExplicitAny: chaque méthode simulée a sa propre signature.
+export type Simulation = Partial<Record<keyof Serveur, (...args: any[]) => unknown>>;
+
+/**
+ * Un `Serveur` simulé : chaque appel est noté dans `appels` (`[méthode, ...arguments]` ; une page de
+ * liste : `[liste, filtres]`) et passe à `reponses`. Une méthode sans réponse lève (« non simulé ») ;
+ * une liste sans réponse rend une page vide. `exporterTable(t)` est la liste notée `exporterTable:t`.
+ */
+export function serveurSimule(reponses: Simulation = {}) {
+  const appels: unknown[][] = [];
+  const page = (nom: string, filtres: unknown) => {
+    appels.push([nom, filtres]);
+    const r = (reponses as Record<string, ((f: unknown) => unknown) | undefined>)[nom];
+    return Promise.resolve(r ? r(filtres) : { lignes: [] }) as Promise<Page<unknown>>;
+  };
+  const serveur = new Proxy({} as Serveur, {
+    get(_cible, nom) {
+      if (typeof nom !== 'string' || nom === 'then') return undefined;
+      if (LISTES.has(nom)) return faireListe((f) => page(nom, f));
+      if (nom === 'exporterTable') {
+        return (table: string) => faireListe((f) => page(`exporterTable:${table}`, f));
+      }
+      return async (...args: unknown[]) => {
+        appels.push([nom, ...args]);
+        const r = (reponses as Record<string, ((...a: unknown[]) => unknown) | undefined>)[nom];
+        if (!r) throw new Error(`${nom} : non simulé`);
+        return r(...args);
+      };
+    },
+  });
+  return { serveur, appels };
+}
+
+/**
+ * Le refus que le client du serveur lève pour une réponse `status` de corps `corps` (un objet
+ * `{ code, message, details? }`, ou du texte brut : `INCONNU`), comme `serveurHttp`.
+ */
+export function refusServeur(status: number, corps: unknown): ErreurServeur {
+  const c = typeof corps === 'object' && corps !== null ? (corps as Record<string, unknown>) : {};
+  if (typeof c.code !== 'string') {
+    return new ErreurServeur(status, 'INCONNU', `Réponse inattendue du serveur (${status}).`);
+  }
+  return new ErreurServeur(
+    status,
+    c.code,
+    typeof c.message === 'string' ? c.message : '',
+    c.details,
+  );
+}
+
+// ---------- la relance, sans pile ----------
 
 /** Une facture en retard, telle que la vue de suivi la rend. */
 export const LIGNE_EN_RETARD: LigneSuivi = {
@@ -337,17 +246,21 @@ export const DONNEES_DE_TEST: DonneesRelance = {
   indemnite: 4000,
 };
 
-// ---------- le serveur à nous, sans Supabase ----------
+// ---------- le serveur à nous ----------
 
 /** Un navigateur contre le site de test : un jeu de cookies, et le `Serveur` qui s'en sert. */
 export interface NavigateurDeTest {
   serveur: Serveur;
   /** Les cookies que le serveur a posés (nom → valeur), comme `document.cookie` et le coffre `HttpOnly`. */
   cookies: Map<string, string>;
+  /** Le `fetch` du navigateur (cookies, `Origin`), pour une requête que le `Serveur` ne fait pas. */
+  fetch: typeof fetch;
 }
 
 /** Le site de test : le serveur de `serveur/` sur un port libre, devant la base et MinIO de la pile. */
 export interface SiteDeTest {
+  /** L'adresse du serveur, `/serveur` compris (`http://127.0.0.1:<port>/serveur`). */
+  base: string;
   /** Un navigateur neuf : sans session, ses propres cookies, sa propre adresse IP (limites de débit). */
   navigateur(): NavigateurDeTest;
   /** Un compte confirmé et connecté, par les routes du serveur (inscription, courriel Mailpit, lien). */
@@ -363,20 +276,45 @@ export interface SiteDeTest {
    * `Sql` de postgres.js (typé à la main : le site n'a pas ce paquet).
    */
   sql: unknown;
+  /**
+   * Une requête SQL sous `facturx_systeme` (qui passe outre la RLS), dans sa transaction : pour
+   * préparer un essai et en vérifier l'effet. `$1`, `$2`… : `valeurs`.
+   */
+  requete<T = Record<string, unknown>>(texte: string, valeurs?: unknown[]): Promise<T[]>;
+  /** Le stockage du serveur de test (MinIO, sous un préfixe à lui), pour déposer et lister. */
+  stockage: StockageDeTest;
   /** Ferme le serveur, les pools, détruit la base de test et efface le stockage. */
   arreter(): Promise<void>;
+}
+
+/** Ce que le site emploie du `Stockage` de `serveur/src/stockage.ts`. */
+export interface StockageDeTest {
+  deposer(
+    bucket: 'factures' | 'fichiers',
+    chemin: string,
+    octets: Uint8Array,
+    type: string,
+    options: { remplacer: boolean },
+  ): Promise<void>;
+  lire(bucket: 'factures' | 'fichiers', chemin: string): Promise<Uint8Array | undefined>;
+  lister(bucket: 'factures' | 'fichiers', prefixe: string): AsyncIterable<{ chemin: string }>;
 }
 
 /** Ce que `serveur/test/aide.ts` donne, et que ce module emploie. */
 interface AideServeur {
   baseDeTest(): Promise<unknown>;
-  stockageDeTest(): unknown;
+  stockageDeTest(): StockageDeTest;
   configDeTest: { facturxOrigine: string } & Record<string, unknown>;
   urlDe(sql: unknown): string;
   nouvelleIp(): string;
   courriels(adresse: string, nombre?: number): Promise<{ objet: string; texte: string }[]>;
   detruireBases(): Promise<void>;
   nettoyerStockages(): Promise<void>;
+}
+
+/** Ce que le site emploie d'une transaction de postgres.js. */
+interface RequeteSql {
+  unsafe(texte: string, valeurs?: unknown[]): Promise<unknown[]>;
 }
 
 /** Une ligne `Set-Cookie` : le nom, la valeur, et si elle efface le cookie. */
@@ -410,6 +348,9 @@ export async function siteDeTest(): Promise<SiteDeTest> {
     fermerAuth(auth: unknown): Promise<void>;
   }>('src/auth/index.ts');
   const { mailpitEnvoyeur } = await charger<{ mailpitEnvoyeur: unknown }>('src/auth/courriels.ts');
+  const { systeme } = await charger<{
+    systeme<T>(sql: unknown, fn: (q: RequeteSql) => Promise<T>): Promise<T>;
+  }>('src/db.ts');
   const { serve } = await import(
     /* @vite-ignore */ pathToFileURL(
       createRequire(`${racine}package.json`).resolve('@hono/node-server'),
@@ -449,10 +390,11 @@ export async function siteDeTest(): Promise<SiteDeTest> {
       }
       return reponse;
     }) as typeof fetch;
-    return { serveur: serveurHttp(base, { fetch: navigation }), cookies };
+    return { serveur: serveurHttp(base, { fetch: navigation }), cookies, fetch: navigation };
   }
 
   return {
+    base,
     navigateur,
     async compte() {
       const nav = navigateur();
@@ -468,11 +410,115 @@ export async function siteDeTest(): Promise<SiteDeTest> {
       return { serveur: nav.serveur, navigateur: nav, email, motDePasse, entrepriseId };
     },
     sql,
+    requete: <T>(texte: string, valeurs: unknown[] = []) =>
+      systeme(sql, (q) => q.unsafe(texte, valeurs) as Promise<T[]>),
+    stockage,
     async arreter() {
       await new Promise<void>((fini) => http.close(() => fini()));
       await fermerAuth(auth);
       await aide.detruireBases();
       await aide.nettoyerStockages();
     },
+  };
+}
+
+/**
+ * Remplace le cookie de session du navigateur par un jeton que le serveur ne reconnaît pas : un onglet
+ * resté ouvert pendant que la session prenait fin (401 `SESSION` à la requête suivante). Rend de quoi
+ * rétablir la session d'avant, comme une reconnexion.
+ */
+export function perimerSession(navigateur: NavigateurDeTest): () => void {
+  const nom = [...navigateur.cookies.keys()].find((n) => n.includes('session_token'));
+  const avant = nom === undefined ? undefined : navigateur.cookies.get(nom);
+  if (nom === undefined || avant === undefined) throw new Error('perimerSession : aucune session');
+  navigateur.cookies.set(nom, `perime-${crypto.randomUUID()}`);
+  return () => navigateur.cookies.set(nom, avant);
+}
+
+/**
+ * Une facture insérée comme `emettre` l'enregistre, sous `facturx_systeme`. Rend son identifiant.
+ * Sans PDF, sauf `pdf` (déposé au chemin de la facture : la relance le joint à son e-mail).
+ */
+export async function insererFactureServeur(
+  site: SiteDeTest,
+  entrepriseId: string,
+  options: OptionsFacture,
+): Promise<string> {
+  const [membre] = await site.requete<{ user_id: string }>(
+    'select user_id from membres where entreprise_id = $1',
+    [entrepriseId],
+  );
+  const id = crypto.randomUUID();
+  const ttc = options.ttc ?? 12000;
+  const pdfChemin = options.pdfChemin?.(id) ?? `${entrepriseId}/${id}.pdf`;
+  await site.requete(
+    `insert into factures (id, entreprise_id, numero, type_code, date_emission, date_echeance,
+       client_nom, client_email, devise, ht, ttc, net_a_payer, invoice, form, appearance, pdf_chemin,
+       sdk_version, origine, facture_origine_id, emise_par)
+     values ($1, $2, $3, $4, $5, $6, 'Client', $7, $8, $9, $10, $10, '{}'::jsonb, $11::jsonb,
+       $12::jsonb, $13, 'essai', 'emise', $14, $15)`,
+    [
+      id,
+      entrepriseId,
+      options.numero ?? `${options.prefixe}-SUIVI-${id.slice(0, 8)}`,
+      options.typeCode ?? '380',
+      options.emission ?? aujourdhuiParis(),
+      options.echeance ?? null,
+      options.clientEmail ?? null,
+      options.devise ?? 'EUR',
+      options.ht ?? 10000,
+      ttc,
+      options.form ?? {},
+      options.appearance ?? defaultAppearance(),
+      pdfChemin,
+      options.origine ?? null,
+      membre?.user_id,
+    ],
+  );
+  if (options.pdf) {
+    await site.stockage.deposer('factures', pdfChemin, PDF_DE_TEST, 'application/pdf', {
+      remplacer: false,
+    });
+  }
+  return id;
+}
+
+/**
+ * Le site de test d'un fichier : démarré au premier appel de la fonction rendue, partagé par les
+ * tests du fichier, arrêté après le dernier (`afterAll`). À appeler au niveau du module.
+ */
+export function siteDuFichier(): () => Promise<SiteDeTest> {
+  let site: Promise<SiteDeTest> | undefined;
+  afterAll(async () => {
+    if (site) await (await site).arreter();
+  }, 60_000);
+  return () => {
+    site ??= siteDeTest();
+    return site;
+  };
+}
+
+/** Les tests contre le serveur à nous : `FACTURX_SERVEUR_TESTS=1`, la pile Compose lancée. */
+export const sansServeur = process.env.FACTURX_SERVEUR_TESTS !== '1';
+
+/**
+ * Ce que les tests d'un fichier emploient contre le serveur à nous : le site partagé (`siteDuFichier`),
+ * un compte neuf (son `Serveur`, son navigateur et son entreprise), et une requête SQL sous
+ * `facturx_systeme`. À appeler au niveau du module.
+ */
+export function serveurDuFichier() {
+  const site = siteDuFichier();
+  return {
+    site,
+    async compteDeTest(): Promise<{
+      serveur: Serveur;
+      nav: NavigateurDeTest;
+      entrepriseId: string;
+    }> {
+      const c = await (await site()).compte();
+      return { serveur: c.serveur, nav: c.navigateur, entrepriseId: c.entrepriseId };
+    },
+    requete: async <T = Record<string, unknown>>(texte: string, valeurs: unknown[] = []) =>
+      (await site()).requete<T>(texte, valeurs),
   };
 }

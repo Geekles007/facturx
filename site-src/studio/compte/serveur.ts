@@ -1,7 +1,6 @@
 /**
  * Le client du serveur du compte (`/serveur/*`, sur l'origine du site) : une méthode typée par route,
- * sur `fetch`. Il remplace `supabase-js` (PostgREST, Storage, Edge Functions, Auth) ; les modules du
- * compte reçoivent un `Serveur` là où ils recevaient un `SupabaseClient`.
+ * sur `fetch`. Les modules du compte reçoivent un `Serveur`, ou le prennent par `serveurHttp()`.
  *
  * Contrat commun (voir `serveur/src/app.ts`) :
  *   - la session est le cookie `__Secure-facturx.session_token` (`HttpOnly`) : le script ne le voit

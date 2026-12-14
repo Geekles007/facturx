@@ -169,8 +169,8 @@ export function reactionDe(erreur: ErreurServeur): Reaction {
   });
 }
 
-/** Vrai quand rien n'a répondu (hors ligne, délai dépassé, réponse coupée) : ce que `supabase-js` appelait `FunctionsFetchError`. */
-export const estReseau = (erreur: unknown): erreur is ErreurServeur =>
+/** Vrai quand rien n'a répondu (hors ligne, délai dépassé, réponse coupée) : `ErreurServeur` 0 `RESEAU`. */
+export const estReseau = (erreur: unknown): boolean =>
   erreur instanceof ErreurServeur && erreur.code === 'RESEAU';
 
 /**

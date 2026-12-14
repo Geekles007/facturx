@@ -1,6 +1,5 @@
 // Le miroir du brouillon vit dans IndexedDB : le faux doit exister avant l'évaluation de storage.ts.
 import 'fake-indexeddb/auto';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { t } from '../i18n.js';
 import { defaultAppearance, defaultNumbering, type SavedInvoice } from '../library.js';
@@ -17,21 +16,30 @@ import {
 } from '../store.js';
 import { rechargerBrouillon, recreerBrouillon } from './brouillons.js';
 import { emettreSurServeur } from './emission.js';
-import { supabasePersistence } from './persistence.js';
-import { adminDeTest, compteDeTest } from './test-aide.js';
+import { persistenceCompte } from './persistence.js';
+import { sansServeur, serveurDuFichier } from './test-aide.js';
+
+const { compteDeTest, requete } = serveurDuFichier();
 
 /**
- * L'émission contre la pile locale : ce que la conservation du compte en sait (le brouillon prêt à
- * émettre, le brouillon émis quitté sans retour, la facture d'une réponse perdue, l'historique sous
- * le numéro attribué) ; et, quand `emettre` est servie (`FACTURX_EMETTRE=1`, avec
- * `supabase functions serve` et les polices déposées), de vraies émissions depuis le Studio.
+ * L'émission contre le serveur à nous (`FACTURX_SERVEUR_TESTS=1`) : ce que la conservation du compte
+ * en sait (le brouillon prêt à émettre, le brouillon émis quitté sans retour, la facture d'une
+ * réponse perdue, l'historique sous le numéro attribué), et de vraies émissions depuis le Studio.
  */
 
 type Brouillon = NonNullable<Loaded['draft']>;
 
-/** Le client de la session de l'essai en cours : `emettreSurServeur` l'emploie par `client()`. */
-const session = vi.hoisted(() => ({ sb: undefined as unknown }));
-vi.mock('./client.js', () => ({ client: () => session.sb }));
+/** Le serveur de la session de l'essai en cours : `emettreSurServeur` l'emploie par `serveurHttp()`. */
+const session = vi.hoisted(() => ({ serveur: undefined as unknown }));
+vi.mock('./serveur.js', async (original) => {
+  const vrai = await original<typeof import('./serveur.js')>();
+  // Avec des arguments, c'est le banc (`siteDeTest`) qui fabrique le client d'un navigateur.
+  return {
+    ...vrai,
+    serveurHttp: (...a: Parameters<typeof vrai.serveurHttp>) =>
+      a.length > 0 ? vrai.serveurHttp(...a) : session.serveur,
+  };
+});
 
 function brouillon(client: string): Brouillon {
   const form = blankForm('2026-11-04');
@@ -39,13 +47,11 @@ function brouillon(client: string): Brouillon {
   return { form, appearance: defaultAppearance() };
 }
 
-async function lignes(entrepriseId: string) {
-  const { data, error } = await adminDeTest()
-    .from('brouillons')
-    .select('id, form, version')
-    .eq('entreprise_id', entrepriseId);
-  if (error) throw error;
-  return data as { id: string; form: { buyer: { name: string } }; version: number }[];
+function lignes(entrepriseId: string) {
+  return requete<{ id: string; form: { buyer: { name: string } }; version: number }>(
+    'select id, form, version from brouillons where entreprise_id = $1',
+    [entrepriseId],
+  );
 }
 
 /** Ce que ce navigateur garde du compte (IndexedDB, magasin `kv`). */
@@ -56,30 +62,28 @@ async function insererFacture(
   entrepriseId: string,
   options: { numero: string; form: unknown; brouillonId?: string },
 ): Promise<string> {
-  const admin = adminDeTest();
-  const membre = await admin.from('membres').select('user_id').eq('entreprise_id', entrepriseId);
+  const [membre] = await requete<{ user_id: string }>(
+    'select user_id from membres where entreprise_id = $1',
+    [entrepriseId],
+  );
   const id = crypto.randomUUID();
-  const { error } = await admin.from('factures').insert({
-    id,
-    entreprise_id: entrepriseId,
-    numero: options.numero,
-    type_code: '380',
-    date_emission: '2026-11-04',
-    client_nom: 'Client',
-    devise: 'EUR',
-    ht: 100,
-    ttc: 120,
-    net_a_payer: 120,
-    invoice: {},
-    form: options.form,
-    appearance: defaultAppearance(),
-    pdf_chemin: `${entrepriseId}/${id}.pdf`,
-    sdk_version: 'essai',
-    origine: 'emise',
-    brouillon_id: options.brouillonId ?? null,
-    emise_par: membre.data?.[0]?.user_id,
-  });
-  if (error) throw error;
+  await requete(
+    `insert into factures (id, entreprise_id, numero, type_code, date_emission, client_nom, devise,
+       ht, ttc, net_a_payer, invoice, form, appearance, pdf_chemin, sdk_version, origine,
+       brouillon_id, emise_par)
+     values ($1, $2, $3, '380', '2026-11-04', 'Client', 'EUR', 100, 120, 120, '{}'::jsonb, $4, $5,
+       $6, 'essai', 'emise', $7, $8)`,
+    [
+      id,
+      entrepriseId,
+      options.numero,
+      options.form,
+      defaultAppearance(),
+      `${entrepriseId}/${id}.pdf`,
+      options.brouillonId ?? null,
+      membre?.user_id,
+    ],
+  );
   return id;
 }
 
@@ -104,7 +108,7 @@ afterEach(() => {
 
 /** Le Studio connecté sur `p`, `form` à l'écran (un nouveau brouillon), enregistré au délai d'une seconde. */
 function demarrer(
-  p: ReturnType<typeof supabasePersistence>,
+  p: ReturnType<typeof persistenceCompte>,
   entrepriseId: string,
   form = brouillon('Studio').form,
 ): void {
@@ -137,10 +141,10 @@ function demarrer(
   arreter = startPersistence({ delai: 1000 });
 }
 
-describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte', () => {
+describe.skipIf(sansServeur)('émettre : la conservation du compte', () => {
   test('brouillonAEmettre : la version enregistrée si l’écran la montre, rien sinon', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     const a = brouillon('A');
     expect(p.brouillonAEmettre(a)).toBeUndefined();
     await p.set('draft', a);
@@ -160,8 +164,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
   });
 
   test('émis : le brouillon ne revient ni par la frappe, ni par le miroir, ni au démarrage', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     demarrer(p, entrepriseId);
     setForm('buyer.name', 'À émettre');
     expect(await enregistrerMaintenant()).toBe(true);
@@ -170,7 +174,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
     expect(await gardeLocale(`brouillon-courant-${entrepriseId}`)).toBe(ligne.id);
 
     // Le serveur émet : le brouillon disparaît ; on tape encore pendant ce temps.
-    await adminDeTest().from('brouillons').delete().eq('id', ligne.id);
+    await requete('delete from brouillons where id = $1', [ligne.id]);
     setForm('buyer.name', 'Tapé pendant l’émission');
     await p.brouillonEmis(ligne.id);
     expect(await enregistrerMaintenant()).toBe(true);
@@ -182,14 +186,14 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
     expect(await gardeLocale(`draft-compte-${entrepriseId}`)).toBeUndefined();
     expect(await gardeLocale(`brouillon-courant-${entrepriseId}`)).toBeUndefined();
     // Un nouveau navigateur, ou un rechargement : rien ne rouvre le brouillon émis.
-    const rouvert = supabasePersistence(sb, entrepriseId);
+    const rouvert = persistenceCompte(serveur, entrepriseId);
     expect(await rouvert.get('draft')).toBeUndefined();
     expect(await rouvert.brouillonLocal()).toBeUndefined();
   });
 
   test('émis pendant qu’une écriture était en route : aucun conflit signalé, rien de recréé', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     demarrer(p, entrepriseId);
     setForm('buyer.name', 'Version 1');
     expect(await enregistrerMaintenant()).toBe(true);
@@ -203,13 +207,13 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
     });
     const fetchOrigine = globalThis.fetch;
     globalThis.fetch = async (entree, init) => {
-      if (init?.method === 'PATCH') await porte;
+      if (init?.method === 'PUT') await porte;
       return fetchOrigine(entree, init);
     };
     try {
       setForm('buyer.name', 'Version 2, en route');
       const enRoute = enregistrerMaintenant();
-      await adminDeTest().from('brouillons').delete().eq('id', ligne.id);
+      await requete('delete from brouillons where id = $1', [ligne.id]);
       await p.brouillonEmis(ligne.id);
       liberer();
       expect(await enRoute).toBe(true);
@@ -221,8 +225,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
   });
 
   test('ordre réaliste : une écriture arrivée pendant l’émission attend la file, puis ne part pas', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     await p.set('draft', brouillon('Version 1'));
     const [ligne] = await lignes(entrepriseId);
     if (!ligne) throw new Error('brouillon absent');
@@ -230,7 +234,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
     const ecritures: string[] = [];
     const fetchOrigine = globalThis.fetch;
     globalThis.fetch = async (entree, init) => {
-      if (init?.method === 'PATCH') ecritures.push('PATCH');
+      if (init?.method === 'PUT') ecritures.push('PUT');
       return fetchOrigine(entree, init);
     };
     let liberer: () => void = () => undefined;
@@ -242,7 +246,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
       // le quitte avant de rendre la file.
       const emission = p.dansLaFile(async () => {
         await porte;
-        await adminDeTest().from('brouillons').delete().eq('id', ligne.id);
+        await requete('delete from brouillons where id = $1', [ligne.id]);
         await p.brouillonEmis(ligne.id);
       });
       // Pendant ce temps, une écriture du brouillon arrive (minuterie, rejeu au retour du réseau).
@@ -276,7 +280,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
       form: ligne.form,
       brouillonId: ligne.id,
     });
-    await adminDeTest().from('brouillons').delete().eq('id', ligne.id);
+    await requete('delete from brouillons where id = $1', [ligne.id]);
     setForm('buyer.name', 'Tapé après l’émission');
     expect(await enregistrerMaintenant()).toBe(false);
     expect(store.get().ui.conflit).toBe('supprime');
@@ -299,8 +303,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
   }
 
   test('« Le recréer avec ma saisie » sur un brouillon émis sans le voir : la saisie, en nouveau brouillon', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     demarrer(p, entrepriseId);
     const { facture, brouillon } = await emisSansLeVoir(entrepriseId, 'F-2026-0031');
     await recreerBrouillon();
@@ -311,8 +315,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
   });
 
   test('« Recharger » sur un brouillon émis sans le voir : la saisie, en nouveau brouillon', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     demarrer(p, entrepriseId);
     const { brouillon } = await emisSansLeVoir(entrepriseId, 'F-2026-0032');
     await rechargerBrouillon();
@@ -320,15 +324,15 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
   });
 
   test('émis sans le voir, historique illisible : la saisie est gardée quand même, le Studio dit vrai', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     demarrer(p, entrepriseId);
     const { brouillon } = await emisSansLeVoir(entrepriseId, 'F-2026-0033');
     // La recherche de la facture passe, la relecture de l'historique échoue.
     const fetchOrigine = globalThis.fetch;
     globalThis.fetch = async (entree, init) => {
       const adresse = String(entree instanceof Request ? entree.url : entree);
-      if (adresse.includes('/rest/v1/factures') && adresse.includes('emise_le')) {
+      if (adresse.includes('/donnees/factures') && adresse.includes('emise_le')) {
         throw new TypeError('Failed to fetch');
       }
       return fetchOrigine(entree, init);
@@ -343,8 +347,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
   }, 30_000);
 
   test('émis sans le voir, rien en attente sous une vue, historique illisible : la vue reste, le Studio dit vrai', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     demarrer(p, entrepriseId);
     setForm('buyer.name', 'Émis, réponse perdue');
     expect(await enregistrerMaintenant()).toBe(true);
@@ -355,13 +359,13 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
       form: ligne.form,
       brouillonId: ligne.id,
     });
-    await adminDeTest().from('brouillons').delete().eq('id', ligne.id);
+    await requete('delete from brouillons where id = $1', [ligne.id]);
     // Une facture émise affichée par-dessus, rien en attente dessous, et un conflit à trancher.
     store.set((s) => ({ ui: { ...s.ui, issued: 'une-autre-facture', conflit: true } }));
     const fetchOrigine = globalThis.fetch;
     globalThis.fetch = async (entree, init) => {
       const adresse = String(entree instanceof Request ? entree.url : entree);
-      if (adresse.includes('/rest/v1/factures') && adresse.includes('emise_le')) {
+      if (adresse.includes('/donnees/factures') && adresse.includes('emise_le')) {
         throw new TypeError('Failed to fetch');
       }
       return fetchOrigine(entree, init);
@@ -381,8 +385,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
   }, 30_000);
 
   test('imposerBrouillon ne recule pas : une saisie tapée pendant qu’il attend la file l’emporte', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     await p.set('draft', brouillon('Version 1'));
     let liberer: () => void = () => undefined;
     const porte = new Promise<void>((r) => {
@@ -406,8 +410,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
   });
 
   test('factureDuBrouillon : la facture émise depuis ce brouillon, ou rien', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     const brouillonId = crypto.randomUUID();
     const id = await insererFacture(entrepriseId, {
       numero: 'F-2026-0012',
@@ -419,7 +423,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
   });
 
   test('l’historique : le numéro attribué, et la référence de paiement qui le rappelait', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
+    const { serveur, entrepriseId } = await compteDeTest();
     const propose = { ...brouillon('Rappel').form, id: 'F-2026-0003' };
     propose.remittanceInformation = 'F-2026-0003';
     const libre = { ...brouillon('Libre').form, id: 'F-2026-0004' };
@@ -428,7 +432,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
     await insererFacture(entrepriseId, { numero: 'F-2026-0006', form: libre });
     // Une facture importée : un formulaire que rien n'a vérifié.
     await insererFacture(entrepriseId, { numero: 'IMP-1', form: { buyer: { name: 'Importée' } } });
-    const p = supabasePersistence(sb, entrepriseId);
+    const p = persistenceCompte(serveur, entrepriseId);
     const factures = await p.list<SavedInvoice>('invoices');
     const parNumero = Object.fromEntries(factures.map((f) => [f.summary.id, f.form]));
     expect([parNumero['F-2026-0005']?.id, parNumero['F-2026-0005']?.remittanceInformation]).toEqual(
@@ -441,8 +445,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
   });
 
   test('la numérotation relue ne repart pas au serveur ; un changement, si', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     const lue = await p.get<ReturnType<typeof defaultNumbering>>('numbering');
     if (!lue) throw new Error('numérotation absente');
     const ecritures: string[] = [];
@@ -466,123 +470,119 @@ describe.skipIf(!process.env.SUPABASE_URL)('émettre : la conservation du compte
 const aujourdhuiParis = (): string =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
 
-describe.skipIf(!process.env.SUPABASE_URL || process.env.FACTURX_EMETTRE !== '1')(
-  'émettre pour de vrai, `emettre` servie',
-  () => {
-    async function studioConnecte() {
-      const { sb, entrepriseId } = await compteDeTest();
-      session.sb = sb as SupabaseClient;
-      const p = supabasePersistence(sb, entrepriseId);
-      const lue = await p.get<ReturnType<typeof defaultNumbering>>('numbering');
-      demarrer(p, entrepriseId, sampleForm(aujourdhuiParis()));
-      if (lue) store.set({ numbering: lue });
-      return { sb, entrepriseId, p };
-    }
+describe.skipIf(sansServeur)('émettre pour de vrai, contre le serveur', () => {
+  async function studioConnecte() {
+    const { serveur, entrepriseId } = await compteDeTest();
+    session.serveur = serveur;
+    const p = persistenceCompte(serveur, entrepriseId);
+    const lue = await p.get<ReturnType<typeof defaultNumbering>>('numbering');
+    demarrer(p, entrepriseId, sampleForm(aujourdhuiParis()));
+    if (lue) store.set({ numbering: lue });
+    return { serveur, entrepriseId, p };
+  }
 
-    test('émise : numéro du serveur, historique, numérotation, PDF, brouillon parti sans retour', async () => {
+  test('émise : numéro du serveur, historique, numérotation, PDF, brouillon parti sans retour', async () => {
+    const { entrepriseId, p } = await studioConnecte();
+    setForm('buyer.name', 'Client réel');
+    expect(await emettreSurServeur()).toBe(true);
+    const s = store.get();
+    const facture = s.history.find((h) => h.uid === s.ui.issued);
+    expect(facture?.summary.id).toBe(`F-${aujourdhuiParis().slice(0, 4)}-0001`);
+    expect(s.form.id).toBe(facture?.summary.id);
+    expect(s.form.buyer.name).toBe('Client réel');
+    expect(s.numbering.next).toBe(2);
+    expect(s.ui.toast?.text).toBe(t.compte.emission.emise(facture?.summary.id ?? ''));
+    expect(await lignes(entrepriseId)).toEqual([]);
+    // Le PDF Factur-X est déposé, et se lit depuis la facture ouverte.
+    const pdf = await p.getFile(`pdf-${s.ui.issued}`);
+    expect(new TextDecoder().decode(pdf?.subarray(0, 5))).toBe('%PDF-');
+    // Rien ne recrée le brouillon émis.
+    expect(await enregistrerMaintenant()).toBe(true);
+    await p.envoisTermines();
+    expect(await lignes(entrepriseId)).toEqual([]);
+  }, 30_000);
+
+  test('anomalie du serveur (avoir sur une facture inconnue) : onglet Contrôle, rien d’émis', async () => {
+    const { entrepriseId } = await studioConnecte();
+    updateForm('typeCode', () => '381');
+    setForm('references.precedingInvoices', [
+      { uid: 'p-1', id: 'F-INCONNUE-1', issueDate: aujourdhuiParis() },
+    ]);
+    expect(await emettreSurServeur()).toBe(false);
+    const ui = store.get().ui;
+    expect(ui.tab).toBe('check');
+    expect(ui.refusServeur?.issues.map((i) => [i.code, i.path])).toEqual([
+      ['ORIGINE', 'references.precedingInvoices[0].id'],
+    ]);
+    expect(ui.focus?.path).toBe('references.precedingInvoices[0].id');
+    expect(ui.toast?.text).toBe(`${t.compte.emission.refus(1)} ${t.compte.emission.aucunNumero}`);
+    // Le brouillon reste, intact ; la numérotation n'a pas bougé.
+    expect((await lignes(entrepriseId)).map((l) => l.form.buyer.name)).toHaveLength(1);
+    const [numerotation] = await requete(
+      'select prochain from numerotation where entreprise_id = $1',
+      [entrepriseId],
+    );
+    expect(Number(numerotation?.prochain)).toBe(1);
+  }, 30_000);
+
+  test('date hors bornes (demain) : les dates admises, le champ de la date', async () => {
+    await studioConnecte();
+    const demain = new Date(Date.now() + 36 * 3600 * 1000);
+    const iso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(demain);
+    setForm('issueDate', iso);
+    expect(await emettreSurServeur()).toBe(false);
+    expect(store.get().ui.focus?.path).toBe('issueDate');
+    expect(store.get().ui.toast?.text).toContain(t.compte.emission.aucunNumero);
+  }, 30_000);
+
+  // La reproduction de la relecture (boîte fermée, frappe 150 à 800 ms après l'envoi) : la frappe
+  // est refusée pendant l'envoi, une écriture qui arrive attend la file, et rien ne part ensuite
+  // pour le brouillon émis — ni conflit, ni bandeau, ni brouillon recréé.
+  for (const attente of [150, 400, 800]) {
+    test(`frappe et écriture ${attente} ms après l’envoi : refusée, mise en file, sans conflit`, async () => {
       const { entrepriseId, p } = await studioConnecte();
-      setForm('buyer.name', 'Client réel');
-      expect(await emettreSurServeur()).toBe(true);
-      const s = store.get();
-      const facture = s.history.find((h) => h.uid === s.ui.issued);
-      expect(facture?.summary.id).toBe(`F-${aujourdhuiParis().slice(0, 4)}-0001`);
-      expect(s.form.id).toBe(facture?.summary.id);
-      expect(s.form.buyer.name).toBe('Client réel');
-      expect(s.numbering.next).toBe(2);
-      expect(s.ui.toast?.text).toBe(t.compte.emission.emise(facture?.summary.id ?? ''));
-      expect(await lignes(entrepriseId)).toEqual([]);
-      // Le PDF Factur-X est déposé, et se lit depuis la facture ouverte.
-      const pdf = await p.getFile(`pdf-${s.ui.issued}`);
-      expect(new TextDecoder().decode(pdf?.subarray(0, 5))).toBe('%PDF-');
-      // Rien ne recrée le brouillon émis.
-      expect(await enregistrerMaintenant()).toBe(true);
-      await p.envoisTermines();
-      expect(await lignes(entrepriseId)).toEqual([]);
-    }, 30_000);
-
-    test('anomalie du serveur (avoir sur une facture inconnue) : onglet Contrôle, rien d’émis', async () => {
-      const { entrepriseId } = await studioConnecte();
-      updateForm('typeCode', () => '381');
-      setForm('references.precedingInvoices', [
-        { uid: 'p-1', id: 'F-INCONNUE-1', issueDate: aujourdhuiParis() },
-      ]);
-      expect(await emettreSurServeur()).toBe(false);
-      const ui = store.get().ui;
-      expect(ui.tab).toBe('check');
-      expect(ui.refusServeur?.issues.map((i) => [i.code, i.path])).toEqual([
-        ['ORIGINE', 'references.precedingInvoices[0].id'],
-      ]);
-      expect(ui.focus?.path).toBe('references.precedingInvoices[0].id');
-      expect(ui.toast?.text).toBe(`${t.compte.emission.refus(1)} ${t.compte.emission.aucunNumero}`);
-      // Le brouillon reste, intact ; la numérotation n'a pas bougé.
-      expect((await lignes(entrepriseId)).map((l) => l.form.buyer.name)).toHaveLength(1);
-      const { data } = await adminDeTest()
-        .from('numerotation')
-        .select('prochain')
-        .eq('entreprise_id', entrepriseId)
-        .single();
-      expect(data?.prochain).toBe(1);
-    }, 30_000);
-
-    test('date hors bornes (demain) : les dates admises, le champ de la date', async () => {
-      await studioConnecte();
-      const demain = new Date(Date.now() + 36 * 3600 * 1000);
-      const iso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(demain);
-      setForm('issueDate', iso);
-      expect(await emettreSurServeur()).toBe(false);
-      expect(store.get().ui.focus?.path).toBe('issueDate');
-      expect(store.get().ui.toast?.text).toContain(t.compte.emission.aucunNumero);
-    }, 30_000);
-
-    // La reproduction de la relecture (boîte fermée, frappe 150 à 800 ms après l'envoi) : la frappe
-    // est refusée pendant l'envoi, une écriture qui arrive attend la file, et rien ne part ensuite
-    // pour le brouillon émis — ni conflit, ni bandeau, ni brouillon recréé.
-    for (const attente of [150, 400, 800]) {
-      test(`frappe et écriture ${attente} ms après l’envoi : refusée, mise en file, sans conflit`, async () => {
-        const { entrepriseId, p } = await studioConnecte();
-        setForm('buyer.name', 'Avant émission');
-        let envoye: () => void = () => undefined;
-        const enVol = new Promise<void>((r) => {
-          envoye = r;
+      setForm('buyer.name', 'Avant émission');
+      let envoye: () => void = () => undefined;
+      const enVol = new Promise<void>((r) => {
+        envoye = r;
+      });
+      const ordre: string[] = [];
+      const fetchOrigine = globalThis.fetch;
+      globalThis.fetch = async (entree, init) => {
+        const adresse = String(entree instanceof Request ? entree.url : entree);
+        const emettre = adresse.endsWith('/emettre');
+        if (emettre) envoye();
+        if (init?.method === 'PUT') ordre.push('PUT');
+        const r = await fetchOrigine(entree, init);
+        if (emettre) ordre.push(`emettre ${r.status}`);
+        return r;
+      };
+      try {
+        const emission = emettreSurServeur();
+        await enVol;
+        await new Promise((r) => setTimeout(r, attente));
+        setForm('lines[0].quantity', '99');
+        expect(store.get().form.lines[0]?.quantity).not.toBe('99');
+        const sauvegarde = enregistrerMaintenant();
+        // Une écriture directe du brouillon, d'un autre contenu, comme une minuterie partie avant :
+        // elle attend la file, puis trouve le brouillon émis et ne part pas.
+        const { form, appearance } = store.get();
+        const directe = p.set('draft', {
+          form: { ...form, buyer: { ...form.buyer, name: 'Écriture en route' } },
+          appearance,
         });
-        const ordre: string[] = [];
-        const fetchOrigine = globalThis.fetch;
-        globalThis.fetch = async (entree, init) => {
-          const adresse = String(entree instanceof Request ? entree.url : entree);
-          const emettre = adresse.includes('/functions/v1/emettre');
-          if (emettre) envoye();
-          if (init?.method === 'PATCH') ordre.push('PATCH');
-          const r = await fetchOrigine(entree, init);
-          if (emettre) ordre.push(`emettre ${r.status}`);
-          return r;
-        };
-        try {
-          const emission = emettreSurServeur();
-          await enVol;
-          await new Promise((r) => setTimeout(r, attente));
-          setForm('lines[0].quantity', '99');
-          expect(store.get().form.lines[0]?.quantity).not.toBe('99');
-          const sauvegarde = enregistrerMaintenant();
-          // Une écriture directe du brouillon, d'un autre contenu, comme une minuterie partie avant :
-          // elle attend la file, puis trouve le brouillon émis et ne part pas.
-          const { form, appearance } = store.get();
-          const directe = p.set('draft', {
-            form: { ...form, buyer: { ...form.buyer, name: 'Écriture en route' } },
-            appearance,
-          });
-          expect(await emission).toBe(true);
-          expect(await sauvegarde).toBe(true);
-          await directe;
-        } finally {
-          globalThis.fetch = fetchOrigine;
-        }
-        expect(ordre).toEqual(['emettre 201']);
-        const s = store.get();
-        expect(s.ui.issued).toBeDefined();
-        expect(s.ui.conflit).toBe(false);
-        expect(s.ui.toast?.text).toMatch(/^Facture F-\d{4}-0001 émise\.$/);
-        expect(await lignes(entrepriseId)).toEqual([]);
-      }, 30_000);
-    }
-  },
-);
+        expect(await emission).toBe(true);
+        expect(await sauvegarde).toBe(true);
+        await directe;
+      } finally {
+        globalThis.fetch = fetchOrigine;
+      }
+      expect(ordre).toEqual(['emettre 201']);
+      const s = store.get();
+      expect(s.ui.issued).toBeDefined();
+      expect(s.ui.conflit).toBe(false);
+      expect(s.ui.toast?.text).toMatch(/^Facture F-\d{4}-0001 émise\.$/);
+      expect(await lignes(entrepriseId)).toEqual([]);
+    }, 30_000);
+  }
+});

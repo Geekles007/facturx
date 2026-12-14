@@ -2,8 +2,8 @@
  * Le dialogue de relance et le bouton « Relancer » de la fiche, sans DOM : les crochets de Preact
  * sont remplacés par un petit moteur qui garde l'état d'un rendu à l'autre et joue les effets dont
  * les dépendances changent ; les composants sont appelés comme des fonctions, et leurs gestionnaires
- * repris dans l'arbre rendu. Le client Supabase est un faux (`functions.invoke`), le serveur aussi (`renvoyerConfirmation`), et
- * les lectures du suivi rendent ce que le test leur donne.
+ * repris dans l'arbre rendu. Le serveur est un faux (`relancer`, `renvoyerConfirmation`), et les
+ * lectures du suivi rendent ce que le test leur donne.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -57,12 +57,20 @@ vi.mock('preact/hooks', () => {
   };
 });
 
-const faux = vi.hoisted(() => ({ invoke: vi.fn(), resend: vi.fn() }));
-vi.mock('./client.js', () => ({ client: () => ({ functions: { invoke: faux.invoke } }) }));
-vi.mock('./serveur.js', async (original) => ({
-  ...(await original<typeof import('./serveur.js')>()),
-  serveurHttp: () => ({ renvoyerConfirmation: faux.resend }),
-}));
+const faux = vi.hoisted(() => ({ appel: vi.fn(), resend: vi.fn() }));
+vi.mock('./serveur.js', async (original) => {
+  const vrai = await original<typeof import('./serveur.js')>();
+  // `faux.appel` rend la réponse du serveur, ou l'`ErreurServeur` que le client lèverait.
+  const appeler = async (...a: unknown[]) => {
+    const r = await faux.appel(...a);
+    if (r instanceof vrai.ErreurServeur) throw r;
+    return r;
+  };
+  return {
+    ...vrai,
+    serveurHttp: () => ({ renvoyerConfirmation: faux.resend, relancer: appeler }),
+  };
+});
 
 const lectures = vi.hoisted(() => ({
   ligneSuivi: vi.fn(),
@@ -84,7 +92,7 @@ import { Fiche } from './fiche.js';
 import { DialogueRelance, FormulaireRelance } from './relance.js';
 import { preparerRelance, type RelancePreparee } from './relances.js';
 import type { Relance } from './suivi.js';
-import { DONNEES_DE_TEST, LIGNE_EN_RETARD, refusDeFonction } from './test-aide.js';
+import { DONNEES_DE_TEST, LIGNE_EN_RETARD, refusServeur } from './test-aide.js';
 
 type VNode = { type: unknown; props: Record<string, unknown> & { children?: unknown } };
 
@@ -154,7 +162,7 @@ const uiAvant = store.get().ui;
 const historiqueAvant = store.get().history;
 
 beforeEach(() => {
-  faux.invoke.mockReset();
+  faux.appel.mockReset();
   faux.resend.mockReset();
   for (const lecture of Object.values(lectures)) lecture.mockReset();
   store.set((s) => ({
@@ -206,7 +214,7 @@ function gestionnaire(v: VNode | undefined, nom: string): (...args: unknown[]) =
 const soumettre = (arbre: VNode[]) =>
   gestionnaire(formulaire(arbre), 'onSubmit')({ preventDefault: () => undefined });
 
-const refusDe = refusDeFonction;
+const refusDe = refusServeur;
 
 describe('le formulaire de relance', () => {
   test('destinataire vide : envoi désactivé, et rien ne part', async () => {
@@ -235,7 +243,7 @@ describe('le formulaire de relance', () => {
     expect(envoyer(arbre)?.props.disabled).toBe(true);
     soumettre(arbre);
     await attendre();
-    expect(faux.invoke).not.toHaveBeenCalled();
+    expect(faux.appel).not.toHaveBeenCalled();
   });
 
   test('une adresse préremplie que le serveur refuserait : l’avertissement d’emblée', () => {
@@ -268,7 +276,7 @@ describe('le formulaire de relance', () => {
     await attendre();
     arbre = rendre(FormulaireRelance, props);
     expect(texte(arbre)).toContain(phrases.destinataireInvalide);
-    expect(faux.invoke).not.toHaveBeenCalled();
+    expect(faux.appel).not.toHaveBeenCalled();
   });
 
   test('la présentation dit d’où vient la langue, et, au dernier rappel, ce qu’on ne réclame pas à un particulier', () => {
@@ -300,23 +308,23 @@ describe('le formulaire de relance', () => {
     expect(saisie(arbre, phrases.destinataire).props.value).toBe('compta@client-demo.fr');
     (saisie(arbre, phrases.corps).props.onValue as (v: string) => void)('Message relu et modifié.');
     arbre = rendre(FormulaireRelance, props);
-    faux.invoke.mockResolvedValueOnce({ data: { id: 'r-1', niveau: 1 }, error: null });
+    faux.appel.mockResolvedValueOnce({ id: 'r-1', niveau: 1 });
     soumettre(arbre);
     await vi.waitFor(() => expect(props.apres).toHaveBeenCalled());
-    expect(faux.invoke).toHaveBeenCalledWith('relancer', {
-      body: {
+    expect(faux.appel).toHaveBeenCalledWith(
+      {
         factureId: 'f-1',
         destinataire: 'compta@client-demo.fr',
         objet: props.preparee.objet,
         corps: 'Message relu et modifié.',
       },
-      timeout: expect.any(Number),
-    });
+      { delaiMs: expect.any(Number) },
+    );
   });
 
   test('envoyée : le niveau du serveur, « envoyée », jamais « reçue » ; la fiche est relue', async () => {
     const props = accessoires();
-    faux.invoke.mockResolvedValueOnce({ data: { id: 'r-1', niveau: 2 }, error: null });
+    faux.appel.mockResolvedValueOnce({ id: 'r-1', niveau: 2 });
     soumettre(rendre(FormulaireRelance, props));
     await vi.waitFor(() => expect(props.apres).toHaveBeenCalledTimes(1));
     const arbre = rendre(FormulaireRelance, props);
@@ -334,10 +342,7 @@ describe('le formulaire de relance', () => {
 
   test('`incertain` : « peut-être partie », jamais « envoyée » ; la fiche est relue', async () => {
     const props = accessoires();
-    faux.invoke.mockResolvedValueOnce({
-      data: { id: 'r-1', niveau: 1, incertain: true },
-      error: null,
-    });
+    faux.appel.mockResolvedValueOnce({ id: 'r-1', niveau: 1, incertain: true });
     soumettre(rendre(FormulaireRelance, props));
     await vi.waitFor(() => expect(props.apres).toHaveBeenCalledTimes(1));
     const arbre = rendre(FormulaireRelance, props);
@@ -348,7 +353,7 @@ describe('le formulaire de relance', () => {
 
   test('pas de réponse : « peut-être partie » aussi, et la fiche est relue', async () => {
     const props = accessoires();
-    faux.invoke.mockResolvedValueOnce(refusDe(504, { message: 'upstream timeout' }));
+    faux.appel.mockResolvedValueOnce(refusDe(504, { message: 'upstream timeout' }));
     soumettre(rendre(FormulaireRelance, props));
     await vi.waitFor(() => expect(props.apres).toHaveBeenCalledTimes(1));
     const arbre = rendre(FormulaireRelance, props);
@@ -395,7 +400,7 @@ describe('le formulaire de relance', () => {
     for (const [statut, corps, message, champ] of cas) {
       demonter();
       const props = accessoires();
-      faux.invoke.mockResolvedValueOnce(
+      faux.appel.mockResolvedValueOnce(
         refusDe(statut, { message: 'Texte du serveur', ...(corps as object) }),
       );
       soumettre(rendre(FormulaireRelance, props));
@@ -421,7 +426,7 @@ describe('le formulaire de relance', () => {
 
   test('SIREN absent : le message propose d’ouvrir la fiche de l’entreprise', async () => {
     const props = accessoires();
-    faux.invoke.mockResolvedValueOnce(
+    faux.appel.mockResolvedValueOnce(
       refusDe(422, {
         code: 'ANOMALIES',
         message: '',
@@ -442,7 +447,7 @@ describe('le formulaire de relance', () => {
   test('adresse non confirmée : renvoyer l’e-mail de confirmation, depuis le dialogue', async () => {
     vi.stubGlobal('location', { origin: 'http://localhost:8080' });
     const props = accessoires();
-    faux.invoke.mockResolvedValueOnce(refusDe(403, { code: 'NON_CONFIRME', message: '' }));
+    faux.appel.mockResolvedValueOnce(refusDe(403, { code: 'NON_CONFIRME', message: '' }));
     faux.resend.mockResolvedValueOnce(undefined);
     soumettre(rendre(FormulaireRelance, props));
     await vi.waitFor(() => expect(props.apres).toHaveBeenCalled());
@@ -460,7 +465,7 @@ describe('le formulaire de relance', () => {
   test('double clic sur « Envoyer » : une seule requête', async () => {
     const props = accessoires();
     let repondre: (v: unknown) => void = () => undefined;
-    faux.invoke.mockReturnValueOnce(
+    faux.appel.mockReturnValueOnce(
       new Promise((resolve) => {
         repondre = resolve;
       }),
@@ -474,9 +479,9 @@ describe('le formulaire de relance', () => {
     expect(envoyer(arbre)?.props.children).toBe(phrases.envoi);
     soumettre(arbre);
     expect(props.enCours).toHaveBeenLastCalledWith(true);
-    repondre({ data: { id: 'r-1', niveau: 1 }, error: null });
+    repondre({ id: 'r-1', niveau: 1 });
     await vi.waitFor(() => expect(props.apres).toHaveBeenCalled());
-    expect(faux.invoke).toHaveBeenCalledTimes(1);
+    expect(faux.appel).toHaveBeenCalledTimes(1);
     expect(props.apres).toHaveBeenCalledTimes(1);
   });
 });

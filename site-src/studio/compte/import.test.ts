@@ -1,7 +1,6 @@
 // Les données locales et le miroir du compte vivent dans IndexedDB : le faux doit exister avant
 // l'évaluation de storage.ts.
 import 'fake-indexeddb/auto';
-import { FunctionsFetchError, type SupabaseClient } from '@supabase/supabase-js';
 import { embedFacturX } from 'facturx-sdk/pdf';
 import { PDFDocument } from 'pdf-lib';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -34,7 +33,7 @@ import {
   numerotationReprise,
 } from './import.js';
 import { deconnecter } from './index.js';
-import { type PersistenceCompte, supabasePersistence } from './persistence.js';
+import { type PersistenceCompte, persistenceCompte } from './persistence.js';
 import {
   entrepriseRenseignee,
   importAProposer,
@@ -42,31 +41,50 @@ import {
   lireMarqueImport,
   retenirImport,
 } from './proposition.js';
+import { ErreurServeur, type Serveur } from './serveur.js';
 import {
-  adminDeTest,
-  compteDeTest,
   conservationEnMemoire,
   imageDeTest,
-  refusDeFonction,
+  refusServeur,
+  sansServeur,
+  serveurDuFichier,
 } from './test-aide.js';
+
+const { compteDeTest, requete } = serveurDuFichier();
 
 /**
  * Importer les données locales (spec § 10) : sans pile, `importerLocal` sur une conservation en
  * mémoire avec un `importer` simulé (ordre, doublons et numéros pris, refus, limite de débit et
  * reprise, numérotation, rien d'écrasé dans le compte), la lecture des réponses d'`importer`, et la
- * proposition faite à la première connexion ; contre la pile, avec `importer` servie
- * (`FACTURX_EMETTRE=1`), une sauvegarde de trois factures dont un avoir, un import refait qui
+ * proposition faite à la première connexion ; contre le serveur à nous (`FACTURX_SERVEUR_TESTS=1`),
+ * une sauvegarde de trois factures dont un avoir, un import refait qui
  * n'écrase rien, et l'import de ce navigateur jusqu'au brouillon.
  */
 
-/** Le client de l'essai en cours : `importerSurServeur` l'emploie par `client()`. */
-const session = vi.hoisted(() => ({ sb: undefined as unknown }));
-vi.mock('./client.js', () => ({ client: () => session.sb }));
-const serveur = vi.hoisted(() => ({ deconnecter: vi.fn() }));
-vi.mock('./serveur.js', async (original) => ({
-  ...(await original<typeof import('./serveur.js')>()),
-  serveurHttp: () => serveur,
-}));
+/**
+ * Le serveur de l'essai en cours, que `importerSurServeur` emploie par `serveurHttp()` : le vrai
+ * (contre le serveur), sinon le faux, dont `importer` est branché par `brancher`.
+ */
+const session = vi.hoisted(() => ({ serveur: undefined as unknown }));
+const serveur = vi.hoisted(() => ({ deconnecter: vi.fn(), importer: undefined as unknown }));
+vi.mock('./serveur.js', async (original) => {
+  const vrai = await original<typeof import('./serveur.js')>();
+  // Avec des arguments, c'est le banc (`siteDeTest`) qui fabrique le client d'un navigateur.
+  return {
+    ...vrai,
+    serveurHttp: (...a: Parameters<typeof vrai.serveurHttp>) =>
+      a.length > 0 ? vrai.serveurHttp(...a) : (session.serveur ?? serveur),
+  };
+});
+
+/** `importer` du faux serveur : `invoke` rend la réponse, ou l'`ErreurServeur` à lever. */
+function brancher(invoke: (...a: unknown[]) => unknown): void {
+  serveur.importer = async (...a: unknown[]) => {
+    const r = await invoke(...a);
+    if (r instanceof ErreurServeur) throw r;
+    return r;
+  };
+}
 
 const phrases = t.compte.importation;
 
@@ -82,7 +100,8 @@ const uiAvant = store.get().ui;
 
 afterEach(async () => {
   store.set({ ui: uiAvant, history: [], clients: [], products: [] });
-  session.sb = undefined;
+  session.serveur = undefined;
+  serveur.importer = undefined;
   utiliser(indexedDbPersistence);
   await viderLocal();
 });
@@ -696,7 +715,7 @@ describe('importerSurServeur (faux client)', () => {
   const invoke = vi.fn();
   beforeEach(() => {
     invoke.mockReset();
-    session.sb = { functions: { invoke } };
+    brancher(invoke);
     store.set((s) => ({ ui: { ...s.ui, compte: compteUi('e-1'), connexion: undefined } }));
   });
 
@@ -704,12 +723,12 @@ describe('importerSurServeur (faux client)', () => {
   const pdf = pdfDeTest('F-2026-0001');
 
   test('201 : importée ; le corps porte le formulaire, l’apparence et le PDF, en JSON portable', async () => {
-    invoke.mockResolvedValue({ data: { id: 'f-1', numero: 'F-2026-0001' }, error: null });
+    invoke.mockResolvedValue({ id: 'f-1', numero: 'F-2026-0001' });
     expect(await importerSurServeur(s, pdf)).toEqual({ kind: 'importee' });
-    const [nom, options] = invoke.mock.calls[0] as [string, { body: Blob }];
-    expect(nom).toBe('importer');
+    const [envoye, options] = invoke.mock.calls[0] as [Blob, { delaiMs: number }];
+    expect(options.delaiMs).toBeGreaterThan(0);
     const corps = fromPortableJson<{ form: InvoiceForm; appearance: Appearance; pdf: Uint8Array }>(
-      await options.body.text(),
+      await envoye.text(),
     );
     expect(corps.form.id).toBe('F-2026-0001');
     expect(corps.appearance).toEqual(s.appearance);
@@ -718,7 +737,7 @@ describe('importerSurServeur (faux client)', () => {
 
   test('409 DOUBLON : doublon', async () => {
     invoke.mockResolvedValue(
-      refusDeFonction(409, {
+      refusServeur(409, {
         code: 'DOUBLON',
         message: 'existe',
         details: { numero: 'F-2026-0001' },
@@ -729,7 +748,7 @@ describe('importerSurServeur (faux client)', () => {
 
   test('422 FACTURX : refusée, avec ce que le serveur a relevé', async () => {
     invoke.mockResolvedValue(
-      refusDeFonction(422, {
+      refusServeur(422, {
         code: 'ANOMALIES',
         message: 'illisible',
         details: [{ code: 'FACTURX', path: 'pdf', message: 'Pas de pièce Factur-X.' }],
@@ -743,7 +762,7 @@ describe('importerSurServeur (faux client)', () => {
 
   test('422 DATE : refusée, datée après aujourd’hui ; la raison le dit, avec sa date, et qu’elle reste ici', async () => {
     invoke.mockResolvedValue(
-      refusDeFonction(422, {
+      refusServeur(422, {
         code: 'ANOMALIES',
         message: 'illisible',
         details: [
@@ -763,7 +782,7 @@ describe('importerSurServeur (faux client)', () => {
   });
 
   test('413 : refusée, trop lourde ; un corps de plus de 10 Mio ne part pas', async () => {
-    invoke.mockResolvedValue(refusDeFonction(413, { code: 'ANOMALIES', message: 'gros' }));
+    invoke.mockResolvedValue(refusServeur(413, { code: 'ANOMALIES', message: 'gros' }));
     expect(await importerSurServeur(s, pdf)).toEqual({
       kind: 'refusee',
       raison: phrases.raisons.tropLourde,
@@ -781,7 +800,7 @@ describe('importerSurServeur (faux client)', () => {
   test('429 LIMITE : arrêt, avec l’heure de reprise', async () => {
     const reessayerApres = new Date(Date.now() + 30 * 60_000).toISOString();
     invoke.mockResolvedValue(
-      refusDeFonction(429, { code: 'LIMITE', message: 'trop', details: { reessayerApres } }),
+      refusServeur(429, { code: 'LIMITE', message: 'trop', details: { reessayerApres } }),
     );
     const issue = await importerSurServeur(s, pdf);
     expect(issue).toMatchObject({ kind: 'arret', reessayerApres });
@@ -790,7 +809,7 @@ describe('importerSurServeur (faux client)', () => {
     expect(moment).toBeDefined();
     expect(issue.kind === 'arret' && issue.raison).toBe(phrases.arrets.limite(moment));
     // Sans heure lisible : la limite, sans heure, et rien à attendre de précis.
-    invoke.mockResolvedValue(refusDeFonction(429, { code: 'LIMITE', message: 'trop' }));
+    invoke.mockResolvedValue(refusServeur(429, { code: 'LIMITE', message: 'trop' }));
     expect(await importerSurServeur(s, pdf)).toEqual({
       kind: 'arret',
       raison: phrases.arrets.limite(undefined),
@@ -798,7 +817,7 @@ describe('importerSurServeur (faux client)', () => {
   });
 
   test('401 : arrêt, et la connexion s’ouvre', async () => {
-    invoke.mockResolvedValue(refusDeFonction(401, { code: 'SESSION', message: 'jeton' }));
+    invoke.mockResolvedValue(refusServeur(401, { code: 'SESSION', message: 'jeton' }));
     expect(await importerSurServeur(s, pdf)).toEqual({
       kind: 'arret',
       raison: phrases.arrets.session,
@@ -808,7 +827,7 @@ describe('importerSurServeur (faux client)', () => {
   });
 
   test('403 NON_CONFIRME : arrêt, avec la phrase de l’interface', async () => {
-    invoke.mockResolvedValue(refusDeFonction(403, { code: 'NON_CONFIRME', message: 'confirmez' }));
+    invoke.mockResolvedValue(refusServeur(403, { code: 'NON_CONFIRME', message: 'confirmez' }));
     expect(await importerSurServeur(s, pdf)).toEqual({
       kind: 'arret',
       raison: t.compte.erreurs.nonConfirme,
@@ -816,7 +835,7 @@ describe('importerSurServeur (faux client)', () => {
   });
 
   test('pas de réponse, ou une panne hors de la fonction : arrêt (l’import a pu passer)', async () => {
-    invoke.mockResolvedValue({ data: null, error: new FunctionsFetchError('réseau') });
+    invoke.mockResolvedValue(new ErreurServeur(0, 'RESEAU', 'réseau'));
     expect(await importerSurServeur(s, pdf)).toEqual({
       kind: 'arret',
       raison: phrases.arrets.reseau,
@@ -826,7 +845,7 @@ describe('importerSurServeur (faux client)', () => {
       kind: 'arret',
       raison: phrases.arrets.reseau,
     });
-    invoke.mockResolvedValue(refusDeFonction(502, 'Bad Gateway'));
+    invoke.mockResolvedValue(refusServeur(502, 'Bad Gateway'));
     expect(await importerSurServeur(s, pdf)).toEqual({
       kind: 'arret',
       raison: phrases.arrets.reseau,
@@ -835,7 +854,7 @@ describe('importerSurServeur (faux client)', () => {
 
   test('500 INTERNE : refusée, les autres continuent', async () => {
     invoke.mockResolvedValue(
-      refusDeFonction(500, { code: 'INTERNE', message: 'panne', details: { requete: 'r-1' } }),
+      refusServeur(500, { code: 'INTERNE', message: 'panne', details: { requete: 'r-1' } }),
     );
     expect(await importerSurServeur(s, pdf)).toEqual({
       kind: 'refusee',
@@ -966,12 +985,12 @@ describe('la proposition d’import à la première connexion', () => {
     const reessayerApres = new Date(Date.now() + 30 * 60_000).toISOString();
     const invoke = vi
       .fn()
-      .mockResolvedValueOnce({ data: { id: 'f-1', numero: 'F-2026-0001' }, error: null })
+      .mockResolvedValueOnce({ id: 'f-1', numero: 'F-2026-0001' })
       .mockResolvedValueOnce(
-        refusDeFonction(429, { code: 'LIMITE', message: 'trop', details: { reessayerApres } }),
+        refusServeur(429, { code: 'LIMITE', message: 'trop', details: { reessayerApres } }),
       )
-      .mockResolvedValue({ data: { id: 'f-x', numero: 'x' }, error: null });
-    session.sb = { functions: { invoke } };
+      .mockResolvedValue({ id: 'f-x', numero: 'x' });
+    brancher(invoke);
 
     const premiere = await importerCeNavigateur();
     expect(premiere.enAttente.map((f) => f.uid)).toEqual(['u-F-2026-0002', 'u-F-2026-0003']);
@@ -1021,12 +1040,12 @@ describe('la proposition d’import à la première connexion', () => {
     const reessayerApres = new Date(Date.now() + 30 * 60_000).toISOString();
     const invoke = vi
       .fn()
-      .mockResolvedValueOnce({ data: { id: 'f-1', numero: 'F-2026-0001' }, error: null })
+      .mockResolvedValueOnce({ id: 'f-1', numero: 'F-2026-0001' })
       .mockResolvedValueOnce(
-        refusDeFonction(429, { code: 'LIMITE', message: 'trop', details: { reessayerApres } }),
+        refusServeur(429, { code: 'LIMITE', message: 'trop', details: { reessayerApres } }),
       )
-      .mockResolvedValue({ data: { id: 'f-x', numero: 'x' }, error: null });
-    session.sb = { functions: { invoke } };
+      .mockResolvedValue({ id: 'f-x', numero: 'x' });
+    brancher(invoke);
 
     const premiere = await importerCeNavigateur();
     expect(premiere.brouillon).toBe('nonRepris');
@@ -1051,11 +1070,7 @@ describe('la proposition d’import à la première connexion', () => {
     await remplirLocal();
     const accepte = { oui: false };
     const memoire = compteQuiRetient(accepte);
-    session.sb = {
-      functions: {
-        invoke: vi.fn().mockResolvedValue({ data: { id: 'f', numero: 'x' }, error: null }),
-      },
-    };
+    brancher(vi.fn().mockResolvedValue({ id: 'f', numero: 'x' }));
 
     const premiere = await importerCeNavigateur();
     expect(premiere).toMatchObject({ factures: 3, enAttente: [], brouillon: 'nonRepris' });
@@ -1079,11 +1094,7 @@ describe('la proposition d’import à la première connexion', () => {
     await remplirLocal();
     compteQuiRetient({ oui: true });
     const signOut = serveur.deconnecter.mockResolvedValue(undefined);
-    session.sb = {
-      functions: {
-        invoke: vi.fn().mockResolvedValue({ data: { id: 'f', numero: 'x' }, error: null }),
-      },
-    };
+    brancher(vi.fn().mockResolvedValue({ id: 'f', numero: 'x' }));
     vi.stubGlobal('location', { reload: vi.fn() });
     const reconnecter = () =>
       store.set((s) => ({ ui: { ...s.ui, compte: compteUi('e-1'), storage: 'ok' } }));
@@ -1117,11 +1128,7 @@ describe('la proposition d’import à la première connexion', () => {
     await remplirLocal();
     const accepte = { oui: false };
     compteQuiRetient(accepte);
-    session.sb = {
-      functions: {
-        invoke: vi.fn().mockResolvedValue({ data: { id: 'f', numero: 'x' }, error: null }),
-      },
-    };
+    brancher(vi.fn().mockResolvedValue({ id: 'f', numero: 'x' }));
     await importerCeNavigateur();
     expect(await lireMarqueImport()).toMatchObject({ etat: 'partiel', brouillonEnAttente: true });
     // Ce navigateur n'a plus de brouillon saisi (l'exemple à la place).
@@ -1136,27 +1143,24 @@ describe('la proposition d’import à la première connexion', () => {
   });
 });
 
-describe.skipIf(!process.env.SUPABASE_URL)(
-  'l’entreprise que pose l’inscription, contre la pile',
-  () => {
-    test('le profil d’un compte neuf est « jamais renseigné » ; un nom commercial le fait renseigné', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
-      const profil = await p.get<ReturnType<typeof defaultCompany>>('company');
-      expect(profil).toBeDefined();
-      expect(entrepriseRenseignee(profil)).toBe(false);
-      if (!profil) return;
-      expect(
-        entrepriseRenseignee({ ...profil, seller: { ...profil.seller, tradingName: 'E' } }),
-      ).toBe(true);
-      expect(
-        entrepriseRenseignee({ ...profil, defaults: { ...profil.defaults, currency: 'USD' } }),
-      ).toBe(true);
-    });
-  },
-);
+describe.skipIf(sansServeur)('l’entreprise que pose l’inscription, contre le serveur', () => {
+  test('le profil d’un compte neuf est « jamais renseigné » ; un nom commercial le fait renseigné', async () => {
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
+    const profil = await p.get<ReturnType<typeof defaultCompany>>('company');
+    expect(profil).toBeDefined();
+    expect(entrepriseRenseignee(profil)).toBe(false);
+    if (!profil) return;
+    expect(
+      entrepriseRenseignee({ ...profil, seller: { ...profil.seller, tradingName: 'E' } }),
+    ).toBe(true);
+    expect(
+      entrepriseRenseignee({ ...profil, defaults: { ...profil.defaults, currency: 'USD' } }),
+    ).toBe(true);
+  });
+});
 
-// ---------- contre la pile, `importer` servie ----------
+// ---------- contre le serveur, `importer` pour de vrai ----------
 
 /** Une page blanche qui porte le XML Factur-X du formulaire : ce que l'import lit seul. */
 async function pdfFacturX(form: InvoiceForm): Promise<Uint8Array> {
@@ -1180,178 +1184,174 @@ async function sauvegardeReelle(): Promise<Record<string, unknown>> {
   });
 }
 
-async function facturesDe(entrepriseId: string) {
-  const { data, error } = await adminDeTest()
-    .from('factures')
-    .select('id, numero, type_code, origine, facture_origine_id')
-    .eq('entreprise_id', entrepriseId)
-    .order('numero');
-  if (error) throw error;
-  return data as {
+function facturesDe(entrepriseId: string) {
+  return requete<{
     id: string;
     numero: string;
     type_code: string;
     origine: string;
     facture_origine_id: string | null;
-  }[];
+  }>(
+    `select id, numero, type_code, origine, facture_origine_id from factures
+     where entreprise_id = $1 order by numero`,
+    [entrepriseId],
+  );
 }
 
 async function numerotationDe(entrepriseId: string) {
-  const { data, error } = await adminDeTest()
-    .from('numerotation')
-    .select('gabarit, prochain, annuelle, annee')
-    .eq('entreprise_id', entrepriseId)
-    .single();
-  if (error) throw error;
-  return data as { gabarit: string; prochain: number; annuelle: boolean; annee: number };
+  const [ligne] = await requete<{
+    gabarit: string;
+    prochain: number;
+    annuelle: boolean;
+    annee: number;
+  }>('select gabarit, prochain, annuelle, annee from numerotation where entreprise_id = $1', [
+    entrepriseId,
+  ]);
+  if (!ligne) throw new Error('numérotation absente');
+  return ligne;
 }
 
-describe.skipIf(!process.env.SUPABASE_URL || process.env.FACTURX_EMETTRE !== '1')(
-  'importer pour de vrai, `importer` servie',
-  () => {
-    test('trois factures dont un avoir : importées, l’avoir rattaché, la numérotation reprise', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      session.sb = sb as SupabaseClient;
-      store.set((s) => ({ ui: { ...s.ui, compte: compteUi(entrepriseId) } }));
-      const p = supabasePersistence(sb, entrepriseId);
-      const anneeAvant = (await numerotationDe(entrepriseId)).annee;
-      const dump = await sauvegardeReelle();
+describe.skipIf(sansServeur)('importer pour de vrai, contre le serveur', () => {
+  test('trois factures dont un avoir : importées, l’avoir rattaché, la numérotation reprise', async () => {
+    const { serveur, entrepriseId } = await compteDeTest();
+    session.serveur = serveur satisfies Serveur;
+    store.set((s) => ({ ui: { ...s.ui, compte: compteUi(entrepriseId) } }));
+    const p = persistenceCompte(serveur, entrepriseId);
+    const anneeAvant = (await numerotationDe(entrepriseId)).annee;
+    const dump = await sauvegardeReelle();
 
-      const rapport = await importerLocal(dump, p, importerSurServeur);
-      expect(rapport).toMatchObject({ clients: 2, produits: 1, factures: 3, doublons: [] });
-      expect(rapport.conserves).toEqual([]);
-      expect(rapport.refusees).toEqual([]);
-      expect(rapport.echecs).toEqual([]);
-      const lignes = await facturesDe(entrepriseId);
-      expect(lignes.map((l) => [l.numero, l.type_code, l.origine])).toEqual([
-        ['A-2026-0001', '381', 'importee'],
-        ['F-2026-0001', '380', 'importee'],
-        ['F-2026-0002', '380', 'importee'],
-      ]);
-      // L'avoir, importé après sa facture, la cite.
-      const origine = lignes.find((l) => l.numero === 'F-2026-0001')?.id;
-      expect(lignes.find((l) => l.numero === 'A-2026-0001')?.facture_origine_id).toBe(origine);
-      // Gabarit, remise à zéro et rang du Studio ; l'année n'est pas touchée.
-      expect(await numerotationDe(entrepriseId)).toEqual({
-        gabarit: 'F-{AAAA}-{NNNN}',
-        prochain: 3,
-        annuelle: true,
-        annee: anneeAvant,
-      });
-      // L'entreprise, les clients, le catalogue et le logo.
-      expect((await p.get<{ seller: { name: string } }>('company'))?.seller.name).toBe(
-        'Atelier Local',
+    const rapport = await importerLocal(dump, p, importerSurServeur);
+    expect(rapport).toMatchObject({ clients: 2, produits: 1, factures: 3, doublons: [] });
+    expect(rapport.conserves).toEqual([]);
+    expect(rapport.refusees).toEqual([]);
+    expect(rapport.echecs).toEqual([]);
+    const lignes = await facturesDe(entrepriseId);
+    expect(lignes.map((l) => [l.numero, l.type_code, l.origine])).toEqual([
+      ['A-2026-0001', '381', 'importee'],
+      ['F-2026-0001', '380', 'importee'],
+      ['F-2026-0002', '380', 'importee'],
+    ]);
+    // L'avoir, importé après sa facture, la cite.
+    const origine = lignes.find((l) => l.numero === 'F-2026-0001')?.id;
+    expect(lignes.find((l) => l.numero === 'A-2026-0001')?.facture_origine_id).toBe(origine);
+    // Gabarit, remise à zéro et rang du Studio ; l'année n'est pas touchée.
+    expect(await numerotationDe(entrepriseId)).toEqual({
+      gabarit: 'F-{AAAA}-{NNNN}',
+      prochain: 3,
+      annuelle: true,
+      annee: anneeAvant,
+    });
+    // L'entreprise, les clients, le catalogue et le logo.
+    expect((await p.get<{ seller: { name: string } }>('company'))?.seller.name).toBe(
+      'Atelier Local',
+    );
+    expect((await p.list('clients')).length).toBe(2);
+    expect(await p.getFile('logo-1')).toEqual(LOGO);
+
+    // Un second import : rien de nouveau, trois doublons (les mêmes factures, vérifiées).
+    const second = await importerLocal(dump, p, importerSurServeur);
+    expect(second).toMatchObject({ factures: 0, numerosPris: [] });
+    expect([...second.doublons].sort()).toEqual(['A-2026-0001', 'F-2026-0001', 'F-2026-0002']);
+    expect(await facturesDe(entrepriseId)).toHaveLength(3);
+
+    // Le compte change ensuite un client et son entreprise : un troisième import n'y touche pas.
+    const [c1] = await p.list<ClientRecord>('clients');
+    if (!c1) throw new Error('client absent');
+    await p.put('clients', { ...c1, party: { ...c1.party, name: 'Renommé dans le compte' } });
+    const sienne = await p.get<ReturnType<typeof defaultCompany>>('company');
+    if (!sienne) throw new Error('entreprise absente');
+    await p.set('company', { ...sienne, seller: { ...sienne.seller, name: 'Renommée' } });
+    const troisieme = await importerLocal(dump, p, importerSurServeur);
+    expect(troisieme).toMatchObject({ clients: 0, clientsDejaLa: 2, factures: 0 });
+    // L'apparence et la numérotation du compte sont celles du navigateur : rien à dire d'elles.
+    expect(troisieme.conserves).toEqual(['entreprise']);
+    const apres = await p.list<ClientRecord>('clients');
+    expect(apres.find((c) => c.uid === c1.uid)?.party.name).toBe('Renommé dans le compte');
+    expect((await p.get<{ seller: { name: string } }>('company'))?.seller.name).toBe('Renommée');
+  }, 60_000);
+
+  test('ce navigateur : le brouillon local devient un brouillon du compte, sans écraser l’existant', async () => {
+    const { serveur, entrepriseId } = await compteDeTest();
+    session.serveur = serveur satisfies Serveur;
+    // Ce que le Studio sans compte a laissé dans ce navigateur.
+    const dump = await sauvegardeReelle();
+    const kv = dump.kv as Record<string, unknown>;
+    const local = { form: sampleForm('2026-03-10'), appearance: defaultAppearance() };
+    local.form.buyer.name = 'Brouillon local';
+    for (const cle of ['company', 'numbering', 'appearance-default'])
+      await indexedDbPersistence.set(cle, kv[cle]);
+    await indexedDbPersistence.set('draft', local);
+    for (const [cle, octets] of Object.entries(dump.files as Record<string, Uint8Array>))
+      await indexedDbPersistence.setFile(cle, octets);
+    for (const f of dump.invoices as SavedInvoice[]) await indexedDbPersistence.put('invoices', f);
+    for (const c of dump.clients as ClientRecord[]) await indexedDbPersistence.put('clients', c);
+    for (const pr of dump.products as ProductRecord[])
+      await indexedDbPersistence.put('products', pr);
+    const avant = await indexedDbPersistence.dump();
+
+    // Le compte a déjà un brouillon, ouvert dans le Studio.
+    const p = persistenceCompte(serveur, entrepriseId);
+    const existant = { form: sampleForm('2026-03-11'), appearance: defaultAppearance() };
+    existant.form.buyer.name = 'Brouillon du compte';
+    await p.set('draft', existant);
+    utiliser(p);
+    const fenetre = new EventTarget();
+    vi.stubGlobal('addEventListener', fenetre.addEventListener.bind(fenetre));
+    vi.stubGlobal('removeEventListener', fenetre.removeEventListener.bind(fenetre));
+    store.set((s) => ({
+      form: existant.form,
+      appearance: existant.appearance,
+      numbering: defaultNumbering(),
+      ui: {
+        ...s.ui,
+        storage: 'ok',
+        compte: compteUi(entrepriseId),
+        sample: false,
+        issued: undefined,
+        conflit: false,
+        reseau: 'ok',
+      },
+    }));
+    const arreter = startPersistence({ delai: 1000 });
+    try {
+      const rapport = await importerCeNavigateur();
+      expect(rapport).toMatchObject({ factures: 3, brouillon: 'repris' });
+      expect(await enregistrerMaintenant()).toBe(true);
+      await p.envoisTermines();
+      const data = await requete<{ form: InvoiceForm }>(
+        'select form from brouillons where entreprise_id = $1',
+        [entrepriseId],
       );
-      expect((await p.list('clients')).length).toBe(2);
-      expect(await p.getFile('logo-1')).toEqual(LOGO);
+      const noms = data.map((l) => l.form.buyer.name).sort();
+      expect(noms).toEqual(['Brouillon du compte', 'Brouillon local']);
+      // L'éditeur montre le brouillon repris ; le magasin, ce que le serveur a désormais.
+      expect(store.get().form.buyer.name).toBe('Brouillon local');
+      expect(store.get().numbering.next).toBe(3);
+      expect(store.get().clients).toHaveLength(2);
+      expect(store.get().history).toHaveLength(3);
+      expect((await lireMarqueImport())?.etat).toBe('fait');
 
-      // Un second import : rien de nouveau, trois doublons (les mêmes factures, vérifiées).
-      const second = await importerLocal(dump, p, importerSurServeur);
-      expect(second).toMatchObject({ factures: 0, numerosPris: [] });
-      expect([...second.doublons].sort()).toEqual(['A-2026-0001', 'F-2026-0001', 'F-2026-0002']);
+      // Demandé une seconde fois : rien en double, pas même le brouillon.
+      const second = await importerCeNavigateur();
+      expect(second).toMatchObject({ factures: 0, brouillon: 'dejaRepris' });
+      expect(await enregistrerMaintenant()).toBe(true);
+      await p.envoisTermines();
+      const apres = await requete('select id from brouillons where entreprise_id = $1', [
+        entrepriseId,
+      ]);
+      expect(apres).toHaveLength(2);
       expect(await facturesDe(entrepriseId)).toHaveLength(3);
-
-      // Le compte change ensuite un client et son entreprise : un troisième import n'y touche pas.
-      const [c1] = await p.list<ClientRecord>('clients');
-      if (!c1) throw new Error('client absent');
-      await p.put('clients', { ...c1, party: { ...c1.party, name: 'Renommé dans le compte' } });
-      const sienne = await p.get<ReturnType<typeof defaultCompany>>('company');
-      if (!sienne) throw new Error('entreprise absente');
-      await p.set('company', { ...sienne, seller: { ...sienne.seller, name: 'Renommée' } });
-      const troisieme = await importerLocal(dump, p, importerSurServeur);
-      expect(troisieme).toMatchObject({ clients: 0, clientsDejaLa: 2, factures: 0 });
-      // L'apparence et la numérotation du compte sont celles du navigateur : rien à dire d'elles.
-      expect(troisieme.conserves).toEqual(['entreprise']);
-      const apres = await p.list<ClientRecord>('clients');
-      expect(apres.find((c) => c.uid === c1.uid)?.party.name).toBe('Renommé dans le compte');
-      expect((await p.get<{ seller: { name: string } }>('company'))?.seller.name).toBe('Renommée');
-    }, 60_000);
-
-    test('ce navigateur : le brouillon local devient un brouillon du compte, sans écraser l’existant', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      session.sb = sb as SupabaseClient;
-      // Ce que le Studio sans compte a laissé dans ce navigateur.
-      const dump = await sauvegardeReelle();
-      const kv = dump.kv as Record<string, unknown>;
-      const local = { form: sampleForm('2026-03-10'), appearance: defaultAppearance() };
-      local.form.buyer.name = 'Brouillon local';
-      for (const cle of ['company', 'numbering', 'appearance-default'])
-        await indexedDbPersistence.set(cle, kv[cle]);
-      await indexedDbPersistence.set('draft', local);
-      for (const [cle, octets] of Object.entries(dump.files as Record<string, Uint8Array>))
-        await indexedDbPersistence.setFile(cle, octets);
-      for (const f of dump.invoices as SavedInvoice[])
-        await indexedDbPersistence.put('invoices', f);
-      for (const c of dump.clients as ClientRecord[]) await indexedDbPersistence.put('clients', c);
-      for (const pr of dump.products as ProductRecord[])
-        await indexedDbPersistence.put('products', pr);
-      const avant = await indexedDbPersistence.dump();
-
-      // Le compte a déjà un brouillon, ouvert dans le Studio.
-      const p = supabasePersistence(sb, entrepriseId);
-      const existant = { form: sampleForm('2026-03-11'), appearance: defaultAppearance() };
-      existant.form.buyer.name = 'Brouillon du compte';
-      await p.set('draft', existant);
-      utiliser(p);
-      const fenetre = new EventTarget();
-      vi.stubGlobal('addEventListener', fenetre.addEventListener.bind(fenetre));
-      vi.stubGlobal('removeEventListener', fenetre.removeEventListener.bind(fenetre));
-      store.set((s) => ({
-        form: existant.form,
-        appearance: existant.appearance,
-        numbering: defaultNumbering(),
-        ui: {
-          ...s.ui,
-          storage: 'ok',
-          compte: compteUi(entrepriseId),
-          sample: false,
-          issued: undefined,
-          conflit: false,
-          reseau: 'ok',
-        },
-      }));
-      const arreter = startPersistence({ delai: 1000 });
-      try {
-        const rapport = await importerCeNavigateur();
-        expect(rapport).toMatchObject({ factures: 3, brouillon: 'repris' });
-        expect(await enregistrerMaintenant()).toBe(true);
-        await p.envoisTermines();
-        const { data } = await adminDeTest()
-          .from('brouillons')
-          .select('form')
-          .eq('entreprise_id', entrepriseId);
-        const noms = (data as { form: InvoiceForm }[]).map((l) => l.form.buyer.name).sort();
-        expect(noms).toEqual(['Brouillon du compte', 'Brouillon local']);
-        // L'éditeur montre le brouillon repris ; le magasin, ce que le serveur a désormais.
-        expect(store.get().form.buyer.name).toBe('Brouillon local');
-        expect(store.get().numbering.next).toBe(3);
-        expect(store.get().clients).toHaveLength(2);
-        expect(store.get().history).toHaveLength(3);
-        expect((await lireMarqueImport())?.etat).toBe('fait');
-
-        // Demandé une seconde fois : rien en double, pas même le brouillon.
-        const second = await importerCeNavigateur();
-        expect(second).toMatchObject({ factures: 0, brouillon: 'dejaRepris' });
-        expect(await enregistrerMaintenant()).toBe(true);
-        await p.envoisTermines();
-        const { data: apres } = await adminDeTest()
-          .from('brouillons')
-          .select('id')
-          .eq('entreprise_id', entrepriseId);
-        expect(apres).toHaveLength(2);
-        expect(await facturesDe(entrepriseId)).toHaveLength(3);
-      } finally {
-        arreter();
-        vi.unstubAllGlobals();
-      }
-      // Les données locales restent dans ce navigateur, telles quelles.
-      const ensuite = (await indexedDbPersistence.dump()) as typeof avant;
-      for (const cle of ['invoices', 'clients', 'products', 'files'] as const)
-        expect(ensuite[cle]).toEqual(avant[cle]);
-      for (const cle of ['company', 'numbering', 'appearance-default', 'draft'])
-        expect((ensuite.kv as Record<string, unknown>)[cle]).toEqual(
-          (avant.kv as Record<string, unknown>)[cle],
-        );
-    }, 90_000);
-  },
-);
+    } finally {
+      arreter();
+      vi.unstubAllGlobals();
+    }
+    // Les données locales restent dans ce navigateur, telles quelles.
+    const ensuite = (await indexedDbPersistence.dump()) as typeof avant;
+    for (const cle of ['invoices', 'clients', 'products', 'files'] as const)
+      expect(ensuite[cle]).toEqual(avant[cle]);
+    for (const cle of ['company', 'numbering', 'appearance-default', 'draft'])
+      expect((ensuite.kv as Record<string, unknown>)[cle]).toEqual(
+        (avant.kv as Record<string, unknown>)[cle],
+      );
+  }, 90_000);
+});

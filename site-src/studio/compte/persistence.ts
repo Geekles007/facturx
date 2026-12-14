@@ -1,6 +1,7 @@
 /**
- * La conservation du mode compte : ce que le Studio enregistre va sur le serveur (Supabase, sous
- * RLS), derrière la même interface que la conservation locale (`persistence.ts`).
+ * La conservation du mode compte : ce que le Studio enregistre va sur le serveur du compte
+ * (`serveur.ts`, routes `/serveur/donnees/*`, sous RLS), derrière la même interface que la
+ * conservation locale (`persistence.ts`).
  *
  * Correspondances :
  *   - `company` → `entreprises.profil`, `appearance-default` → `entreprises.apparence_defaut`, les
@@ -13,7 +14,7 @@
  *     identifiant tiré d'avance (rejouée après une réponse perdue, elle retrouve sa ligne). La
  *     saisie est recopiée dans IndexedDB (`draft-compte-<entreprise>`) avant l'envoi : ce miroir la
  *     garde quand le serveur ne la prend pas (réseau, session expirée, conflit). La mise à jour ne
- *     passe que sur la version lue (`update … where id and version`) : si un autre onglet a
+ *     passe que sur la version lue (`PUT` avec la version) : si un autre onglet a
  *     enregistré entre-temps, rien n'est écrasé et l'écriture lève `BROUILLON_MODIFIE`. Une facture
  *     émise ou l'exemple affichés sont une vue, gardée à part (`vue-compte-<entreprise>`) : ils ne
  *     touchent ni au brouillon ouvert ni à son miroir. On ne change de brouillon (nouveau, ouvrir)
@@ -22,8 +23,9 @@
  *   - `clients` et `products` → `clients` et `produits`, de clé `(entreprise_id, id)` : l'`uid`
  *     devient `id`, `nom` et `email` sont tirés de la fiche ;
  *   - `invoices` → `factures`, en lecture : une facture s'émet par le serveur ;
- *   - fichiers → bucket `fichiers`, sous `<entreprise>/<clé>`, avec le type lu dans les octets ;
- *     `pdf-<id>` → bucket `factures`, en lecture ;
+ *   - fichiers → `/donnees/fichiers/<clé>` (bucket `fichiers`, sous `<entreprise>/<clé>`), au type
+ *     lu dans les octets ; `pdf-<id>` → le PDF de la facture `<id>`, en lecture, par l'URL signée
+ *     que le serveur donne ;
  *   - toute autre clé de `kv` n'a pas de place sur le serveur : elle reste dans ce navigateur.
  *
  * Les JSON passent par le format portable (`{ $bytes }`) : un `Uint8Array` (pièce jointe) n'a pas
@@ -33,7 +35,6 @@
  * expirée, conflit, refus). Le Studio n'y arrive que par `import()`, avec le reste du compte.
  */
 
-import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import { dimensionsImage, logoTropGrand } from '../../shared/image.js';
 import { fromBase64, toBase64 } from '../../shared/portable.js';
 import type {
@@ -45,14 +46,11 @@ import type {
   SavedInvoice,
 } from '../library.js';
 import type { InvoiceForm } from '../model.js';
-import {
-  type CodeConservation,
-  type ConservationDuCompte,
-  ErreurConservation,
-  type Persistence,
-} from '../persistence.js';
+import { type ConservationDuCompte, ErreurConservation, type Persistence } from '../persistence.js';
 import { indexedDbPersistence as local } from '../storage.js';
 import type { Loaded } from '../store.js';
+import { codeDeConservation, regleDe } from './erreurs.js';
+import { ErreurServeur, type Ligne, type Numerotation, type Serveur } from './serveur.js';
 
 /** Le brouillon tel que le Studio l'enregistre sous `draft`. */
 export type Brouillon = NonNullable<Loaded['draft']>;
@@ -104,10 +102,10 @@ export interface PersistenceCompte extends Persistence, ConservationDuCompte {
   /** Les fichiers de l'utilisateur (logos, polices), sous leur clé : pour la sauvegarde et l'export. */
   fichiers(): Promise<Record<string, Uint8Array>>;
   /**
-   * Le PDF d'une facture, au chemin enregistré avec elle (`pdf_chemin`, dans le bucket `factures`) ;
-   * rien s'il n'est pas déposé. Pour l'export.
+   * Le PDF de la facture `factureId`, au chemin que le serveur a enregistré avec elle ; rien s'il
+   * n'est pas déposé. Pour l'export.
    */
-  pdfDeFacture(chemin: string): Promise<Uint8Array | undefined>;
+  pdfDeFacture(factureId: string): Promise<Uint8Array | undefined>;
   /**
    * Le brouillon ouvert, prêt à émettre, si l'écran (`affiche`, tel que le magasin l'enregistre)
    * montre exactement ce que le serveur en a — les objets mêmes qu'il a confirmés, ou le même
@@ -231,42 +229,30 @@ export function canonique(valeur: unknown): string {
 
 // ---------- erreurs ----------
 
-/** Les réponses de PostgREST, réussies ou non. */
-interface Reponse {
-  error: PostgrestError | null;
-  status: number;
-}
-
 /**
- * Le code d'une réponse en échec : 0 (pas de réponse) et 5xx disent que le serveur n'a pas pu
- * traiter la requête, 401 qu'il refuse le jeton, le reste qu'il refuse la valeur.
+ * L'échec d'un appel au serveur, en `ErreurConservation` : `RESEAU` sans réponse ou pour une panne
+ * (5xx), `SESSION` pour un 401, `REFUS` pour le reste. `detail` : la règle de la base pour `REGLE`
+ * (`NUMEROTATION_RECUL`…), sinon le code du serveur (`DROITS`, `SUPPRESSION`, `CORPS`…). Un fichier
+ * refusé (`FICHIER`) garde sa raison (`TYPE`, `TAILLE`, `DIMENSIONS`).
  */
-function code(status: number): CodeConservation {
-  if (status === 0 || status >= 500) return 'RESEAU';
-  if (status === 401) return 'SESSION';
-  return 'REFUS';
+function echec(e: unknown): ErreurConservation {
+  if (e instanceof ErreurConservation) return e;
+  if (!(e instanceof ErreurServeur)) return new ErreurConservation('RESEAU', String(e));
+  if (e.code === 'FICHIER') {
+    const raison = (e.details as { raison?: unknown } | undefined)?.raison;
+    return new ErreurConservation('FICHIER', typeof raison === 'string' ? raison : undefined);
+  }
+  return new ErreurConservation(codeDeConservation(e), regleDe(e) ?? e.code);
 }
 
-const echec = (r: Reponse): ErreurConservation =>
-  new ErreurConservation(code(r.status), r.error?.message);
-
-/** Une erreur du Storage (`StorageApiError` ou `StorageUnknownError`), sans importer leur module. */
-interface ErreurStockage {
-  message: string;
-  status?: unknown;
+/** `appel`, dont l'échec devient une `ErreurConservation`. */
+async function auServeur<T>(appel: () => Promise<T>): Promise<T> {
+  try {
+    return await appel();
+  } catch (e) {
+    throw echec(e);
+  }
 }
-const estErreurStockage = (e: unknown): e is ErreurStockage =>
-  typeof e === 'object' && e !== null && '__isStorageError' in e;
-
-/** Un objet absent du Storage : l'API répond 400, avec 404 et ce message dans le corps. */
-const absent = (e: ErreurStockage): boolean => /object not found/i.test(e.message);
-
-/**
- * Le Storage dit un jeton refusé en 400 ou 403 : on le reconnaît à son message. « Bucket not
- * found » en est un aussi : les buckets existent toujours, et c'est ce que répond une lecture
- * faite avec un jeton que le serveur ne reconnaît pas.
- */
-const JETON_REFUSE = /jwt|token|signature|unauthori[sz]ed|bucket not found/i;
 
 // ---------- fichiers ----------
 
@@ -335,13 +321,6 @@ interface LigneBrouillon {
   version: number;
 }
 
-interface LigneNumerotation {
-  gabarit: string;
-  prochain: number;
-  annuelle: boolean;
-  annee: number;
-}
-
 interface LigneFacture {
   id: string;
   numero: string;
@@ -356,12 +335,27 @@ interface LigneFacture {
   emise_le: string;
 }
 
-const versNumerotation = (l: LigneNumerotation): Numbering => ({
+const versNumerotation = (l: Numerotation): Numbering => ({
   pattern: l.gabarit,
   next: l.prochain,
   yearly: l.annuelle,
-  year: l.annee,
+  year: l.annee as number,
 });
+
+/** Les colonnes des factures que la liste du Studio lit. */
+const COLONNES_FACTURE = [
+  'id',
+  'numero',
+  'type_code',
+  'date_emission',
+  'client_nom',
+  'devise',
+  'ttc',
+  'net_a_payer',
+  'form',
+  'appearance',
+  'emise_le',
+];
 
 /** Une date conservée (`timestamptz`) au format du Studio : `2026-11-04T09:30:00.000Z`. */
 const iso = (horodatage: string): string => new Date(horodatage).toISOString();
@@ -369,26 +363,6 @@ const iso = (horodatage: string): string => new Date(horodatage).toISOString();
 /** Ce qu'une date du Studio donne à `modifie_le`, ou rien (valeur par défaut) si elle n'en est pas une. */
 const modifieLe = (texte: unknown): string | undefined =>
   typeof texte === 'string' && !Number.isNaN(Date.parse(texte)) ? texte : undefined;
-
-/** PostgREST rend 1 000 lignes au plus par requête (`max_rows`) : on lit page par page. */
-const PAGE = 1000;
-
-/** Toutes les lignes d'une requête, page par page ; un échec devient une `ErreurConservation`. */
-export async function toutLire<T>(
-  page: (
-    debut: number,
-    fin: number,
-  ) => PromiseLike<{ data: unknown; error: PostgrestError | null; status: number }>,
-): Promise<T[]> {
-  const lignes: T[] = [];
-  for (let debut = 0; ; debut += PAGE) {
-    const r = await page(debut, debut + PAGE - 1);
-    if (r.error) throw echec(r);
-    const lot = (r.data ?? []) as T[];
-    lignes.push(...lot);
-    if (lot.length < PAGE) return lignes;
-  }
-}
 
 // ---------- la conservation ----------
 
@@ -421,9 +395,9 @@ const documentNeuf = (): Document => ({ idPrevu: crypto.randomUUID(), envoye: tr
 /** Une facture émise ou l'exemple : ce qui s'affiche à la place d'un brouillon, sans en être un. */
 const estUneVue = (b: Brouillon): boolean => b.issued !== undefined || b.sample === true;
 
-const corps = (b: Brouillon) => ({
-  form: versPortable(b.form),
-  appearance: versPortable(b.appearance),
+const corps = (b: Brouillon): { form: Ligne; appearance: Ligne | null } => ({
+  form: versPortable(b.form) as Ligne,
+  appearance: versPortable(b.appearance) as Ligne | null,
 });
 
 /** Les mêmes objets (formulaire, apparence) : rien n'a changé entre-temps, sans rien comparer. */
@@ -445,8 +419,8 @@ const documentDu = (m: Miroir): Document => ({
   envoye: m.envoye,
 });
 
-export function supabasePersistence(
-  sb: SupabaseClient,
+export function persistenceCompte(
+  serveur: Serveur,
   entrepriseId: string,
   options: OptionsPersistenceCompte = {},
 ): PersistenceCompte {
@@ -620,16 +594,9 @@ export function supabasePersistence(
     await auMieux(d.id ? local.set(cleCourant, d.id) : local.remove('kv', cleCourant));
   }
 
-  async function lireLigne(id: string): Promise<LigneBrouillon | undefined> {
-    const r = await sb
-      .from('brouillons')
-      .select('id, form, appearance, version')
-      .eq('entreprise_id', E)
-      .eq('id', id)
-      .maybeSingle<LigneBrouillon>();
-    if (r.error) throw echec(r);
-    return r.data ?? undefined;
-  }
+  /** Le brouillon `id` du serveur ; rien s'il n'existe pas (ou plus). */
+  const lireLigne = (id: string): Promise<LigneBrouillon | undefined> =>
+    auServeur(() => serveur.lireBrouillon(id));
 
   /**
    * Ouvre la ligne lue : elle devient le document ouvert, tout de suite. Les recopies locales
@@ -710,44 +677,39 @@ export function supabasePersistence(
       } else Object.assign(d, { idPrevu: crypto.randomUUID(), id: undefined });
     }
     if (d.id === undefined) {
-      const r = await sb
-        .from('brouillons')
-        .insert({ id: d.idPrevu, entreprise_id: E, ...c })
-        .select('id, version')
-        .single<{ id: string; version: number }>();
-      if (!r.error) {
-        Object.assign(d, { id: r.data.id, version: r.data.version, surLeServeur: texte });
-      } else if (r.status === 409) {
+      try {
+        const cree = await serveur.creerBrouillon(d.idPrevu, c);
+        Object.assign(d, { id: cree.id, version: cree.version, surLeServeur: texte });
+      } catch (e) {
+        // L'identifiant est déjà pris (409 `DOUBLON`) : une insertion dont la réponse s'est perdue ?
+        if (!(e instanceof ErreurServeur && e.status === 409)) throw echec(e);
         const l = await lireLigne(d.idPrevu);
-        if (!l) throw echec(r);
-        const serveur = canonique({ form: l.form, appearance: l.appearance });
-        if (l.version !== 1 && serveur !== texte) throw new ErreurConservation('BROUILLON_MODIFIE');
-        Object.assign(d, { id: l.id, version: l.version, surLeServeur: serveur });
-      } else throw echec(r);
+        if (!l) throw echec(e);
+        const deLaBase = canonique({ form: l.form, appearance: l.appearance });
+        if (l.version !== 1 && deLaBase !== texte)
+          throw new ErreurConservation('BROUILLON_MODIFIE');
+        Object.assign(d, { id: l.id, version: l.version, surLeServeur: deLaBase });
+      }
       await suivreCourant(d);
     }
     if (texte !== d.surLeServeur) {
-      const r = await sb
-        .from('brouillons')
-        .update(c)
-        .eq('entreprise_id', E)
-        .eq('id', d.id as string)
-        .eq('version', d.version as number)
-        .select('version');
-      if (r.error) throw echec(r);
-      const [ligne] = r.data as { version: number }[];
-      if (!ligne) {
+      let ecrit: { version: number };
+      try {
+        ecrit = await serveur.enregistrerBrouillon(d.id as string, {
+          ...c,
+          version: d.version as number,
+        });
+      } catch (e) {
+        const conflit = e instanceof ErreurServeur && e.code === 'BROUILLON_MODIFIE';
+        const disparu = e instanceof ErreurServeur && e.status === 404;
+        if (!conflit && !disparu) throw echec(e);
         // Supprimé ici pendant l'envoi (par l'utilisateur, ou émis) : il n'y a rien à trancher.
         if (d.supprime) return;
-        // Aucune ligne touchée : la version a changé, ou le brouillon n'existe plus (supprimé
-        // ailleurs, `SUPPRIME`). Rien d'écrasé ; l'utilisateur choisit.
-        const existe = await lireLigne(d.id as string).then(
-          (l) => l !== undefined,
-          () => true,
-        );
-        throw new ErreurConservation('BROUILLON_MODIFIE', existe ? undefined : 'SUPPRIME');
+        // Rien d'écrit : la version a changé, ou le brouillon n'existe plus (supprimé ailleurs,
+        // `SUPPRIME`). Rien d'écrasé ; l'utilisateur choisit.
+        throw new ErreurConservation('BROUILLON_MODIFIE', disparu ? 'SUPPRIME' : undefined);
       }
-      d.version = ligne.version;
+      d.version = ecrit.version;
       d.surLeServeur = texte;
     }
     d.confirme = { form: b.form, appearance: b.appearance };
@@ -830,15 +792,9 @@ export function supabasePersistence(
 
   /** Le brouillon modifié le plus récemment, lu sans rien ouvrir. */
   async function lirePlusRecent(): Promise<LigneBrouillon | undefined> {
-    const r = await sb
-      .from('brouillons')
-      .select('id, form, appearance, version')
-      .eq('entreprise_id', E)
-      .order('modifie_le', { ascending: false })
-      .limit(1)
-      .maybeSingle<LigneBrouillon>();
-    if (r.error) throw echec(r);
-    return r.data ?? undefined;
+    // La liste vient du plus récemment modifié au plus ancien : la première ligne de la première page.
+    const [premier] = (await auServeur(() => serveur.listerBrouillons())).lignes;
+    return premier ? lireLigne(premier.id) : undefined;
   }
 
   /**
@@ -917,34 +873,21 @@ export function supabasePersistence(
 
   // ---------- kv : entreprise, apparence, numérotation, et ce qui reste local ----------
 
-  async function lireEntreprise(): Promise<{ profil: unknown; apparence_defaut: unknown }> {
-    const r = await sb
-      .from('entreprises')
-      .select('profil, apparence_defaut')
-      .eq('id', E)
-      .single<{ profil: unknown; apparence_defaut: unknown }>();
-    if (r.error) throw echec(r);
-    return r.data;
-  }
+  const lireEntreprise = (): Promise<{ profil: unknown; apparence_defaut: unknown }> =>
+    auServeur(() => serveur.lireEntreprise());
 
+  /** Sans entreprise, ce compte n'est pas (ou plus) membre : le serveur répond 403 `DROITS`. */
   async function ecrireEntreprise(colonnes: {
     profil?: unknown;
     apparence_defaut?: unknown;
   }): Promise<void> {
-    const r = await sb.from('entreprises').update(colonnes).eq('id', E).select('id');
-    if (r.error) throw echec(r);
-    // Sans ligne touchée, ce compte n'est pas (ou plus) membre de l'entreprise.
-    if ((r.data as unknown[]).length === 0) throw new ErreurConservation('REFUS', 'DROITS');
+    await auServeur(() =>
+      serveur.modifierEntreprise(colonnes as { profil?: Ligne; apparence_defaut?: Ligne | null }),
+    );
   }
 
   async function lireNumerotation(): Promise<Numbering> {
-    const r = await sb
-      .from('numerotation')
-      .select('gabarit, prochain, annuelle, annee')
-      .eq('entreprise_id', E)
-      .single<LigneNumerotation>();
-    if (r.error) throw echec(r);
-    numerotation = versNumerotation(r.data);
+    numerotation = versNumerotation(await auServeur(() => serveur.lireNumerotation()));
     return numerotation;
   }
 
@@ -956,17 +899,12 @@ export function supabasePersistence(
     // l'emporte, comme pour l'entreprise.
     const m = numerotation;
     if (m && n.pattern === m.pattern && n.yearly === m.yearly && n.next === m.next) return;
-    const colonnes: Partial<LigneNumerotation> = { gabarit: n.pattern, annuelle: n.yearly };
+    const colonnes: { gabarit: string; annuelle: boolean; prochain?: number } = {
+      gabarit: n.pattern,
+      annuelle: n.yearly,
+    };
     if (!numerotation || n.next !== numerotation.next) colonnes.prochain = n.next;
-    const r = await sb
-      .from('numerotation')
-      .update(colonnes)
-      .eq('entreprise_id', E)
-      .select('gabarit, prochain, annuelle, annee');
-    if (r.error) throw echec(r);
-    const [ligne] = r.data as LigneNumerotation[];
-    if (!ligne) throw new ErreurConservation('REFUS', 'DROITS');
-    numerotation = versNumerotation(ligne);
+    numerotation = versNumerotation(await auServeur(() => serveur.modifierNumerotation(colonnes)));
   }
 
   /** Les valeurs locales : un objet sous une seule clé, lu et réécrit une opération à la fois. */
@@ -987,55 +925,31 @@ export function supabasePersistence(
 
   // ---------- fichiers ----------
 
-  /** Le bucket et le chemin d'un fichier : un PDF émis, ou un fichier de l'utilisateur. */
-  const emplacement = (cle: string): { bucket: 'factures' | 'fichiers'; chemin: string } =>
-    cle.startsWith('pdf-')
-      ? { bucket: 'factures', chemin: `${E}/${cle.slice('pdf-'.length)}.pdf` }
-      : { bucket: 'fichiers', chemin: `${E}/${cle}` };
-
-  /** L'erreur d'un appel au Storage, traduite : le jeton refusé est reconnu à son message. */
-  async function echecStockage(e: unknown): Promise<ErreurConservation> {
-    // Sans statut, la requête n'a pas eu de réponse (`StorageUnknownError` : réseau).
-    if (!estErreurStockage(e)) return new ErreurConservation('RESEAU', String(e));
-    const status = Number(e.status);
-    if (!Number.isFinite(status) || status >= 500)
-      return new ErreurConservation('RESEAU', e.message);
-    // Le Storage répond 400 ou 403 au jeton refusé ; une session absente (`supabase-js` l'a retirée
-    // après un renouvellement refusé) rend le compte anonyme, que les règles refusent aussi.
-    const sansSession = !(await sb.auth.getSession()).data.session;
-    if (status === 401 || JETON_REFUSE.test(e.message) || sansSession)
-      return new ErreurConservation('SESSION', e.message);
-    return new ErreurConservation('REFUS', e.message);
-  }
-
-  /** Les octets d'un objet du Storage ; rien s'il n'existe pas. */
-  async function telecharger(
-    bucket: 'factures' | 'fichiers',
-    chemin: string,
-  ): Promise<Uint8Array | undefined> {
-    const { data, error } = await sb.storage.from(bucket).download(chemin);
-    if (error) {
-      if (absent(error)) return undefined;
-      throw await echecStockage(error);
+  /**
+   * Le PDF de la facture `factureId` : l'URL signée que le serveur donne (60 secondes), puis ses
+   * octets ; rien si la facture ou son PDF n'existent pas (404).
+   */
+  async function lirePdf(factureId: string): Promise<Uint8Array | undefined> {
+    let url: string;
+    try {
+      ({ url } = await serveur.urlPdf(factureId));
+    } catch (e) {
+      if (e instanceof ErreurServeur && e.status === 404) return undefined;
+      throw echec(e);
     }
-    return new Uint8Array(await data.arrayBuffer());
-  }
-
-  /** Tous les fichiers de l'entreprise (logos, polices), sous-dossiers compris. */
-  async function listerFichiers(dossier: string): Promise<string[]> {
-    const chemins: string[] = [];
-    for (let debut = 0; ; debut += PAGE) {
-      const { data, error } = await sb.storage
-        .from('fichiers')
-        .list(dossier, { limit: PAGE, offset: debut, sortBy: { column: 'name', order: 'asc' } });
-      if (error) throw await echecStockage(error);
-      for (const objet of data) {
-        const chemin = `${dossier}/${objet.name}`;
-        // Un dossier n'a pas d'identifiant.
-        if (objet.id === null) chemins.push(...(await listerFichiers(chemin)));
-        else chemins.push(chemin);
-      }
-      if (data.length < PAGE) return chemins;
+    let reponse: Response;
+    try {
+      reponse = await fetch(url);
+    } catch (e) {
+      throw new ErreurConservation('RESEAU', String(e));
+    }
+    if (reponse.status === 404) return undefined;
+    // L'URL a expiré entre-temps, ou le stockage ne répond pas : une nouvelle tentative suffira.
+    if (!reponse.ok) throw new ErreurConservation('RESEAU', `PDF : ${reponse.status}`);
+    try {
+      return new Uint8Array(await reponse.arrayBuffer());
+    } catch (e) {
+      throw new ErreurConservation('RESEAU', String(e));
     }
   }
 
@@ -1044,8 +958,10 @@ export function supabasePersistence(
 
     /** Vrai si le serveur répond et reconnaît la session. */
     async available(): Promise<boolean> {
-      const r = await sb.from('entreprises').select('id').eq('id', E).maybeSingle();
-      return !r.error && r.data !== null;
+      return serveur.lireEntreprise().then(
+        () => true,
+        () => false,
+      );
     },
 
     async get<T>(key: string): Promise<T | undefined> {
@@ -1093,14 +1009,7 @@ export function supabasePersistence(
 
     async list<T>(store: 'invoices' | 'clients' | 'products'): Promise<T[]> {
       if (store === 'clients') {
-        const lignes = await toutLire<{ id: string; party: unknown; modifie_le: string }>((a, b) =>
-          sb
-            .from('clients')
-            .select('id, party, modifie_le')
-            .eq('entreprise_id', E)
-            .order('id')
-            .range(a, b),
-        );
+        const lignes = await auServeur(() => serveur.listerClients.tout());
         return lignes.map(
           (l): ClientRecord => ({
             uid: l.id,
@@ -1110,9 +1019,7 @@ export function supabasePersistence(
         ) as T[];
       }
       if (store === 'products') {
-        const lignes = await toutLire<{ id: string; fiche: unknown }>((a, b) =>
-          sb.from('produits').select('id, fiche').eq('entreprise_id', E).order('id').range(a, b),
-        );
+        const lignes = await auServeur(() => serveur.listerProduits.tout());
         return lignes.map(
           (l): ProductRecord => ({
             ...depuisPortable<Omit<ProductRecord, 'uid'>>(l.fiche),
@@ -1120,17 +1027,9 @@ export function supabasePersistence(
           }),
         ) as T[];
       }
-      const lignes = await toutLire<LigneFacture>((a, b) =>
-        sb
-          .from('factures')
-          .select(
-            'id, numero, type_code, date_emission, client_nom, devise, ttc, net_a_payer, form, appearance, emise_le',
-          )
-          .eq('entreprise_id', E)
-          .order('emise_le')
-          .order('id')
-          .range(a, b),
-      );
+      const lignes = (await auServeur(() =>
+        serveur.listerFactures.tout({ colonnes: COLONNES_FACTURE }),
+      )) as unknown as LigneFacture[];
       return lignes.map(
         (l): SavedInvoice => ({
           uid: l.id,
@@ -1158,47 +1057,41 @@ export function supabasePersistence(
       if (store === 'invoices') throw new ErreurConservation('EMISSION_SERVEUR');
       if (store === 'clients') {
         const { party, updatedAt } = value as unknown as ClientRecord;
-        const r = await sb.from('clients').upsert(
-          {
-            entreprise_id: E,
-            id: value.uid,
-            party: versPortable(party),
+        const quand = modifieLe(updatedAt);
+        await auServeur(() =>
+          serveur.enregistrerClient(value.uid, {
+            party: versPortable(party) as Ligne,
             nom: party.name ?? '',
             email: party.contact?.email?.trim() || null,
-            modifie_le: modifieLe(updatedAt),
-          },
-          { onConflict: 'entreprise_id,id' },
+            ...(quand === undefined ? {} : { modifie_le: quand }),
+          }),
         );
-        if (r.error) throw echec(r);
         return value.uid;
       }
       const { uid, ...fiche } = value as unknown as ProductRecord;
-      const r = await sb.from('produits').upsert(
-        {
-          entreprise_id: E,
-          id: uid,
-          fiche: versPortable(fiche),
+      const quand = modifieLe(fiche.updatedAt);
+      await auServeur(() =>
+        serveur.enregistrerProduit(uid, {
+          fiche: versPortable(fiche) as Ligne,
           nom: fiche.name ?? '',
-          modifie_le: modifieLe(fiche.updatedAt),
-        },
-        { onConflict: 'entreprise_id,id' },
+          ...(quand === undefined ? {} : { modifie_le: quand }),
+        }),
       );
-      if (r.error) throw echec(r);
       return uid;
     },
 
     async remove(store, key): Promise<undefined> {
       if (store === 'invoices') throw new ErreurConservation('EMISSION_SERVEUR');
       if (store === 'clients' || store === 'products') {
-        const table = store === 'clients' ? 'clients' : 'produits';
-        const r = await sb.from(table).delete().eq('entreprise_id', E).eq('id', key);
-        if (r.error) throw echec(r);
+        // Déjà absent (404, `false`) : c'est fait.
+        await auServeur(() =>
+          store === 'clients' ? serveur.supprimerClient(key) : serveur.supprimerProduit(key),
+        );
         return undefined;
       }
       if (store === 'files') {
         if (key.startsWith('pdf-')) throw new ErreurConservation('EMISSION_SERVEUR');
-        const { error } = await sb.storage.from('fichiers').remove([emplacement(key).chemin]);
-        if (error) throw await echecStockage(error);
+        await auServeur(() => serveur.supprimerFichier(key));
         return undefined;
       }
       switch (key) {
@@ -1223,8 +1116,8 @@ export function supabasePersistence(
     },
 
     async getFile(key: string): Promise<Uint8Array | undefined> {
-      const { bucket, chemin } = emplacement(key);
-      return telecharger(bucket, chemin);
+      if (key.startsWith('pdf-')) return lirePdf(key.slice('pdf-'.length));
+      return auServeur(() => serveur.lireFichier(key));
     },
 
     /**
@@ -1240,10 +1133,7 @@ export function supabasePersistence(
       if (bytes.length > PLAFONDS[type]) throw new ErreurConservation('FICHIER', 'TAILLE');
       const pixels = type === 'font/ttf' ? undefined : refusDesPixels(bytes);
       if (pixels) throw new ErreurConservation('FICHIER', pixels);
-      const { error } = await sb.storage
-        .from('fichiers')
-        .upload(emplacement(key).chemin, bytes, { contentType: type, upsert: true });
-      if (error) throw await echecStockage(error);
+      await auServeur(() => serveur.deposerFichier(key, bytes));
       return key;
     },
 
@@ -1273,15 +1163,14 @@ export function supabasePersistence(
 
     async fichiers(): Promise<Record<string, Uint8Array>> {
       const files: Record<string, Uint8Array> = {};
-      for (const chemin of await listerFichiers(E)) {
-        const cle = chemin.slice(E.length + 1);
-        const octets = await persistance.getFile(cle);
-        if (octets) files[cle] = octets;
+      for (const { chemin } of await auServeur(() => serveur.listerFichiers.tout())) {
+        const octets = await persistance.getFile(chemin);
+        if (octets) files[chemin] = octets;
       }
       return files;
     },
 
-    pdfDeFacture: (chemin) => telecharger('factures', chemin),
+    pdfDeFacture: (factureId) => lirePdf(factureId),
 
     numerotationDuServeur: () => numerotation,
 
@@ -1335,21 +1224,7 @@ export function supabasePersistence(
     },
 
     async brouillons(): Promise<ResumeBrouillon[]> {
-      const lignes = await toutLire<{
-        id: string;
-        numero: string | null;
-        client: string | null;
-        modifie_le: string;
-        version: number;
-      }>((a, b) =>
-        sb
-          .from('brouillons')
-          .select('id, version, modifie_le, numero:form->>id, client:form->buyer->>name')
-          .eq('entreprise_id', E)
-          .order('modifie_le', { ascending: false })
-          .order('id')
-          .range(a, b),
-      );
+      const lignes = await auServeur(() => serveur.listerBrouillons.tout());
       return lignes.map((l) => ({
         id: l.id,
         numero: l.numero ?? '',
@@ -1376,8 +1251,8 @@ export function supabasePersistence(
 
     supprimerBrouillon: (id) =>
       enFile(async () => {
-        const r = await sb.from('brouillons').delete().eq('entreprise_id', E).eq('id', id);
-        if (r.error) throw echec(r);
+        // Déjà absent (404, `false`) : c'est fait.
+        await auServeur(() => serveur.supprimerBrouillon(id));
         if (doc.id === id) {
           // Le document reste ouvert, supprimé : ce que l'éditeur en montre encore, minuteries
           // comprises, ne part plus nulle part, jusqu'au prochain document.
@@ -1470,14 +1345,11 @@ export function supabasePersistence(
     },
 
     async factureDuBrouillon(id) {
-      const r = await sb
-        .from('factures')
-        .select('id, numero')
-        .eq('entreprise_id', E)
-        .eq('brouillon_id', id)
-        .maybeSingle<{ id: string; numero: string }>();
-      if (r.error) throw echec(r);
-      return r.data ?? undefined;
+      const { lignes } = await auServeur(() =>
+        serveur.listerFactures({ brouillon_id: id, colonnes: ['id', 'numero'] }),
+      );
+      const [l] = lignes as { id: string; numero: string }[];
+      return l === undefined ? undefined : { id: l.id, numero: l.numero };
     },
   };
   return persistance;

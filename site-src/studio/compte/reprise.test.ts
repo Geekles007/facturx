@@ -30,12 +30,15 @@ import {
   recreerBrouillon,
 } from './brouillons.js';
 import { direSaisieMiseDeCote } from './index.js';
-import { type Miroir, supabasePersistence } from './persistence.js';
-import { adminDeTest, compteDeTest, perimerJeton } from './test-aide.js';
+import { type Miroir, persistenceCompte } from './persistence.js';
+import { perimerSession, sansServeur, serveurDuFichier } from './test-aide.js';
+
+const { compteDeTest, requete } = serveurDuFichier();
 
 /**
  * Le Studio connecté rechargé, rouvert, ou démarré sans serveur : changer de document sans rien
- * taper, reprendre sans rien écraser, abandonner sans piège. Contre la pile locale.
+ * taper, reprendre sans rien écraser, abandonner sans piège. Contre le serveur à nous
+ * (`FACTURX_SERVEUR_TESTS=1`).
  */
 
 type Brouillon = NonNullable<Loaded['draft']>;
@@ -47,12 +50,10 @@ function brouillon(client: string): Brouillon {
 }
 
 async function lignes(entrepriseId: string) {
-  const { data, error } = await adminDeTest()
-    .from('brouillons')
-    .select('id, form, version')
-    .eq('entreprise_id', entrepriseId);
-  if (error) throw error;
-  return data as { id: string; form: { buyer: { name: string } }; version: number }[];
+  return requete<{ id: string; form: { buyer: { name: string } }; version: number }>(
+    'select id, form, version from brouillons where entreprise_id = $1',
+    [entrepriseId],
+  );
 }
 
 const compteUi = (entrepriseId: string) => ({
@@ -84,7 +85,7 @@ afterEach(() => {
 });
 
 /** Comme `main.tsx` : lecture, magasin rempli de copies complétées, puis la conservation. */
-async function demarrerCommeMain(p: ReturnType<typeof supabasePersistence>, entrepriseId: string) {
+async function demarrerCommeMain(p: ReturnType<typeof persistenceCompte>, entrepriseId: string) {
   fenetreDeTest();
   utiliser(p);
   store.set((s) => ({
@@ -115,10 +116,7 @@ async function demarrerCommeMain(p: ReturnType<typeof supabasePersistence>, entr
 }
 
 /** Comme `main.tsx` quand la lecture échoue : `injoignable`, le brouillon local à l'écran. */
-async function demarrerInjoignable(
-  p: ReturnType<typeof supabasePersistence>,
-  entrepriseId: string,
-) {
+async function demarrerInjoignable(p: ReturnType<typeof persistenceCompte>, entrepriseId: string) {
   fenetreDeTest();
   utiliser(p);
   const local = (await p.brouillonLocal()) as Brouillon | undefined;
@@ -141,11 +139,11 @@ async function demarrerInjoignable(
   arreter = startPersistence({ delai: 1000 });
 }
 
-describe.skipIf(!process.env.SUPABASE_URL)('après un rechargement, sans rien taper', () => {
+describe.skipIf(sansServeur)('après un rechargement, sans rien taper', () => {
   test('« Dupliquer » passe', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    await supabasePersistence(sb, entrepriseId).set('draft', brouillon('Existant'));
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    await persistenceCompte(serveur, entrepriseId).set('draft', brouillon('Existant'));
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerCommeMain(p, entrepriseId);
     expect(store.get().form.buyer.name).toBe('Existant');
     expect(await startDraft(duplicateForm(store.get().form))).toBe(true);
@@ -156,29 +154,29 @@ describe.skipIf(!process.env.SUPABASE_URL)('après un rechargement, sans rien ta
   }, 20_000);
 
   test('ouvrir un autre brouillon passe', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const avant = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const avant = persistenceCompte(serveur, entrepriseId);
     const autre = brouillon('Autre');
     await avant.set('draft', autre);
     const idAutre = avant.brouillonCourant()?.id as string;
     expect(avant.quitterBrouillon(autre)).toBe(true);
     await avant.set('draft', brouillon('Existant'));
 
-    const p = supabasePersistence(sb, entrepriseId);
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerCommeMain(p, entrepriseId);
     expect(store.get().form.buyer.name).toBe('Existant');
     expect((await p.ouvrirBrouillon(idAutre, brouillonAffiche))?.form.buyer.name).toBe('Autre');
   }, 20_000);
 
   test('le miroir rejoué au démarrage, puis « Dupliquer » sans frappe : passe', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const avant = supabasePersistence(sb, entrepriseId);
+    const { serveur, nav, entrepriseId } = await compteDeTest();
+    const avant = persistenceCompte(serveur, entrepriseId);
     await avant.set('draft', brouillon('Version 1'));
-    const retablir = perimerJeton(sb);
+    const retablir = perimerSession(nav);
     await expect(avant.set('draft', brouillon('Tapé, jamais parvenu'))).rejects.toThrow('SESSION');
     retablir();
 
-    const p = supabasePersistence(sb, entrepriseId);
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerCommeMain(p, entrepriseId);
     expect(store.get().form.buyer.name).toBe('Tapé, jamais parvenu');
     await vi.waitFor(
@@ -190,9 +188,9 @@ describe.skipIf(!process.env.SUPABASE_URL)('après un rechargement, sans rien ta
   }, 20_000);
 
   test('juste après une saisie confirmée, « Dupliquer » passe', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    await supabasePersistence(sb, entrepriseId).set('draft', brouillon('Existant'));
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    await persistenceCompte(serveur, entrepriseId).set('draft', brouillon('Existant'));
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerCommeMain(p, entrepriseId);
     setForm('buyer.name', 'Existant 2');
     await new Promise((r) => setTimeout(r, 1600));
@@ -200,20 +198,18 @@ describe.skipIf(!process.env.SUPABASE_URL)('après un rechargement, sans rien ta
   }, 20_000);
 });
 
-describe.skipIf(!process.env.SUPABASE_URL)('serveur injoignable, puis de retour', () => {
+describe.skipIf(sansServeur)('serveur injoignable, puis de retour', () => {
   test('rien tapé, brouillon modifié ailleurs entre-temps : la reprise l’affiche, sans l’écraser', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const avant = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const avant = persistenceCompte(serveur, entrepriseId);
     await avant.set('draft', brouillon('Appareil 1'));
     const id = avant.brouillonCourant()?.id as string;
     // Un autre appareil modifie le brouillon (version 2) pendant que ce navigateur n'atteint rien.
-    await adminDeTest()
-      .from('brouillons')
-      .update({
-        form: { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: 'Appareil 2' } },
-      })
-      .eq('id', id);
-    const p = supabasePersistence(sb, entrepriseId);
+    await requete('update brouillons set form = $1 where id = $2', [
+      { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: 'Appareil 2' } },
+      id,
+    ]);
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerInjoignable(p, entrepriseId);
     expect(store.get().form.buyer.name).toBe('Appareil 1');
 
@@ -227,12 +223,12 @@ describe.skipIf(!process.env.SUPABASE_URL)('serveur injoignable, puis de retour'
   }, 20_000);
 
   test('navigateur neuf, exemple tapé sans pause : la saisie devient un brouillon, le vrai reste', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    await supabasePersistence(sb, entrepriseId).set('draft', brouillon('Vrai brouillon'));
+    const { serveur, entrepriseId } = await compteDeTest();
+    await persistenceCompte(serveur, entrepriseId).set('draft', brouillon('Vrai brouillon'));
     // Navigateur neuf : ni miroir, ni brouillon courant.
     await indexedDbPersistence.remove('kv', `draft-compte-${entrepriseId}`);
     await indexedDbPersistence.remove('kv', `brouillon-courant-${entrepriseId}`);
-    const p = supabasePersistence(sb, entrepriseId);
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerInjoignable(p, entrepriseId);
     expect(store.get().ui.sample).toBe(true);
     setForm('buyer.name', 'Tapé sur l’exemple');
@@ -249,17 +245,15 @@ describe.skipIf(!process.env.SUPABASE_URL)('serveur injoignable, puis de retour'
   }, 20_000);
 
   test('tapé pendant l’absence, brouillon modifié ailleurs : conflit signalé, rien d’écrasé', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const avant = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const avant = persistenceCompte(serveur, entrepriseId);
     await avant.set('draft', brouillon('Appareil 1'));
     const id = avant.brouillonCourant()?.id as string;
-    await adminDeTest()
-      .from('brouillons')
-      .update({
-        form: { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: 'Appareil 2' } },
-      })
-      .eq('id', id);
-    const p = supabasePersistence(sb, entrepriseId);
+    await requete('update brouillons set form = $1 where id = $2', [
+      { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: 'Appareil 2' } },
+      id,
+    ]);
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerInjoignable(p, entrepriseId);
     setForm('buyer.name', 'Appareil 1, tapé hors serveur');
 
@@ -270,17 +264,15 @@ describe.skipIf(!process.env.SUPABASE_URL)('serveur injoignable, puis de retour'
   }, 20_000);
 
   test('tapé pendant la lecture de la reprise, brouillon modifié ailleurs : rien d’écrasé', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const avant = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const avant = persistenceCompte(serveur, entrepriseId);
     await avant.set('draft', brouillon('Appareil 1'));
     const id = avant.brouillonCourant()?.id as string;
-    await adminDeTest()
-      .from('brouillons')
-      .update({
-        form: { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: 'Appareil 2' } },
-      })
-      .eq('id', id);
-    const p = supabasePersistence(sb, entrepriseId);
+    await requete('update brouillons set form = $1 where id = $2', [
+      { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: 'Appareil 2' } },
+      id,
+    ]);
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerInjoignable(p, entrepriseId);
     // Les lectures de la reprise mettent 300 ms ; on tape 50 ms après le retour du serveur.
     const fetchOrigine = globalThis.fetch;
@@ -302,14 +294,14 @@ describe.skipIf(!process.env.SUPABASE_URL)('serveur injoignable, puis de retour'
   }, 20_000);
 
   test('l’entreprise modifiée pendant l’absence n’atteint pas le serveur ; la saisie, si', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const avant = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const avant = persistenceCompte(serveur, entrepriseId);
     const profil = (await avant.get('company')) as ReturnType<typeof defaultCompany>;
     await avant.set('company', {
       ...profil,
       seller: { ...blankParty(), name: 'Vraie entreprise' },
     });
-    const p = supabasePersistence(sb, entrepriseId);
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerInjoignable(p, entrepriseId);
     const affichee = store.get().company;
     store.set((s) => ({
@@ -329,20 +321,16 @@ describe.skipIf(!process.env.SUPABASE_URL)('serveur injoignable, puis de retour'
         ),
       { timeout: 5000 },
     );
-    const { data } = await adminDeTest()
-      .from('entreprises')
-      .select('profil')
-      .eq('id', entrepriseId)
-      .single();
-    const profilServeur = data?.profil as { seller: { name: string } } | undefined;
+    const [ligne] = await requete('select profil from entreprises where id = $1', [entrepriseId]);
+    const profilServeur = ligne?.profil as { seller: { name: string } } | undefined;
     expect(profilServeur?.seller.name).toBe('Vraie entreprise');
   }, 20_000);
 });
 
-describe.skipIf(!process.env.SUPABASE_URL)('abandonner une saisie refusée', () => {
+describe.skipIf(sansServeur)('abandonner une saisie refusée', () => {
   test('l’abandon échoue (réseau) : rien ne change, la frappe suivante part', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     fenetreDeTest();
     vi.stubGlobal('confirm', () => true);
     utiliser(p);
@@ -397,19 +385,19 @@ describe.skipIf(!process.env.SUPABASE_URL)('abandonner une saisie refusée', () 
   }, 20_000);
 });
 
-describe.skipIf(!process.env.SUPABASE_URL)('reprise, puis rechargement', () => {
+describe.skipIf(sansServeur)('reprise, puis rechargement', () => {
   test('rien tapé : la reprise confirme le brouillon du serveur, le rechargement prend la suite', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const avant = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const avant = persistenceCompte(serveur, entrepriseId);
     await avant.set('draft', brouillon('Appareil 1'));
     const id = avant.brouillonCourant()?.id as string;
     const ailleurs = (nom: string) =>
-      adminDeTest()
-        .from('brouillons')
-        .update({ form: { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: nom } } })
-        .eq('id', id);
+      requete('update brouillons set form = $1 where id = $2', [
+        { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: nom } },
+        id,
+      ]);
     await ailleurs('Appareil 2');
-    const p = supabasePersistence(sb, entrepriseId);
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerInjoignable(p, entrepriseId);
     fenetre.dispatchEvent(new Event('online'));
     await vi.waitFor(() => expect(store.get().ui.storage).toBe('ok'), { timeout: 5000 });
@@ -427,7 +415,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('reprise, puis rechargement', () => {
     await ailleurs('Appareil 3');
     arreter?.();
     arreter = undefined;
-    await demarrerCommeMain(supabasePersistence(sb, entrepriseId), entrepriseId);
+    await demarrerCommeMain(persistenceCompte(serveur, entrepriseId), entrepriseId);
     await new Promise((r) => setTimeout(r, 1600));
     expect(store.get().form.buyer.name).toBe('Appareil 3');
     expect(store.get().ui.conflit).toBe(false);
@@ -437,17 +425,15 @@ describe.skipIf(!process.env.SUPABASE_URL)('reprise, puis rechargement', () => {
   }, 20_000);
 
   test('tapé pendant l’absence, miroir non écrit (quota), modifié ailleurs : conflit, rien d’écrasé', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const avant = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const avant = persistenceCompte(serveur, entrepriseId);
     await avant.set('draft', brouillon('Appareil 1'));
     const id = avant.brouillonCourant()?.id as string;
-    await adminDeTest()
-      .from('brouillons')
-      .update({
-        form: { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: 'Appareil 2' } },
-      })
-      .eq('id', id);
-    const p = supabasePersistence(sb, entrepriseId);
+    await requete('update brouillons set form = $1 where id = $2', [
+      { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: 'Appareil 2' } },
+      id,
+    ]);
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerInjoignable(p, entrepriseId);
     const ecrire = indexedDbPersistence.set.bind(indexedDbPersistence);
     vi.spyOn(indexedDbPersistence, 'set').mockImplementation(async (cle, valeur) => {
@@ -465,19 +451,17 @@ describe.skipIf(!process.env.SUPABASE_URL)('reprise, puis rechargement', () => {
   }, 20_000);
 
   test('saisie non envoyée d’une session précédente, modifié ailleurs, rien tapé : conflit, rien d’écrasé', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const avant = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const avant = persistenceCompte(serveur, entrepriseId);
     await avant.set('draft', brouillon('Appareil 1'));
     const id = avant.brouillonCourant()?.id as string;
     // Tapé, gardé dans le miroir, jamais envoyé.
     await avant.garderBrouillon(brouillon('Tapé, jamais parvenu'));
-    await adminDeTest()
-      .from('brouillons')
-      .update({
-        form: { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: 'Appareil 2' } },
-      })
-      .eq('id', id);
-    const p = supabasePersistence(sb, entrepriseId);
+    await requete('update brouillons set form = $1 where id = $2', [
+      { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: 'Appareil 2' } },
+      id,
+    ]);
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerInjoignable(p, entrepriseId);
     expect(store.get().form.buyer.name).toBe('Tapé, jamais parvenu');
     fenetre.dispatchEvent(new Event('online'));
@@ -488,11 +472,11 @@ describe.skipIf(!process.env.SUPABASE_URL)('reprise, puis rechargement', () => {
   }, 20_000);
 
   test('rien tapé, brouillon supprimé ailleurs pendant l’absence : l’exemple, rien ne renaît', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const avant = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const avant = persistenceCompte(serveur, entrepriseId);
     await avant.set('draft', brouillon('Supprimé ailleurs'));
-    await adminDeTest().from('brouillons').delete().eq('entreprise_id', entrepriseId);
-    const p = supabasePersistence(sb, entrepriseId);
+    await requete('delete from brouillons where entreprise_id = $1', [entrepriseId]);
+    const p = persistenceCompte(serveur, entrepriseId);
     await demarrerInjoignable(p, entrepriseId);
     expect(store.get().form.buyer.name).toBe('Supprimé ailleurs');
     fenetre.dispatchEvent(new Event('online'));
@@ -503,9 +487,9 @@ describe.skipIf(!process.env.SUPABASE_URL)('reprise, puis rechargement', () => {
   }, 20_000);
 });
 
-describe.skipIf(!process.env.SUPABASE_URL)('comparaison par contenu, renvoi unique', () => {
+describe.skipIf(sansServeur)('comparaison par contenu, renvoi unique', () => {
   test('pièce jointe (octets) : rechargement puis « Dupliquer » sans frappe, sans écriture', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
+    const { serveur, entrepriseId } = await compteDeTest();
     const b = brouillon('Avec PJ');
     b.form.attachments = [
       {
@@ -516,38 +500,36 @@ describe.skipIf(!process.env.SUPABASE_URL)('comparaison par contenu, renvoi uniq
         file: { name: 'x.pdf', mimeType: 'application/pdf', bytes: Uint8Array.of(1, 2, 3, 250) },
       },
     ];
-    await supabasePersistence(sb, entrepriseId).set('draft', b);
-    await demarrerCommeMain(supabasePersistence(sb, entrepriseId), entrepriseId);
+    await persistenceCompte(serveur, entrepriseId).set('draft', b);
+    await demarrerCommeMain(persistenceCompte(serveur, entrepriseId), entrepriseId);
     expect(await startDraft(duplicateForm(store.get().form))).toBe(true);
     const l = await lignes(entrepriseId);
     expect(l.find((x) => x.form.buyer.name === 'Avec PJ')?.version).toBe(1);
   }, 20_000);
 
   test('ancien format (champ absent), modifié ailleurs après lecture : le renvoi n’écrase pas', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
+    const { serveur, entrepriseId } = await compteDeTest();
     const b = brouillon('Ancien format');
     delete (b.form as Partial<typeof b.form>).notes;
-    const avant = supabasePersistence(sb, entrepriseId);
+    const avant = persistenceCompte(serveur, entrepriseId);
     await avant.set('draft', b);
     const id = avant.brouillonCourant()?.id as string;
-    await demarrerCommeMain(supabasePersistence(sb, entrepriseId), entrepriseId);
-    await adminDeTest()
-      .from('brouillons')
-      .update({
-        form: { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: 'Ailleurs' } },
-      })
-      .eq('id', id);
+    await demarrerCommeMain(persistenceCompte(serveur, entrepriseId), entrepriseId);
+    await requete('update brouillons set form = $1 where id = $2', [
+      { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: 'Ailleurs' } },
+      id,
+    ]);
     expect(await startDraft(duplicateForm(store.get().form))).toBe(false);
     expect(store.get().ui.conflit).toBe(true);
     expect((await lignes(entrepriseId)).map((x) => x.form.buyer.name)).toEqual(['Ailleurs']);
   }, 20_000);
 
   test('ancien format, personne d’autre : « Dupliquer » passe (une écriture, la forme complétée)', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
+    const { serveur, entrepriseId } = await compteDeTest();
     const b = brouillon('Ancien format');
     delete (b.form as Partial<typeof b.form>).notes;
-    await supabasePersistence(sb, entrepriseId).set('draft', b);
-    await demarrerCommeMain(supabasePersistence(sb, entrepriseId), entrepriseId);
+    await persistenceCompte(serveur, entrepriseId).set('draft', b);
+    await demarrerCommeMain(persistenceCompte(serveur, entrepriseId), entrepriseId);
     expect(await startDraft(duplicateForm(store.get().form))).toBe(true);
     const l = await lignes(entrepriseId);
     expect(l.find((x) => x.form.buyer.name === 'Ancien format')?.version).toBe(2);
@@ -567,17 +549,17 @@ function emise(client: string): SavedInvoice {
 
 const attendre = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const modifierAilleurs = (id: string, nom: string) =>
-  adminDeTest()
-    .from('brouillons')
-    .update({ form: { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: nom } } })
-    .eq('id', id);
+  requete('update brouillons set form = $1 where id = $2', [
+    { ...blankForm('2026-11-04'), buyer: { ...blankParty(), name: nom } },
+    id,
+  ]);
 
-describe.skipIf(!process.env.SUPABASE_URL)(
+describe.skipIf(sansServeur)(
   'une vue à l’écran : la saisie ne s’attache à aucun autre brouillon',
   () => {
     test('exemple ouvert, démarrage injoignable, frappe sur l’exemple : X intact, un nouveau brouillon', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const avant = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const avant = persistenceCompte(serveur, entrepriseId);
       const x = brouillon('X — travail réel');
       await avant.set('draft', x);
       const idX = avant.brouillonCourant()?.id;
@@ -589,7 +571,7 @@ describe.skipIf(!process.env.SUPABASE_URL)(
         sample: true,
       });
       await attendre(200);
-      const p = supabasePersistence(sb, entrepriseId);
+      const p = persistenceCompte(serveur, entrepriseId);
       await demarrerInjoignable(p, entrepriseId);
       expect(store.get().ui.sample).toBe(true);
       setForm('buyer.name', 'Tapé sur l’exemple');
@@ -607,8 +589,8 @@ describe.skipIf(!process.env.SUPABASE_URL)(
     }, 20_000);
 
     test('exemple affiché sur le brouillon courant X (en ligne), frappe : X intact, un nouveau brouillon', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const avant = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const avant = persistenceCompte(serveur, entrepriseId);
       await avant.set('draft', brouillon('X — travail réel'));
       const idX = avant.brouillonCourant()?.id;
       await avant.set('draft', {
@@ -616,7 +598,7 @@ describe.skipIf(!process.env.SUPABASE_URL)(
         appearance: defaultAppearance(),
         sample: true,
       });
-      await demarrerCommeMain(supabasePersistence(sb, entrepriseId), entrepriseId);
+      await demarrerCommeMain(persistenceCompte(serveur, entrepriseId), entrepriseId);
       expect(store.get().ui.sample).toBe(true);
       setForm('buyer.name', 'Tapé sur l’exemple');
       await vi.waitFor(async () => expect(await lignes(entrepriseId)).toHaveLength(2), {
@@ -628,8 +610,8 @@ describe.skipIf(!process.env.SUPABASE_URL)(
     }, 20_000);
 
     test('saisie en attente sous l’exemple, modifiée ailleurs : l’exemple ne la cache pas, « Garder » la garde', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const avant = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const avant = persistenceCompte(serveur, entrepriseId);
       await avant.set('draft', brouillon('Appareil 1'));
       const id = avant.brouillonCourant()?.id as string;
       await avant.garderBrouillon(brouillon('Tapé, jamais parvenu'));
@@ -639,7 +621,7 @@ describe.skipIf(!process.env.SUPABASE_URL)(
         sample: true,
       });
       await modifierAilleurs(id, 'Appareil 2');
-      const p = supabasePersistence(sb, entrepriseId);
+      const p = persistenceCompte(serveur, entrepriseId);
       await demarrerInjoignable(p, entrepriseId);
       expect(store.get().ui.sample).toBe(false);
       expect(store.get().form.buyer.name).toBe('Tapé, jamais parvenu');
@@ -656,13 +638,13 @@ describe.skipIf(!process.env.SUPABASE_URL)(
 
     /** Un brouillon tapé, en conflit (modifié ou supprimé ailleurs), puis une facture émise ouverte. */
     async function conflitSousUneFactureEmise(ailleurs: 'modifie' | 'supprime') {
-      const { sb, entrepriseId } = await compteDeTest();
-      await supabasePersistence(sb, entrepriseId).set('draft', brouillon('Version 1'));
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      await persistenceCompte(serveur, entrepriseId).set('draft', brouillon('Version 1'));
+      const p = persistenceCompte(serveur, entrepriseId);
       await demarrerCommeMain(p, entrepriseId);
       const id = p.brouillonCourant()?.id as string;
       if (ailleurs === 'modifie') await modifierAilleurs(id, 'Ailleurs');
-      else await adminDeTest().from('brouillons').delete().eq('id', id);
+      else await requete('delete from brouillons where id = $1', [id]);
       setForm('buyer.name', 'Ma saisie');
       await vi.waitFor(() => expect(store.get().ui.conflit).not.toBe(false), { timeout: 5000 });
       openIssued(emise('Facture émise'));
@@ -705,11 +687,11 @@ describe.skipIf(!process.env.SUPABASE_URL)(
     }, 20_000);
 
     test('tapé pendant l’absence, supprimé ailleurs : « supprimé ailleurs », puis recréé avec la saisie', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const avant = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const avant = persistenceCompte(serveur, entrepriseId);
       await avant.set('draft', brouillon('Appareil 1'));
-      await adminDeTest().from('brouillons').delete().eq('entreprise_id', entrepriseId);
-      const p = supabasePersistence(sb, entrepriseId);
+      await requete('delete from brouillons where entreprise_id = $1', [entrepriseId]);
+      const p = persistenceCompte(serveur, entrepriseId);
       await demarrerInjoignable(p, entrepriseId);
       setForm('buyer.name', 'Tapé hors serveur');
       await attendre(600);
@@ -726,12 +708,12 @@ describe.skipIf(!process.env.SUPABASE_URL)(
   },
 );
 
-describe.skipIf(!process.env.SUPABASE_URL)('sonde D : miroir illisible au démarrage', () => {
+describe.skipIf(sansServeur)('sonde D : miroir illisible au démarrage', () => {
   test('la saisie qu’il cachait est mise de côté à la frappe, dite, puis rouverte en brouillon', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const avant = supabasePersistence(sb, entrepriseId);
+    const { serveur, nav, entrepriseId } = await compteDeTest();
+    const avant = persistenceCompte(serveur, entrepriseId);
     await avant.set('draft', brouillon('Version 1'));
-    const retablir = perimerJeton(sb);
+    const retablir = perimerSession(nav);
     await expect(avant.set('draft', brouillon('Tapé, jamais parvenu'))).rejects.toThrow('SESSION');
     retablir();
 
@@ -743,7 +725,9 @@ describe.skipIf(!process.env.SUPABASE_URL)('sonde D : miroir illisible au démar
       if (c === cle && echecs-- > 0) throw new Error('IndexedDB : lecture impossible');
       return lire(c);
     });
-    const p = supabasePersistence(sb, entrepriseId, { surSaisieMiseDeCote: direSaisieMiseDeCote });
+    const p = persistenceCompte(serveur, entrepriseId, {
+      surSaisieMiseDeCote: direSaisieMiseDeCote,
+    });
     await demarrerCommeMain(p, entrepriseId);
     expect(store.get().form.buyer.name).toBe('Version 1');
 

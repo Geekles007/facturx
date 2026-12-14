@@ -36,8 +36,6 @@ vi.mock('./serveur.js', async (original) => ({
   ...(await original<typeof import('./serveur.js')>()),
   serveurHttp: () => serveur,
 }));
-// La conservation passe encore par supabase-js jusqu'à la tâche 13 : un client creux suffit ici.
-vi.mock('./client.js', () => ({ client: () => ({}) }));
 
 const reload = vi.fn();
 const replaceState = vi.fn();

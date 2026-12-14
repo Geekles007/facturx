@@ -24,7 +24,6 @@ vi.mock('./serveur.js', async (original) => ({
   ...(await original<typeof import('./serveur.js')>()),
   serveurHttp: () => serveur,
 }));
-vi.mock('./client.js', () => ({ client: () => ({}) }));
 
 const E = 'e-ce-compte';
 const AUTRE = 'e-autre-compte';

@@ -1,6 +1,6 @@
 /**
- * Émettre en mode compte (spec § 7) : le brouillon ouvert devient une facture par l'Edge Function
- * `emettre`, qui lui attribue son numéro, la valide et produit son PDF, dans une transaction.
+ * Émettre en mode compte (spec § 7) : le brouillon ouvert devient une facture par la route
+ * `POST /serveur/emettre`, qui lui attribue son numéro, la valide et produit son PDF, dans une transaction.
  *
  * Ce qui part est ce que le serveur a, à la version qu'il a : la saisie est d'abord enregistrée
  * (`enregistrerMaintenant`), puis, sans rien attendre, la conservation confirme que l'écran montre
@@ -21,7 +21,6 @@
  * Chargé par `import()` depuis `workflows.ts`, avec le reste du compte.
  */
 
-import { FunctionsHttpError } from '@supabase/supabase-js';
 import { toPortableJson } from '../../shared/portable.js';
 import { formatDate, t } from '../i18n.js';
 import {
@@ -45,7 +44,6 @@ import {
   ui,
 } from '../store.js';
 import { causeEnAttente, openIssued } from '../workflows.js';
-import { client } from './client.js';
 import {
   DELAI_EMISSION_MS,
   DELAI_GEL_MS,
@@ -53,9 +51,10 @@ import {
   DELAI_RECHERCHE_MS,
   DELAI_RELECTURE_MS,
 } from './delais.js';
-import { type Reaction, reaction } from './erreurs.js';
+import { estReseau, panneAnonyme, type Reaction, reactionDe } from './erreurs.js';
 import { renvoyerConfirmation } from './index.js';
 import { estPersistenceCompte, formulaireNumerote, type PersistenceCompte } from './persistence.js';
+import { ErreurServeur, serveurHttp } from './serveur.js';
 
 /** Le plus gros corps qu'`emettre` accepte (`PLAFOND_CORPS`, `_shared/corps.ts`) : au-delà, 413. */
 export const PLAFOND_CORPS = 10 * 1024 * 1024;
@@ -347,41 +346,19 @@ async function echangerEnVol(p: PersistenceCompte, envoi: Envoi, etape: Etape): 
 
 /** L'appel à `emettre`, et ce que sa réponse dit. */
 async function interroger(envoi: Envoi): Promise<Resultat> {
-  const { data, error } = await client().functions.invoke('emettre', {
-    body: envoi.corps,
-    timeout: DELAI_EMISSION_MS,
-  });
-  if (!error) {
-    const emise = data as { id?: unknown; numero?: unknown } | null;
-    return typeof emise?.id === 'string' && typeof emise.numero === 'string'
-      ? { kind: 'emise', emise: { id: emise.id, numero: emise.numero } }
-      : { kind: 'incertaine' };
+  let emise: { id?: unknown; numero?: unknown } | null;
+  try {
+    emise = await serveurHttp().emettre(envoi.corps, { delaiMs: DELAI_EMISSION_MS });
+  } catch (e) {
+    if (!(e instanceof ErreurServeur) || estReseau(e)) return { kind: 'incertaine' };
+    // Une panne hors du serveur du compte (passerelle, processus arrêté) ou qu'il ne nomme pas : la
+    // transaction a pu aboutir. `INTERNE` vient du serveur, qui a tout annulé.
+    if (panneAnonyme(e, ['INTERNE'])) return { kind: 'incertaine' };
+    return { kind: 'refus', reaction: reactionDe(e) };
   }
-  if (!(error instanceof FunctionsHttpError)) return { kind: 'incertaine' };
-  const reponse = error.context as Response;
-  const corps = await reponse.json().catch(() => undefined);
-  const lisible =
-    typeof corps === 'object' &&
-    corps !== null &&
-    typeof (corps as { code?: unknown }).code === 'string';
-  // Une panne hors de la fonction (passerelle, worker arrêté) ou qu'elle ne nomme pas : la
-  // transaction a pu aboutir. `INTERNE` vient de la fonction, qui a tout annulé.
-  if (reponse.status >= 500 && (!lisible || (corps as { code: string }).code !== 'INTERNE')) {
-    return { kind: 'incertaine' };
-  }
-  const { code, message, details } = (lisible ? corps : {}) as {
-    code?: string;
-    message?: unknown;
-    details?: unknown;
-  };
-  return {
-    kind: 'refus',
-    reaction: reaction(reponse.status, {
-      code: code ?? '',
-      message: typeof message === 'string' ? message : '',
-      details,
-    }),
-  };
+  return typeof emise?.id === 'string' && typeof emise.numero === 'string'
+    ? { kind: 'emise', emise: { id: emise.id, numero: emise.numero } }
+    : { kind: 'incertaine' };
 }
 
 /** Renvoie l'e-mail de confirmation de l'adresse du compte, et dit ce qu'il en est. */

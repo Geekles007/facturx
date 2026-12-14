@@ -17,8 +17,10 @@ import { indexedDbPersistence, utiliser } from '../storage.js';
 import { type Loaded, setForm, startPersistence, store, ui } from '../store.js';
 import { duplicateForm, quitterLeBrouillon, startDraft } from '../workflows.js';
 import { abandonnerSaisie } from './brouillons.js';
-import { type Miroir, supabasePersistence } from './persistence.js';
-import { adminDeTest, compteDeTest, imageDeTest, perimerJeton } from './test-aide.js';
+import { type Miroir, persistenceCompte } from './persistence.js';
+import { imageDeTest, perimerSession, sansServeur, serveurDuFichier } from './test-aide.js';
+
+const { site, compteDeTest, requete } = serveurDuFichier();
 
 type Brouillon = NonNullable<Loaded['draft']>;
 
@@ -43,17 +45,25 @@ function brouillon(client: string): Brouillon {
   return { form, appearance: { ...defaultAppearance(), accent: '#0a7f5a' } };
 }
 
-/** La seule ligne de `brouillons` de l'entreprise, lue par le client de service. */
-async function ligneDuBrouillon(entrepriseId: string) {
-  const { data, error } = await adminDeTest()
-    .from('brouillons')
-    .select('id, form, version')
-    .eq('entreprise_id', entrepriseId);
-  if (error) throw error;
-  return data as { id: string; form: { buyer: { name: string } }; version: number }[];
+/** Les lignes de `brouillons` de l'entreprise, lues sous `facturx_systeme`. */
+function ligneDuBrouillon(entrepriseId: string) {
+  return requete<{ id: string; form: { buyer: { name: string } }; version: number }>(
+    'select id, form, version from brouillons where entreprise_id = $1',
+    [entrepriseId],
+  );
 }
 
 const nomDuMiroir = (entrepriseId: string) => `draft-compte-${entrepriseId}`;
+
+/** Insère `b` (sous `id`, ou un identifiant neuf) comme brouillon de l'entreprise ; rend son identifiant. */
+async function insererBrouillon(entrepriseId: string, b: Brouillon, id = crypto.randomUUID()) {
+  const { form, appearance } = portable(b);
+  await requete(
+    'insert into brouillons (id, entreprise_id, form, appearance) values ($1, $2, $3::jsonb, $4::jsonb)',
+    [id, entrepriseId, form, appearance],
+  );
+  return id;
+}
 
 /** `b` tel que le serveur le garde : formulaire et apparence en JSON portable. */
 function portable(b: Brouillon): { form: unknown; appearance: unknown } {
@@ -64,23 +74,23 @@ function portable(b: Brouillon): { form: unknown; appearance: unknown } {
   );
 }
 
-describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pile locale', () => {
+describe.skipIf(sansServeur)('Persistance du compte, contre le serveur', () => {
   contratPersistence(
-    'Supabase',
+    'Serveur',
     async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      return supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      return persistenceCompte(serveur, entrepriseId);
     },
     { emission: 'serveur' },
   );
 
   describe('brouillon', () => {
     test('version périmée : conflit signalé, rien d’écrasé', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const premier = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const premier = persistenceCompte(serveur, entrepriseId);
       await premier.set('draft', brouillon('Premier'));
       // Un second onglet ouvre le même brouillon, à sa version 1.
-      const second = supabasePersistence(sb, entrepriseId);
+      const second = persistenceCompte(serveur, entrepriseId);
       expect((await second.get<Brouillon>('draft'))?.form.buyer.name).toBe('Premier');
 
       await premier.set('draft', brouillon('Premier, modifié'));
@@ -95,8 +105,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('insertion, puis mise à jour sur la version lue ; les octets reviennent intacts', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       expect(await p.get('draft')).toBeUndefined();
 
       const ecrit = brouillon('Atelier des Lilas');
@@ -107,7 +117,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
       expect(await indexedDbPersistence.get(`brouillon-courant-${entrepriseId}`)).toBe(ligne?.id);
 
       // Un autre démarrage relit le même brouillon, pièce jointe comprise.
-      const relu = await supabasePersistence(sb, entrepriseId).get<Brouillon>('draft');
+      const relu = await persistenceCompte(serveur, entrepriseId).get<Brouillon>('draft');
       expect(relu).toEqual(ecrit);
 
       const modifie = brouillon('Atelier des Lilas, SARL');
@@ -119,8 +129,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('l’exemple et une facture émise affichée ne sont pas des brouillons du serveur', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       await p.set('draft', { ...brouillon('Exemple'), sample: true });
       expect(await ligneDuBrouillon(entrepriseId)).toHaveLength(0);
       await p.set('draft', brouillon('Ouvert'));
@@ -132,15 +142,15 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
         'Ouvert',
       ]);
       // Le démarrage suivant affiche de nouveau la facture émise.
-      const relu = await supabasePersistence(sb, entrepriseId).get<Brouillon>('draft');
+      const relu = await persistenceCompte(serveur, entrepriseId).get<Brouillon>('draft');
       expect(relu?.issued).toBe('facture-1');
     });
 
     test('401 à l’enregistrement : le miroir local garde la saisie', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const arreter = demarrerLeStudio(supabasePersistence(sb, entrepriseId), entrepriseId);
+      const { serveur, nav, entrepriseId } = await compteDeTest();
+      const arreter = demarrerLeStudio(persistenceCompte(serveur, entrepriseId), entrepriseId);
       try {
-        perimerJeton(sb);
+        perimerSession(nav);
         setForm('buyer.name', 'Saisi pendant la session expirée');
         await vi.waitFor(() => expect(store.get().ui.compte?.session).toBe('expiree'));
         expect(store.get().ui.connexion).toBe('connexion');
@@ -155,10 +165,10 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('après la reconnexion, le brouillon gardé part au serveur', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const arreter = demarrerLeStudio(supabasePersistence(sb, entrepriseId), entrepriseId);
+      const { serveur, nav, entrepriseId } = await compteDeTest();
+      const arreter = demarrerLeStudio(persistenceCompte(serveur, entrepriseId), entrepriseId);
       try {
-        const retablir = perimerJeton(sb);
+        const retablir = perimerSession(nav);
         setForm('buyer.name', 'Saisi pendant la session expirée');
         await vi.waitFor(() => expect(store.get().ui.compte?.session).toBe('expiree'));
 
@@ -178,17 +188,17 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('au démarrage, la saisie du miroir plus récente que le serveur est reprise et rejouée', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const avant = supabasePersistence(sb, entrepriseId);
+      const { serveur, nav, entrepriseId } = await compteDeTest();
+      const avant = persistenceCompte(serveur, entrepriseId);
       await avant.set('draft', brouillon('Version 1'));
-      const retablir = perimerJeton(sb);
+      const retablir = perimerSession(nav);
       await expect(avant.set('draft', brouillon('Tapé, jamais parvenu'))).rejects.toThrow(
         'SESSION',
       );
       retablir();
 
       // Le Studio rouvert (après reconnexion) : le miroir l'emporte, et le magasin le renvoie.
-      const apres = supabasePersistence(sb, entrepriseId);
+      const apres = persistenceCompte(serveur, entrepriseId);
       expect((await apres.get<Brouillon>('draft'))?.form.buyer.name).toBe('Tapé, jamais parvenu');
       expect((apres.saisieEnAttente() as Brouillon).form.buyer.name).toBe('Tapé, jamais parvenu');
       const arreter = demarrerLeStudio(apres, entrepriseId);
@@ -205,17 +215,16 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('au démarrage, sa propre écriture dont la réponse s’est perdue n’est pas un conflit', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const avant = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const avant = persistenceCompte(serveur, entrepriseId);
       await avant.set('draft', brouillon('Version 1'));
       const id = avant.brouillonCourant()?.id as string;
       // L'écriture de la version 2 est arrivée, mais pas sa réponse : le miroir la croit en attente.
       const v2 = brouillon('Version 2, réponse perdue');
-      await adminDeTest()
-        .from('brouillons')
-        .update(portable(v2))
-        .eq('entreprise_id', entrepriseId)
-        .eq('id', id);
+      await requete(
+        'update brouillons set form = $1::jsonb, appearance = $2::jsonb where entreprise_id = $3 and id = $4',
+        [portable(v2).form, portable(v2).appearance, entrepriseId, id],
+      );
       await indexedDbPersistence.set(nomDuMiroir(entrepriseId), {
         ...v2,
         brouillon: { id, version: 1 },
@@ -223,7 +232,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
         envoye: false,
       });
 
-      const apres = supabasePersistence(sb, entrepriseId);
+      const apres = persistenceCompte(serveur, entrepriseId);
       expect(await apres.get<Brouillon>('draft')).toEqual(v2);
       expect(apres.saisieEnAttente()).toBeUndefined();
       expect(apres.brouillonCourant()).toEqual({ id, version: 2 });
@@ -232,21 +241,18 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('une insertion rejouée après une réponse perdue retrouve sa ligne', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
+      const { serveur, entrepriseId } = await compteDeTest();
       const saisie = brouillon('Nouveau, réponse perdue');
       const idPrevu = crypto.randomUUID();
       // L'insertion est arrivée, pas sa réponse : le miroir n'a que l'identifiant prévu.
-      const insertion = await adminDeTest()
-        .from('brouillons')
-        .insert({ id: idPrevu, entreprise_id: entrepriseId, ...portable(saisie) });
-      expect(insertion.error).toBeNull();
+      await insererBrouillon(entrepriseId, saisie, idPrevu);
       await indexedDbPersistence.set(nomDuMiroir(entrepriseId), {
         ...saisie,
         idPrevu,
         envoye: false,
       });
 
-      const apres = supabasePersistence(sb, entrepriseId);
+      const apres = persistenceCompte(serveur, entrepriseId);
       const relu = (await apres.get<Brouillon>('draft')) as Brouillon;
       await apres.set('draft', relu);
       const lignes = await ligneDuBrouillon(entrepriseId);
@@ -255,15 +261,11 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('la saisie ne part pas : nouveau et ouvrir sont refusés, puis acceptés quand elle part', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, nav, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       await p.set('draft', brouillon('Ouvert'));
-      const autre = await adminDeTest()
-        .from('brouillons')
-        .insert({ entreprise_id: entrepriseId, ...portable(brouillon('Autre')) })
-        .select('id')
-        .single();
-      const retablir = perimerJeton(sb);
+      const autre = { data: { id: await insererBrouillon(entrepriseId, brouillon('Autre')) } };
+      const retablir = perimerSession(nav);
       const tape = brouillon('Tapé hors session');
       await expect(p.set('draft', tape)).rejects.toThrow('SESSION');
 
@@ -285,17 +287,17 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('onglet fermé juste après « nouveau » : la saisie jamais partie reprend au démarrage', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, nav, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       const ancien = brouillon('Ancien');
       await p.set('draft', ancien);
       expect(p.quitterBrouillon(ancien)).toBe(true);
-      const retablir = perimerJeton(sb);
+      const retablir = perimerSession(nav);
       await expect(p.set('draft', brouillon('Nouveau, hors session'))).rejects.toThrow('SESSION');
       retablir();
 
       // Rouvert : la saisie non partie l'emporte sur le brouillon le plus récent du serveur.
-      const rouvert = supabasePersistence(sb, entrepriseId);
+      const rouvert = persistenceCompte(serveur, entrepriseId);
       const relu = await rouvert.get<Brouillon>('draft');
       expect(relu?.form.buyer.name).toBe('Nouveau, hors session');
       await rouvert.set('draft', rouvert.saisieEnAttente());
@@ -304,13 +306,13 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('réseau lent : l’écriture en file d’un brouillon n’est pas sautée pour un autre document', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       await p.set('draft', brouillon('A, version 1'));
       // Les mises à jour mettent 300 ms à partir.
       const fetchOrigine = globalThis.fetch;
       globalThis.fetch = async (entree, init) => {
-        if (init?.method === 'PATCH') await new Promise((r) => setTimeout(r, 300));
+        if (init?.method === 'PUT') await new Promise((r) => setTimeout(r, 300));
         return fetchOrigine(entree, init);
       };
       try {
@@ -330,8 +332,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('frappe pendant l’aller-retour de « Dupliquer » : elle part sur l’original, rien ne se perd', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       const arreter = demarrerLeStudio(p, entrepriseId, 1000);
       const fetchOrigine = globalThis.fetch;
       try {
@@ -344,7 +346,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
         setForm('buyer.name', 'A modifié');
         // Les mises à jour mettent 300 ms à partir ; on tape 50 ms après « Dupliquer ».
         globalThis.fetch = async (entree, init) => {
-          if (init?.method === 'PATCH') await new Promise((r) => setTimeout(r, 300));
+          if (init?.method === 'PUT') await new Promise((r) => setTimeout(r, 300));
           return fetchOrigine(entree, init);
         };
         const fini = startDraft(duplicateForm(store.get().form));
@@ -368,8 +370,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     }, 15_000);
 
     test('brouillon refusé (caractère nul) : la cause est dite, puis « abandonner » libère', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       const arreter = demarrerLeStudio(p, entrepriseId);
       vi.stubGlobal('confirm', () => true);
       try {
@@ -390,7 +392,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
         expect(await quitterLeBrouillon()).toBe(true);
         const miroir = await indexedDbPersistence.get<Miroir>(nomDuMiroir(entrepriseId));
         expect([miroir?.form.buyer.name, miroir?.envoye]).toEqual(['Propre', true]);
-        expect(supabasePersistence(sb, entrepriseId).saisieEnAttente()).toBeUndefined();
+        expect(persistenceCompte(serveur, entrepriseId).saisieEnAttente()).toBeUndefined();
       } finally {
         vi.unstubAllGlobals();
         arreter();
@@ -398,8 +400,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('première insertion refusée : « abandonner » laisse une facture vierge, rien n’attend', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       const arreter = demarrerLeStudio(p, entrepriseId);
       vi.stubGlobal('confirm', () => true);
       try {
@@ -411,7 +413,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
         // La facture vierge est le nouveau brouillon ; la saisie refusée n'est nulle part.
         const noms = (await ligneDuBrouillon(entrepriseId)).map((l) => l.form.buyer.name);
         expect(noms).toEqual(['']);
-        const rouvert = supabasePersistence(sb, entrepriseId);
+        const rouvert = persistenceCompte(serveur, entrepriseId);
         await rouvert.get('draft');
         expect(rouvert.saisieEnAttente()).toBeUndefined();
       } finally {
@@ -421,8 +423,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('refusé ou en conflit, supprimer le seul brouillon le fait disparaître pour de bon', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       const arreter = demarrerLeStudio(p, entrepriseId);
       try {
         setForm('buyer.name', 'Ma version');
@@ -430,10 +432,10 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
           expect((await ligneDuBrouillon(entrepriseId))[0]?.form.buyer.name).toBe('Ma version'),
         );
         const id = p.brouillonCourant()?.id as string;
-        await adminDeTest()
-          .from('brouillons')
-          .update({ form: { ...blankForm('2026-11-04'), buyer: { name: 'Ailleurs' } } })
-          .eq('id', id);
+        await requete('update brouillons set form = $1::jsonb where id = $2', [
+          { ...blankForm('2026-11-04'), buyer: { name: 'Ailleurs' } },
+          id,
+        ]);
         setForm('buyer.name', 'Ma version 2');
         await vi.waitFor(() => expect(store.get().ui.conflit).toBe(true));
 
@@ -443,7 +445,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
         expect(await quitterLeBrouillon()).toBe(true);
         expect(await ligneDuBrouillon(entrepriseId)).toEqual([]);
         expect(await indexedDbPersistence.get(nomDuMiroir(entrepriseId))).toBeUndefined();
-        const rouvert = supabasePersistence(sb, entrepriseId);
+        const rouvert = persistenceCompte(serveur, entrepriseId);
         expect(await rouvert.get('draft')).toBeUndefined();
         expect(rouvert.saisieEnAttente()).toBeUndefined();
       } finally {
@@ -452,23 +454,25 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('une ligne déjà là sous notre identifiant, modifiée depuis, n’est pas écrasée', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
+      const { serveur, entrepriseId } = await compteDeTest();
       const idPrevu = crypto.randomUUID();
       // La ligne existe sous l'identifiant prévu, et quelqu'un l'a modifiée (version 2).
-      await adminDeTest()
-        .from('brouillons')
-        .insert({ id: idPrevu, entreprise_id: entrepriseId, ...portable(brouillon('Inséré')) });
-      await adminDeTest()
-        .from('brouillons')
-        .update(portable(brouillon('Modifié ailleurs')))
-        .eq('id', idPrevu);
+      await insererBrouillon(entrepriseId, brouillon('Inséré'), idPrevu);
+      await requete(
+        'update brouillons set form = $1::jsonb, appearance = $2::jsonb where id = $3',
+        [
+          portable(brouillon('Modifié ailleurs')).form,
+          portable(brouillon('Modifié ailleurs')).appearance,
+          idPrevu,
+        ],
+      );
       await indexedDbPersistence.set(nomDuMiroir(entrepriseId), {
         ...brouillon('Ma saisie'),
         idPrevu,
         envoye: false,
       });
 
-      const apres = supabasePersistence(sb, entrepriseId);
+      const apres = persistenceCompte(serveur, entrepriseId);
       const relu = (await apres.get<Brouillon>('draft')) as Brouillon;
       await expect(apres.set('draft', relu)).rejects.toThrow('BROUILLON_MODIFIE');
       const [ligne] = await ligneDuBrouillon(entrepriseId);
@@ -476,10 +480,10 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('une facture émise affichée ne remplace ni la saisie en attente ni son miroir', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, nav, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       await p.set('draft', brouillon('Version 1'));
-      const retablir = perimerJeton(sb);
+      const retablir = perimerSession(nav);
       await expect(p.set('draft', brouillon('Tapé hors session'))).rejects.toThrow('SESSION');
       await p.set('draft', { ...brouillon('Émise'), issued: 'facture-1' });
 
@@ -487,7 +491,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
       expect([miroir?.form.buyer.name, miroir?.envoye]).toEqual(['Tapé hors session', false]);
       // Rouvert : la facture émise s'affiche, la saisie attend toujours, et part au retour.
       retablir();
-      const rouvert = supabasePersistence(sb, entrepriseId);
+      const rouvert = persistenceCompte(serveur, entrepriseId);
       expect((await rouvert.get<Brouillon>('draft'))?.issued).toBe('facture-1');
       const saisie = rouvert.saisieEnAttente() as Brouillon;
       expect(saisie.form.buyer.name).toBe('Tapé hors session');
@@ -496,8 +500,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('Dupliquer sur un brouillon en crée un autre ; l’original reste intact', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const arreter = demarrerLeStudio(supabasePersistence(sb, entrepriseId), entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const arreter = demarrerLeStudio(persistenceCompte(serveur, entrepriseId), entrepriseId);
       try {
         setForm('buyer.name', 'Original');
         await vi.waitFor(async () => {
@@ -515,10 +519,10 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('session expirée : Dupliquer est refusé, la saisie reste et part après la reconnexion', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const arreter = demarrerLeStudio(supabasePersistence(sb, entrepriseId), entrepriseId);
+      const { serveur, nav, entrepriseId } = await compteDeTest();
+      const arreter = demarrerLeStudio(persistenceCompte(serveur, entrepriseId), entrepriseId);
       try {
-        const retablir = perimerJeton(sb);
+        const retablir = perimerSession(nav);
         setForm('buyer.name', 'Tapé hors session');
         await vi.waitFor(() => expect(store.get().ui.compte?.session).toBe('expiree'));
         expect(await startDraft(duplicateForm(store.get().form))).toBe(false);
@@ -537,22 +541,22 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('au démarrage, une saisie locale sur une version dépassée ne remplace rien', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const ici = supabasePersistence(sb, entrepriseId);
+      const { serveur, nav, entrepriseId } = await compteDeTest();
+      const ici = persistenceCompte(serveur, entrepriseId);
       await ici.set('draft', brouillon('Version 1'));
-      const retablir = perimerJeton(sb);
+      const retablir = perimerSession(nav);
       await expect(ici.set('draft', brouillon('Tapé ici, hors session'))).rejects.toThrow(
         'SESSION',
       );
       retablir();
       // Pendant ce temps, un autre appareil (une autre base IndexedDB) enregistre la version 2.
-      await adminDeTest()
-        .from('brouillons')
-        .update({ form: { ...brouillon('Version 2, ailleurs').form, attachments: [] } })
-        .eq('entreprise_id', entrepriseId);
+      await requete('update brouillons set form = $1::jsonb where entreprise_id = $2', [
+        { ...brouillon('Version 2, ailleurs').form, attachments: [] },
+        entrepriseId,
+      ]);
 
       // Ce navigateur rouvert affiche sa saisie, et son enregistrement signale le conflit.
-      const rouvert = supabasePersistence(sb, entrepriseId);
+      const rouvert = persistenceCompte(serveur, entrepriseId);
       expect((await rouvert.get<Brouillon>('draft'))?.form.buyer.name).toBe(
         'Tapé ici, hors session',
       );
@@ -565,10 +569,10 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('conflit : recharger la version du serveur, ou garder la sienne après relecture', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const premier = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const premier = persistenceCompte(serveur, entrepriseId);
       await premier.set('draft', brouillon('Premier'));
-      const second = supabasePersistence(sb, entrepriseId);
+      const second = persistenceCompte(serveur, entrepriseId);
       await second.get('draft');
       await premier.set('draft', brouillon('Premier, modifié'));
       await expect(second.set('draft', brouillon('Second'))).rejects.toThrow('BROUILLON_MODIFIE');
@@ -584,8 +588,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('brouillons : lister, ouvrir, nouveau, supprimer', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       const premierClient = brouillon('Premier client');
       await p.set('draft', premierClient);
       const premier = p.brouillonCourant()?.id;
@@ -612,15 +616,15 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
       expect((await p.brouillons()).map((b) => b.id)).toEqual([second]);
       // Le démarrage suivant, sans brouillon ouvert, reprend le plus récent.
       expect(
-        (await supabasePersistence(sb, entrepriseId).get<Brouillon>('draft'))?.form.buyer.name,
+        (await persistenceCompte(serveur, entrepriseId).get<Brouillon>('draft'))?.form.buyer.name,
       ).toBe('Second client');
     });
   });
 
   describe('entreprise et numérotation', () => {
     test('entreprise, apparence et numérotation vont dans leurs colonnes', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       const entreprise: CompanyProfile = {
         ...defaultCompany(),
         seller: { ...blankParty(), name: 'Atelier des Lilas', siren: '552100554' },
@@ -631,28 +635,25 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
       const anneeAvant = (await p.get<Numbering>('numbering'))?.year;
       await p.set('numbering', { pattern: 'FA-{AAAA}-{NNN}', next: 12, yearly: false, year: 1999 });
 
-      const admin = adminDeTest();
-      const ligne = await admin
-        .from('entreprises')
-        .select('profil, apparence_defaut')
-        .eq('id', entrepriseId)
-        .single();
-      expect(ligne.data?.profil).toEqual(entreprise);
-      expect(ligne.data?.apparence_defaut).toEqual(apparence);
-      const numerotation = await admin
-        .from('numerotation')
-        .select('gabarit, prochain, annuelle, annee')
-        .eq('entreprise_id', entrepriseId)
-        .single();
+      const [ligne] = await requete(
+        'select profil, apparence_defaut from entreprises where id = $1',
+        [entrepriseId],
+      );
+      expect(ligne?.profil).toEqual(entreprise);
+      expect(ligne?.apparence_defaut).toEqual(apparence);
+      const [numerotation] = await requete(
+        'select gabarit, prochain, annuelle, annee from numerotation where entreprise_id = $1',
+        [entrepriseId],
+      );
       // `annee` n'appartient qu'à l'émission : le Studio ne l'envoie jamais.
-      expect(numerotation.data).toEqual({
+      expect(numerotation).toEqual({
         gabarit: 'FA-{AAAA}-{NNN}',
         prochain: 12,
         annuelle: false,
         annee: anneeAvant,
       });
 
-      const relu = supabasePersistence(sb, entrepriseId);
+      const relu = persistenceCompte(serveur, entrepriseId);
       expect(await relu.get('company')).toEqual(entreprise);
       expect(await relu.get('appearance-default')).toEqual(apparence);
       expect(await relu.get('numbering')).toEqual({
@@ -664,8 +665,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('la numérotation ne recule pas : le serveur refuse, la valeur ne part pas', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       const numerotation = (await p.get<Numbering>('numbering')) as Numbering;
       await p.set('numbering', { ...numerotation, next: 12 });
       await expect(p.set('numbering', { ...numerotation, next: 3 })).rejects.toMatchObject({
@@ -676,16 +677,15 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('un gabarit changé n’envoie pas un rang périmé', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       const lue = (await p.get<Numbering>('numbering')) as Numbering;
       // L'émission avance le rang sur le serveur pendant que le Studio garde l'ancien.
-      await adminDeTest()
-        .from('numerotation')
-        .update({ prochain: 40 })
-        .eq('entreprise_id', entrepriseId);
+      await requete('update numerotation set prochain = 40 where entreprise_id = $1', [
+        entrepriseId,
+      ]);
       await p.set('numbering', { ...lue, pattern: 'F{AA}-{NNNN}' });
-      expect(await supabasePersistence(sb, entrepriseId).get('numbering')).toMatchObject({
+      expect(await persistenceCompte(serveur, entrepriseId).get('numbering')).toMatchObject({
         pattern: 'F{AA}-{NNNN}',
         next: 40,
       });
@@ -694,8 +694,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
 
   describe('clients, catalogue, factures et fichiers', () => {
     test('clients et produits : clé (entreprise_id, id), nom et e-mail tirés de la fiche', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       const client: ClientRecord = {
         uid: 'c-17',
         party: {
@@ -718,20 +718,18 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
       expect(await p.put('clients', client)).toBe('c-17');
       expect(await p.put('products', produit)).toBe('p-3');
 
-      const admin = adminDeTest();
-      const c = await admin
-        .from('clients')
-        .select('id, nom, email')
-        .eq('entreprise_id', entrepriseId);
-      expect(c.data).toEqual([
-        { id: 'c-17', nom: 'Atelier des Lilas', email: 'compta@lilas.test' },
+      const c = await requete('select id, nom, email from clients where entreprise_id = $1', [
+        entrepriseId,
       ]);
-      const r = await admin.from('produits').select('id, nom').eq('entreprise_id', entrepriseId);
-      expect(r.data).toEqual([{ id: 'p-3', nom: 'Journée de conseil' }]);
+      expect(c).toEqual([{ id: 'c-17', nom: 'Atelier des Lilas', email: 'compta@lilas.test' }]);
+      const r = await requete('select id, nom from produits where entreprise_id = $1', [
+        entrepriseId,
+      ]);
+      expect(r).toEqual([{ id: 'p-3', nom: 'Journée de conseil' }]);
 
       // Le même uid dans une autre entreprise est un autre client.
       const autre = await compteDeTest();
-      await supabasePersistence(autre.sb, autre.entrepriseId).put('clients', {
+      await persistenceCompte(autre.serveur, autre.entrepriseId).put('clients', {
         ...client,
         party: { ...client.party, name: 'Un autre' },
       });
@@ -739,55 +737,52 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('put(invoices) lève EMISSION_SERVEUR', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       const facture = { uid: 'f-1' } as SavedInvoice;
       await expect(p.put('invoices', facture)).rejects.toThrow('EMISSION_SERVEUR');
     });
 
     test('list(invoices) rend les factures émises, et getFile leur PDF', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
+      const { serveur, entrepriseId } = await compteDeTest();
       const emise = brouillon('Atelier des Lilas');
       const id = crypto.randomUUID();
-      const admin = adminDeTest();
-      const membre = await admin
-        .from('membres')
-        .select('user_id')
-        .eq('entreprise_id', entrepriseId);
+      const [membre] = await requete<{ user_id: string }>(
+        'select user_id from membres where entreprise_id = $1',
+        [entrepriseId],
+      );
       const pdf = new TextEncoder().encode('%PDF-1.7 émis par le serveur');
-      const depot = await admin.storage
-        .from('factures')
-        .upload(`${entrepriseId}/${id}.pdf`, pdf, { contentType: 'application/pdf' });
-      expect(depot.error).toBeNull();
+      await (await site()).stockage.deposer(
+        'factures',
+        `${entrepriseId}/${id}.pdf`,
+        pdf,
+        'application/pdf',
+        { remplacer: false },
+      );
       // Comme `emettre` : le formulaire et l'apparence en JSON portable.
       const portable = JSON.parse(
         JSON.stringify(emise, (_, v) =>
           v instanceof Uint8Array ? { $bytes: Buffer.from(v).toString('base64') } : v,
         ),
       );
-      const insertion = await admin.from('factures').insert({
-        id,
-        entreprise_id: entrepriseId,
-        numero: 'F-2026-0007',
-        type_code: '380',
-        date_emission: '2026-11-04',
-        client_nom: 'Atelier des Lilas',
-        devise: 'EUR',
-        ht: 65_000,
-        ttc: 78_000,
-        net_a_payer: 78_000,
-        invoice: {},
-        form: portable.form,
-        appearance: portable.appearance,
-        pdf_chemin: `${entrepriseId}/${id}.pdf`,
-        sdk_version: 'essai',
-        origine: 'emise',
-        emise_le: '2026-11-04T09:30:00Z',
-        emise_par: membre.data?.[0]?.user_id,
-      });
-      expect(insertion.error).toBeNull();
+      await requete(
+        `insert into factures (id, entreprise_id, numero, type_code, date_emission, client_nom,
+           devise, ht, ttc, net_a_payer, invoice, form, appearance, pdf_chemin, sdk_version, origine,
+           emise_le, emise_par)
+         values ($1, $2, 'F-2026-0007', '380', '2026-11-04', 'Atelier des Lilas', 'EUR', 65000,
+           78000, 78000, '{}'::jsonb, $3::jsonb, $4::jsonb, $5, 'essai', 'emise',
+           '2026-11-04T09:30:00Z', $6)`,
+        [
+          id,
+          entrepriseId,
+          portable.form,
+          portable.appearance,
+          `${entrepriseId}/${id}.pdf`,
+          membre?.user_id,
+        ],
+      );
 
-      const p = supabasePersistence(sb, entrepriseId);
+      const p = persistenceCompte(serveur, entrepriseId);
       expect(await p.list<SavedInvoice>('invoices')).toEqual([
         {
           uid: id,
@@ -813,15 +808,17 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
     });
 
     test('setFile annonce le type lu dans les octets, et refuse le reste', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, nav, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       await p.setFile('logo-1', imageDeTest('png', 64, 32));
       await p.setFile('logo-2', imageDeTest('jpeg', 64, 32));
       await p.setFile('font-1', Uint8Array.of(0x00, 0x01, 0x00, 0x00, 1));
-      const { data } = await adminDeTest().storage.from('fichiers').list(entrepriseId);
-      const types = Object.fromEntries(
-        (data ?? []).map((o) => [o.name, (o.metadata as { mimetype: string }).mimetype]),
-      );
+      // Le type sous lequel le serveur rend chaque fichier : celui que disent ses octets.
+      const types: Record<string, string | null> = {};
+      for (const { chemin } of await serveur.listerFichiers.tout()) {
+        const r = await nav.fetch(`${(await site()).base}/donnees/fichiers/${chemin}`);
+        types[chemin] = r.headers.get('content-type');
+      }
       expect(types).toEqual({
         'logo-1': 'image/png',
         'logo-2': 'image/jpeg',
@@ -838,13 +835,13 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
       await expect(
         p.setFile('logo-5', imageDeTest('png', 4000, 4000, 77_000)),
       ).rejects.toMatchObject({ code: 'FICHIER', detail: 'DIMENSIONS' });
-      const { data: deposes } = await adminDeTest().storage.from('fichiers').list(entrepriseId);
-      expect((deposes ?? []).map((o) => o.name).sort()).toEqual(['font-1', 'logo-1', 'logo-2']);
+      const deposes = await serveur.listerFichiers.tout();
+      expect(deposes.map((o) => o.chemin).sort()).toEqual(['font-1', 'logo-1', 'logo-2']);
     });
 
     test('dump : la forme de la sauvegarde locale, sans les PDF', async () => {
-      const { sb, entrepriseId } = await compteDeTest();
-      const p = supabasePersistence(sb, entrepriseId);
+      const { serveur, entrepriseId } = await compteDeTest();
+      const p = persistenceCompte(serveur, entrepriseId);
       const ecrit = brouillon('Atelier des Lilas');
       await p.set('draft', ecrit);
       await p.setFile('logo-1', imageDeTest('png', 64, 32));
@@ -864,7 +861,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('Persistance du compte, contre la pil
  * `ui.compte` renseigné, l'enregistrement sans délai. Rend de quoi tout remettre en l'état.
  */
 function demarrerLeStudio(
-  p: ReturnType<typeof supabasePersistence>,
+  p: ReturnType<typeof persistenceCompte>,
   entrepriseId: string,
   delai = 0,
 ): () => void {

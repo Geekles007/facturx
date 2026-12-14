@@ -23,9 +23,8 @@ import {
   toast,
   ui,
 } from '../store.js';
-import { client } from './client.js';
 import { estReseau } from './erreurs.js';
-import { clesDuNavigateur, type Miroir, supabasePersistence } from './persistence.js';
+import { clesDuNavigateur, type Miroir, persistenceCompte } from './persistence.js';
 import { ErreurServeur, type Serveur, serveurHttp } from './serveur.js';
 import {
   effacerRetourDeLien,
@@ -162,9 +161,8 @@ export async function demarrer(): Promise<CompteUi | undefined> {
     ]);
     if (compte) {
       // Entreprise, brouillons, clients, catalogue, fichiers : tout va désormais au serveur.
-      // TODO(tâche 13) : la conservation parle encore à supabase-js ; elle passera au `Serveur`.
       utiliser(
-        supabasePersistence(client(), compte.entrepriseId, {
+        persistenceCompte(serveur(), compte.entrepriseId, {
           surSaisieMiseDeCote: direSaisieMiseDeCote,
         }),
       );

@@ -1,4 +1,3 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { toPortableJson } from '../../shared/portable.js';
 import { t } from '../i18n.js';
@@ -9,6 +8,7 @@ import { store } from '../store.js';
 import { resteDeLigne } from './factures.js';
 import { lecteurPdfIntegre } from './fiche.js';
 import { ajouterJours, periode } from './periode.js';
+import { ErreurServeur, type Serveur } from './serveur.js';
 import {
   annulerPaiement,
   aujourdhuiParis,
@@ -37,17 +37,31 @@ import {
   tableauDeBord,
   urlPdf,
 } from './suivi.js';
-import { adminDeTest, compteDeTest, insererFacture } from './test-aide.js';
+import {
+  insererFactureServeur,
+  type OptionsFacture,
+  sansServeur,
+  serveurSimule,
+  siteDuFichier,
+} from './test-aide.js';
 
 /**
  * Le suivi des factures : sans pile, les phrases des refus, la lecture des montants et les filtres ;
- * contre la pile, avec `emettre` servie (`FACTURX_EMETTRE=1`), des factures vraiment émises, leurs
+ * contre le serveur à nous (`FACTURX_SERVEUR_TESTS=1`), des factures vraiment émises, leurs
  * paiements, leurs statuts relus dans la vue, et leur PDF.
  */
 
-/** Le client que `suivi.ts` emploie par `client()` : celui de l'essai en cours. */
-const session = vi.hoisted(() => ({ sb: undefined as unknown }));
-vi.mock('./client.js', () => ({ client: () => session.sb }));
+/** Le serveur que `suivi.ts` emploie par `serveurHttp()` : celui de l'essai en cours. */
+const session = vi.hoisted(() => ({ serveur: undefined as unknown }));
+vi.mock('./serveur.js', async (original) => {
+  const vrai = await original<typeof import('./serveur.js')>();
+  // Avec des arguments, c'est le banc (`siteDeTest`) qui fabrique le client d'un navigateur.
+  return {
+    ...vrai,
+    serveurHttp: (...a: Parameters<typeof vrai.serveurHttp>) =>
+      a.length > 0 ? vrai.serveurHttp(...a) : session.serveur,
+  };
+});
 
 const phrases = t.compte.suivi;
 
@@ -63,69 +77,33 @@ const uiAvant = store.get().ui;
 
 afterEach(() => {
   store.set({ ui: uiAvant });
-  session.sb = undefined;
+  session.serveur = undefined;
 });
 
-/** Connecte le suivi au client `sb`, pour l'entreprise `entrepriseId`. */
-function connecter(sb: unknown, entrepriseId: string): void {
-  session.sb = sb;
+/** Connecte le suivi au serveur `serveur`, pour l'entreprise `entrepriseId`. */
+function connecter(serveur: unknown, entrepriseId: string): void {
+  session.serveur = serveur;
   store.set((s) => ({ ui: { ...s.ui, compte: compteUi(entrepriseId), connexion: undefined } }));
 }
 
 // ---------- sans pile ----------
 
-type Reponse = { data?: unknown; error?: unknown; status?: number };
-
-/**
- * Un faux client PostgREST : chaque appel est noté, et chaque requête attendue rend la réponse
- * suivante de `reponses` (à défaut, une liste vide).
- */
-function fauxClient(reponses: Reponse[] = []) {
-  const appels: unknown[][] = [];
-  const requete = (): Record<string, unknown> => {
-    const q: Record<string, unknown> = {};
-    for (const m of [
-      'select',
-      'eq',
-      'in',
-      'gte',
-      'lte',
-      'is',
-      'order',
-      'range',
-      'insert',
-      'update',
-      'maybeSingle',
-    ]) {
-      q[m] = (...a: unknown[]) => {
-        appels.push([m, ...a]);
-        return q;
-      };
-    }
-    // biome-ignore lint/suspicious/noThenProperty: une requête de PostgREST s'attend comme une promesse.
-    q.then = (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) =>
-      Promise.resolve({ data: [], error: null, status: 200, ...reponses.shift() }).then(ok, ko);
-    return q;
-  };
-  const client = {
-    from: (table: string) => {
-      appels.push(['from', table]);
-      return requete();
-    },
-    rpc: (fonction: string, args: unknown) => {
-      appels.push(['rpc', fonction, args]);
-      return requete();
-    },
-  };
-  return { client, appels };
-}
-
-/** Un client qui échoue au moindre appel : rien ne doit partir. */
-const aucunAppel = {
-  from: () => {
-    throw new Error('aucun appel attendu');
+/** Un serveur qui échoue au moindre appel : rien ne doit partir. */
+const aucunAppel = new Proxy(
+  {},
+  {
+    get: (_cible, nom) =>
+      nom === 'then'
+        ? undefined
+        : () => {
+            throw new Error('aucun appel attendu');
+          },
   },
-};
+);
+
+/** Un refus du serveur. */
+const refusServeur = (status: number, code: string, details?: unknown) =>
+  new ErreurServeur(status, code, 'refus', details);
 
 describe('les refus, en phrases de l’interface (sans pile)', () => {
   test('chaque refus des paiements a sa phrase', () => {
@@ -161,29 +139,27 @@ describe('les refus, en phrases de l’interface (sans pile)', () => {
   });
 
   test('une session refusée à l’écriture : la connexion s’ouvre, rien n’est levé', async () => {
-    const { client } = fauxClient([
-      { data: null, error: { code: 'PGRST301', message: 'JWT expired' }, status: 401 },
-    ]);
-    connecter(client, 'e-1');
+    const { serveur } = serveurSimule({
+      annulerPaiement: () => Promise.reject(refusServeur(401, 'SESSION')),
+    });
+    connecter(serveur, 'e-1');
     expect(await annulerPaiement('p-1')).toEqual({ ok: false, message: phrases.erreurs.session });
     expect(store.get().ui.compte?.session).toBe('expiree');
     expect(store.get().ui.connexion).toBe('connexion');
   });
 
   test('le réseau coupé : la phrase du réseau, jamais une exception', async () => {
-    const { client } = fauxClient([
-      { data: null, error: { code: '', message: 'TypeError: fetch failed' }, status: 0 },
-    ]);
-    connecter(client, 'e-1');
+    const { serveur } = serveurSimule({
+      enregistrerPaiement: () => Promise.reject(refusServeur(0, 'RESEAU')),
+    });
+    connecter(serveur, 'e-1');
     const p = { factureId: 'f-1', date: '2026-11-04', montant: 100, moyen: 'virement' as const };
     expect(await enregistrerPaiement(p)).toEqual({ ok: false, message: phrases.erreurs.reseau });
     // `fetch` qui lève (Chrome, Firefox, Safari, Node) : c'est encore le réseau.
     for (const texte of ['Failed to fetch', 'NetworkError when attempting', 'Load failed']) {
-      const leve = {
-        from: () => {
-          throw new TypeError(texte);
-        },
-      };
+      const leve = serveurSimule({
+        enregistrerPaiement: () => Promise.reject(new TypeError(texte)),
+      }).serveur;
       connecter(leve, 'e-1');
       expect(await enregistrerPaiement(p)).toEqual({ ok: false, message: phrases.erreurs.reseau });
     }
@@ -209,38 +185,32 @@ describe('les refus, en phrases de l’interface (sans pile)', () => {
   });
 
   test('« Marquer comme payée » : le montant confirmé, ou rien si le reste dû a changé', async () => {
-    const ligne = (resteDu: number) => ({
-      data: { facture_id: 'f-1', entreprise_id: 'e-1', reste_du: resteDu, statut: 'a_payer' },
+    const ligne = (resteDu: number) => () => ({
+      lignes: [{ facture_id: 'f-1', entreprise_id: 'e-1', reste_du: resteDu, statut: 'a_payer' }],
     });
     // Un autre onglet a payé 1 000 depuis l'affichage : rien ne part.
-    const change = fauxClient([ligne(5000)]);
-    connecter(change.client, 'e-1');
+    const change = serveurSimule({ listerSuivi: ligne(5000) });
+    connecter(change.serveur, 'e-1');
     expect(await marquerPayee('f-1', '2026-11-04', 6000)).toEqual({
       ok: false,
       message: phrases.erreurs.resteChange,
     });
-    expect(change.appels.filter((a) => a[0] === 'insert')).toEqual([]);
+    expect(change.appels).toEqual([['listerSuivi', { facture_id: 'f-1' }]]);
     // Le même reste : le paiement est celui qui a été confirmé.
-    const meme = fauxClient([ligne(6000), { data: null, error: null, status: 201 }]);
-    connecter(meme.client, 'e-1');
+    const meme = serveurSimule({ listerSuivi: ligne(6000), enregistrerPaiement: () => ({}) });
+    connecter(meme.serveur, 'e-1');
     expect(await marquerPayee('f-1', '2026-11-04', 6000)).toEqual({ ok: true });
-    expect(meme.appels.filter((a) => a[0] === 'insert')).toEqual([
+    expect(meme.appels.filter((a) => a[0] === 'enregistrerPaiement')).toEqual([
       [
-        'insert',
-        {
-          entreprise_id: 'e-1',
-          facture_id: 'f-1',
-          date: '2026-11-04',
-          montant: 6000,
-          moyen: 'autre',
-          note: null,
-        },
+        'enregistrerPaiement',
+        'f-1',
+        { date: '2026-11-04', montant: 6000, moyen: 'autre', note: null },
       ],
     ]);
   });
 
   test('sans compte chargé : rien ne part, et le Studio le dit', async () => {
-    session.sb = aucunAppel;
+    session.serveur = aucunAppel;
     store.set((s) => ({ ui: { ...s.ui, compte: undefined } }));
     await expect(listerSuivi({})).rejects.toThrow(phrases.erreurs.sansCompte);
     expect(
@@ -249,17 +219,27 @@ describe('les refus, en phrases de l’interface (sans pile)', () => {
   });
 
   test('annuler un paiement déjà annulé : aucune ligne touchée, un message', async () => {
-    const { client, appels } = fauxClient([{ data: [], error: null, status: 200 }]);
-    connecter(client, 'e-1');
+    const { serveur, appels } = serveurSimule({
+      annulerPaiement: () =>
+        Promise.reject(refusServeur(409, 'REGLE', { message: 'DEJA_ANNULE', sqlstate: 'P0001' })),
+    });
+    connecter(serveur, 'e-1');
     expect(await annulerPaiement('p-9')).toEqual({
       ok: false,
       message: phrases.erreurs.dejaAnnule,
     });
-    // Un seul paiement visé, par son identifiant, et seulement s'il est encore actif.
-    expect(appels).toContainEqual(['eq', 'id', 'p-9']);
-    expect(appels).toContainEqual(['eq', 'entreprise_id', 'e-1']);
-    expect(appels).toContainEqual(['is', 'annule_le', null]);
-    expect(appels.filter((a) => a[0] === 'update')).toHaveLength(1);
+    // Un seul paiement visé, par son identifiant ; le serveur n'annule que s'il est encore actif.
+    expect(appels).toEqual([['annulerPaiement', 'p-9']]);
+    // Introuvable (404) : de même, un message.
+    connecter(
+      serveurSimule({ annulerPaiement: () => Promise.reject(refusServeur(404, 'INTROUVABLE')) })
+        .serveur,
+      'e-1',
+    );
+    expect(await annulerPaiement('p-9')).toEqual({
+      ok: false,
+      message: phrases.erreurs.dejaAnnule,
+    });
   });
 });
 
@@ -298,17 +278,15 @@ describe('le montant saisi (sans pile)', () => {
 
 describe('les filtres et l’ordre (sans pile)', () => {
   test('seuls les filtres renseignés s’appliquent', () => {
-    const { client, appels } = fauxClient();
-    const q = client.from('suivi_factures');
-    filtrer(q, {});
-    expect(appels).toEqual([['from', 'suivi_factures']]);
-    filtrer(q, { statut: 'en_retard', clientId: 'c-1', debut: '2026-01-01', fin: '2026-12-31' });
-    expect(appels.slice(1)).toEqual([
-      ['eq', 'statut', 'en_retard'],
-      ['eq', 'client_id', 'c-1'],
-      ['gte', 'date_emission', '2026-01-01'],
-      ['lte', 'date_emission', '2026-12-31'],
-    ]);
+    expect(filtrer({})).toEqual({});
+    expect(
+      filtrer({ statut: 'en_retard', clientId: 'c-1', debut: '2026-01-01', fin: '2026-12-31' }),
+    ).toEqual({
+      statut: ['en_retard'],
+      client_id: 'c-1',
+      debut: '2026-01-01',
+      fin: '2026-12-31',
+    });
   });
 
   test('la liste : la vue de l’entreprise, filtrée, en camelCase, page par page', async () => {
@@ -332,11 +310,13 @@ describe('les filtres et l’ordre (sans pile)', () => {
       statut: 'en_retard',
       jours_retard: 34,
     };
-    const { client, appels } = fauxClient([
-      { data: Array.from({ length: 1000 }, () => ligne) },
-      { data: [ligne] },
-    ]);
-    connecter(client, 'e-1');
+    const { serveur, appels } = serveurSimule({
+      listerSuivi: (f: { depuis?: string }) =>
+        f.depuis === undefined
+          ? { lignes: Array.from({ length: 1000 }, () => ligne), suivant: 'rang-1000' }
+          : { lignes: [ligne] },
+    });
+    connecter(serveur, 'e-1');
     const lignes = await listerSuivi({ statut: 'en_retard' });
     expect(lignes).toHaveLength(1001);
     expect(lignes[0]).toEqual({
@@ -359,15 +339,11 @@ describe('les filtres et l’ordre (sans pile)', () => {
       statut: 'en_retard',
       joursRetard: 34,
     });
-    expect(appels.filter((a) => a[0] === 'from')).toEqual([
-      ['from', 'suivi_factures'],
-      ['from', 'suivi_factures'],
-    ]);
-    expect(appels).toContainEqual(['eq', 'entreprise_id', 'e-1']);
-    expect(appels).toContainEqual(['eq', 'statut', 'en_retard']);
-    expect(appels.filter((a) => a[0] === 'range')).toEqual([
-      ['range', 0, 999],
-      ['range', 1000, 1999],
+    // Deux pages, la seconde depuis le curseur de la première ; le serveur ne lit que
+    // l'entreprise de la session.
+    expect(appels).toEqual([
+      ['listerSuivi', { statut: ['en_retard'], ordre: 'emission' }],
+      ['listerSuivi', { statut: ['en_retard'], ordre: 'emission', depuis: 'rang-1000' }],
     ]);
   });
 
@@ -460,9 +436,9 @@ describe('le tableau de bord (sans pile)', () => {
   });
 
   test('une ligne par devise, lue par `tableau_de_bord`, telle que la base la rend', async () => {
-    const { client, appels } = fauxClient([
-      {
-        data: [
+    const { serveur, appels } = serveurSimule({
+      lireTableau: () => ({
+        lignes: [
           {
             devise: 'EUR',
             facture_ht: '13500',
@@ -480,9 +456,9 @@ describe('le tableau de bord (sans pile)', () => {
             retard_nombre: 1,
           },
         ],
-      },
-    ]);
-    connecter(client, 'e-1');
+      }),
+    });
+    connecter(serveur, 'e-1');
     // Deux lignes, chacune telle quelle : rien d'additionné d'une devise à l'autre.
     expect(await tableauDeBord('2026-11-01', '2026-11-30')).toEqual([
       {
@@ -503,32 +479,26 @@ describe('le tableau de bord (sans pile)', () => {
       },
     ]);
     // Un seul appel : la fonction de la base, sur la période demandée.
-    expect(appels).toEqual([
-      ['rpc', 'tableau_de_bord', { debut: '2026-11-01', fin: '2026-11-30' }],
-    ]);
+    expect(appels).toEqual([['lireTableau', { debut: '2026-11-01', fin: '2026-11-30' }]]);
   });
 
   test('aucune devise présente : aucune ligne ; un refus : levé avec sa phrase', async () => {
-    connecter(fauxClient([{ data: [] }]).client, 'e-1');
+    connecter(serveurSimule({ lireTableau: () => ({ lignes: [] }) }).serveur, 'e-1');
     expect(await tableauDeBord('2026-01-01', '2026-12-31')).toEqual([]);
-    connecter(
-      fauxClient([{ data: null, error: { message: 'Bad gateway' }, status: 502 }]).client,
-      'e-1',
-    );
+    const refuse = (status: number, code: string) =>
+      serveurSimule({ lireTableau: () => Promise.reject(refusServeur(status, code)) }).serveur;
+    connecter(refuse(502, 'INCONNU'), 'e-1');
     await expect(tableauDeBord('2026-01-01', '2026-12-31')).rejects.toThrow(
       phrases.erreurs.serveur,
     );
     // La session refusée : la connexion s'ouvre.
-    connecter(
-      fauxClient([{ data: null, error: { message: 'JWT expired' }, status: 401 }]).client,
-      'e-1',
-    );
+    connecter(refuse(401, 'SESSION'), 'e-1');
     await expect(tableauDeBord('2026-01-01', '2026-12-31')).rejects.toThrow(
       phrases.erreurs.session,
     );
     expect(store.get().ui.connexion).toBe('connexion');
     // Sans compte chargé : rien ne part.
-    session.sb = aucunAppel;
+    session.serveur = aucunAppel;
     store.set((s) => ({ ui: { ...s.ui, compte: undefined } }));
     await expect(tableauDeBord('2026-01-01', '2026-12-31')).rejects.toThrow(
       phrases.erreurs.sansCompte,
@@ -564,98 +534,90 @@ describe('le tableau de bord (sans pile)', () => {
   });
 
   test('les factures en retard : la vue, `en_retard`, la plus en retard d’abord', async () => {
-    const { client, appels } = fauxClient([{ data: [] }]);
-    connecter(client, 'e-1');
+    const { serveur, appels } = serveurSimule();
+    connecter(serveur, 'e-1');
     expect(await facturesEnRetard()).toEqual([]);
-    expect(appels).toEqual([
-      ['from', 'suivi_factures'],
-      ['select', expect.stringContaining('jours_retard')],
-      ['eq', 'entreprise_id', 'e-1'],
-      ['eq', 'statut', 'en_retard'],
-      ['order', 'jours_retard', { ascending: false }],
-      ['order', 'numero', { ascending: true }],
-      ['range', 0, 999],
-    ]);
+    // `ordre: retard` : `jours_retard` décroissant, puis le numéro.
+    expect(appels).toEqual([['listerSuivi', { statut: ['en_retard'], ordre: 'retard' }]]);
   });
 
   test('les échéances des 15 prochains jours : à payer ou payées en partie, échéance dans [J, J + 15]', async () => {
     expect(ECHEANCES_JOURS).toBe(15);
-    const { client, appels } = fauxClient([{ data: [] }]);
-    connecter(client, 'e-1');
+    const { serveur, appels } = serveurSimule();
+    connecter(serveur, 'e-1');
     expect(await echeancesProches('2026-11-25')).toEqual([]);
+    // `ordre: echeance` : `date_echeance` croissante, puis le numéro.
     expect(appels).toEqual([
-      ['from', 'suivi_factures'],
-      ['select', expect.stringContaining('date_echeance')],
-      ['eq', 'entreprise_id', 'e-1'],
-      ['in', 'statut', ['a_payer', 'payee_en_partie']],
-      ['gte', 'date_echeance', '2026-11-25'],
-      ['lte', 'date_echeance', '2026-12-10'],
-      ['order', 'date_echeance', { ascending: true }],
-      ['order', 'numero', { ascending: true }],
-      ['range', 0, 999],
+      [
+        'listerSuivi',
+        {
+          statut: ['a_payer', 'payee_en_partie'],
+          echeance_debut: '2026-11-25',
+          echeance_fin: '2026-12-10',
+          ordre: 'echeance',
+        },
+      ],
     ]);
   });
 });
 
 // ---------- contre la pile ----------
 
+const site = siteDuFichier();
+
+/** Un compte neuf, et son entreprise. */
+async function compteDeTest(): Promise<{ serveur: Serveur; entrepriseId: string }> {
+  const { serveur, entrepriseId } = await (await site()).compte();
+  return { serveur, entrepriseId };
+}
+
+/** Une facture insérée pour l'entreprise, sans passer par `emettre`. */
+const insererFacture = async (entrepriseId: string, o: OptionsFacture) =>
+  insererFactureServeur(await site(), entrepriseId, o);
+
 /**
  * Émet `form` par `emettre`, comme le Studio : un brouillon du compte, puis l'appel avec sa version.
  * Rend l'identifiant et le numéro attribué.
  */
 async function emettre(
-  sb: SupabaseClient,
-  entrepriseId: string,
+  serveur: Serveur,
   form: InvoiceForm,
   clientId?: string,
 ): Promise<{ id: string; numero: string }> {
   const appearance = defaultAppearance();
-  const b = await sb
-    .from('brouillons')
-    .insert({
-      entreprise_id: entrepriseId,
-      form: JSON.parse(toPortableJson(form, { compact: true })),
-      appearance: JSON.parse(toPortableJson(appearance, { compact: true })),
-    })
-    .select('id, version')
-    .single<{ id: string; version: number }>();
-  if (b.error) throw new Error(`brouillon : ${b.error.message}`);
+  const b = await serveur.creerBrouillon(crypto.randomUUID(), {
+    form: JSON.parse(toPortableJson(form, { compact: true })),
+    appearance: JSON.parse(toPortableJson(appearance, { compact: true })),
+  });
   const corps = toPortableJson(
     {
-      brouillonId: b.data.id,
-      version: b.data.version,
+      brouillonId: b.id,
+      version: b.version,
       invoice: buildInvoice(form).invoice,
       appearance,
       ...(clientId ? { clientId } : {}),
     },
     { compact: true },
   );
-  const { data, error } = await sb.functions.invoke('emettre', {
-    body: new Blob([corps], { type: 'application/json' }),
-  });
-  if (error) {
-    const detail = await (error.context as Response | undefined)?.text?.().catch(() => '');
-    throw new Error(`emettre : ${error.message} ${detail ?? ''}`);
-  }
-  return data as { id: string; numero: string };
+  return serveur.emettre(new Blob([corps], { type: 'application/json' }));
 }
 
 /** Un compte neuf, connecté au suivi, et une facture émise (l'exemple du Studio, daté du jour). */
 async function factureEmise(modifier?: (f: InvoiceForm) => void) {
-  const { sb, entrepriseId } = await compteDeTest();
-  connecter(sb, entrepriseId);
+  const { serveur, entrepriseId } = await compteDeTest();
+  connecter(serveur, entrepriseId);
   const form = sampleForm(aujourdhuiParis());
   modifier?.(form);
-  const facture = await emettre(sb as SupabaseClient, entrepriseId, form);
+  const facture = await emettre(serveur, form);
   const ligne = await ligneSuivi(facture.id);
   if (!ligne) throw new Error('ligne de suivi absente');
-  return { sb: sb as SupabaseClient, entrepriseId, facture, ligne, form };
+  return { serveur, entrepriseId, facture, ligne, form };
 }
 
-describe.skipIf(!process.env.SUPABASE_URL)('le suivi contre la pile, factures insérées', () => {
+describe.skipIf(sansServeur)('le suivi contre le serveur, factures insérées', () => {
   test('un avoir ne se paie pas (`PAIEMENT_AVOIR`) ; son TTC réduit le reste dû', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    connecter(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    connecter(serveur, entrepriseId);
     const facture = await insererFacture(entrepriseId, { prefixe: 'F', ttc: 12000 });
     const avoir = await insererFacture(entrepriseId, {
       prefixe: 'AV',
@@ -699,7 +661,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('le suivi contre la pile, factures in
     const a = await compteDeTest();
     const facture = await insererFacture(a.entrepriseId, { prefixe: 'F' });
     const autre = await compteDeTest();
-    connecter(autre.sb, autre.entrepriseId);
+    connecter(autre.serveur, autre.entrepriseId);
     expect(
       await enregistrerPaiement({
         factureId: facture,
@@ -711,13 +673,16 @@ describe.skipIf(!process.env.SUPABASE_URL)('le suivi contre la pile, factures in
     expect(await ligneSuivi(facture)).toBeUndefined();
     expect(await paiementsDe(facture)).toEqual([]);
     expect(await listerSuivi({})).toEqual([]);
-    const { data } = await adminDeTest().from('paiements').select('id').eq('facture_id', facture);
-    expect(data).toEqual([]);
+    const paiements = await (await site()).requete(
+      'select id from paiements where facture_id = $1',
+      [facture],
+    );
+    expect(paiements).toEqual([]);
   }, 60_000);
 
   test('« Marquer comme payée » après un paiement fait ailleurs : refusé, puis au nouveau reste', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    connecter(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    connecter(serveur, entrepriseId);
     const facture = await insererFacture(entrepriseId, { prefixe: 'F', ttc: 12000 });
     const jour = aujourdhuiParis();
     // La fiche affichait 12 000 ; un autre onglet enregistre 2 000 entre-temps.
@@ -735,16 +700,15 @@ describe.skipIf(!process.env.SUPABASE_URL)('le suivi contre la pile, factures in
   }, 60_000);
 
   test('le PDF : lu au chemin enregistré avec la facture ; absent, « PDF indisponible »', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    connecter(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    connecter(serveur, entrepriseId);
     // Un chemin qui n'est pas `<entreprise>/<facture>.pdf` : c'est celui de la facture qui compte.
     const chemin = (id: string) => `${entrepriseId}/ailleurs-${id}.pdf`;
     const facture = await insererFacture(entrepriseId, { prefixe: 'F', pdfChemin: chemin });
     const octets = new TextEncoder().encode('%PDF-1.7\n% essai du chemin\n%%EOF\n');
-    const depot = await adminDeTest()
-      .storage.from('factures')
-      .upload(chemin(facture), octets, { contentType: 'application/pdf' });
-    if (depot.error) throw new Error(depot.error.message);
+    await (await site()).stockage.deposer('factures', chemin(facture), octets, 'application/pdf', {
+      remplacer: false,
+    });
     const pdf = await pdfDe(facture);
     expect(new TextDecoder().decode(new Uint8Array(await pdf.arrayBuffer()))).toContain(
       'essai du chemin',
@@ -758,39 +722,27 @@ describe.skipIf(!process.env.SUPABASE_URL)('le suivi contre la pile, factures in
     });
     // La facture d'une autre entreprise : rien à signer.
     const autre = await compteDeTest();
-    connecter(autre.sb, autre.entrepriseId);
+    connecter(autre.serveur, autre.entrepriseId);
     await expect(urlPdf(facture)).rejects.toThrow(phrases.erreurs.introuvable);
   }, 60_000);
 
   test('les relances de la facture, la plus récente d’abord, envoyées, incertaines ou refusées', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    connecter(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    connecter(serveur, entrepriseId);
     const facture = await insererFacture(entrepriseId, { prefixe: 'F' });
-    const relance = (
-      niveau: number,
-      envoyeeLe: string,
-      etat: string,
-      messageId: string | null,
-    ) => ({
-      entreprise_id: entrepriseId,
-      facture_id: facture,
-      niveau,
-      envoyee_le: envoyeeLe,
-      destinataire: 'compta@client-demo.fr',
-      objet: `Relance ${niveau}`,
-      corps: 'Bonjour',
-      message_id: messageId,
-      etat,
-    });
-    const { error } = await adminDeTest()
-      .from('relances')
-      .insert([
-        relance(1, '2026-11-01T09:00:00Z', 'envoyee', '<m-1@essai>'),
-        relance(2, '2026-11-04T09:00:00Z', 'refusee', null),
-        // Consignée `envoyee` sans identifiant : le service d'envoi n'a pas répondu à temps.
-        relance(2, '2026-11-05T09:00:00Z', 'envoyee', null),
-      ]);
-    if (error) throw new Error(error.message);
+    const relance = (niveau: number, envoyeeLe: string, etat: string, messageId: string | null) =>
+      site().then((s) =>
+        s.requete(
+          `insert into relances (entreprise_id, facture_id, niveau, envoyee_le, destinataire, objet,
+             corps, message_id, etat)
+           values ($1, $2, $3, $4, 'compta@client-demo.fr', $5, 'Bonjour', $6, $7)`,
+          [entrepriseId, facture, niveau, envoyeeLe, `Relance ${niveau}`, messageId, etat],
+        ),
+      );
+    await relance(1, '2026-11-01T09:00:00Z', 'envoyee', '<m-1@essai>');
+    await relance(2, '2026-11-04T09:00:00Z', 'refusee', null);
+    // Consignée `envoyee` sans identifiant : le service d'envoi n'a pas répondu à temps.
+    await relance(2, '2026-11-05T09:00:00Z', 'envoyee', null);
     expect(
       (await relancesDe(facture)).map((r) => [r.niveau, r.etat, r.incertaine, r.objet]),
     ).toEqual([
@@ -801,8 +753,8 @@ describe.skipIf(!process.env.SUPABASE_URL)('le suivi contre la pile, factures in
   }, 60_000);
 
   test('le tableau de bord : une ligne par devise, les retards et les échéances, rien de mélangé', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    connecter(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    connecter(serveur, entrepriseId);
     const J = aujourdhuiParis();
     const jour = (n: number) => ajouterJours(J, n);
     // Les factures de la période sont émises aujourd'hui ; les anciennes, il y a 400 jours : hors du
@@ -893,7 +845,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('le suivi contre la pile, factures in
 
     // Un autre compte n'en voit rien : aucune ligne, aucun retard, aucune échéance.
     const autre = await compteDeTest();
-    connecter(autre.sb, autre.entrepriseId);
+    connecter(autre.serveur, autre.entrepriseId);
     const { debut, fin } = periode('annee', J);
     expect(await tableauDeBord(debut, fin)).toEqual([]);
     expect(await facturesEnRetard()).toEqual([]);
@@ -901,9 +853,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('le suivi contre la pile, factures in
   }, 60_000);
 });
 
-const pile = !process.env.SUPABASE_URL || process.env.FACTURX_EMETTRE !== '1';
-
-describe.skipIf(pile)('le suivi contre la pile, factures émises par `emettre`', () => {
+describe.skipIf(sansServeur)('le suivi contre le serveur, factures émises par `emettre`', () => {
   beforeEach(() => {
     store.set((s) => ({ ui: { ...s.ui, toast: undefined } }));
   });
@@ -1010,16 +960,10 @@ describe.skipIf(pile)('le suivi contre la pile, factures émises par `emettre`',
   }, 60_000);
 
   test('le filtre par statut ne renvoie que ce statut ; client et période aussi', async () => {
-    const { sb, entrepriseId, facture: payee, ligne } = await factureEmise();
-    const client = await sb.from('clients').insert({
-      entreprise_id: entrepriseId,
-      id: 'client-filtre',
-      party: {},
-      nom: 'Client filtré',
-    });
-    if (client.error) throw new Error(client.error.message);
+    const { serveur, facture: payee, ligne } = await factureEmise();
+    await serveur.enregistrerClient('client-filtre', { party: {}, nom: 'Client filtré' });
     const form = sampleForm(aujourdhuiParis());
-    const aPayer = await emettre(sb, entrepriseId, form, 'client-filtre');
+    const aPayer = await emettre(serveur, form, 'client-filtre');
     const jour = aujourdhuiParis();
     expect(await marquerPayee(payee.id, jour, ligne.netAPayer)).toEqual({ ok: true });
     expect(
@@ -1046,9 +990,7 @@ describe.skipIf(pile)('le suivi contre la pile, factures émises par `emettre`',
   test('`urlPdf` : une URL de 60 secondes, dont le contenu commence par `%PDF`', async () => {
     const { facture } = await factureEmise();
     const url = await urlPdf(facture.id);
-    const jeton = new URL(url).searchParams.get('token') ?? '';
-    const charge = JSON.parse(Buffer.from(jeton.split('.')[1] ?? '', 'base64url').toString());
-    expect(charge.exp - charge.iat).toBe(DUREE_URL_PDF_S);
+    expect(Number(new URL(url).searchParams.get('X-Amz-Expires'))).toBe(DUREE_URL_PDF_S);
     expect(DUREE_URL_PDF_S).toBe(60);
     const octets = new Uint8Array(await (await fetch(url)).arrayBuffer());
     expect(new TextDecoder().decode(octets.subarray(0, 4))).toBe('%PDF');
