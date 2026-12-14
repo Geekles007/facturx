@@ -1,9 +1,11 @@
 import { defineConfig } from 'tsup';
 
-// Un seul fichier : les tâches suivantes importent `site-src/shared/*.ts` par chemin relatif et le
-// SDK par `facturx-sdk`, que le bundle embarque ; les dépendances de `node_modules` restent externes.
+// Deux points d'entrée : le serveur (`dist/index.js`) et la purge de nuit (`dist/purger-cli.js`, lancée par
+// une tâche planifiée). Le code des tâches suivantes importe `site-src/shared/*.ts` par chemin relatif et
+// le SDK par `facturx-sdk`, que les bundles embarquent ; les dépendances de `node_modules` restent
+// externes.
 export default defineConfig({
-  entry: { index: 'src/index.ts' },
+  entry: { index: 'src/index.ts', 'purger-cli': 'src/purger-cli.ts' },
   format: ['esm'],
   target: 'node22',
   platform: 'node',
