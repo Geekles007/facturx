@@ -20,6 +20,9 @@
  * serveur, `S3_ENDPOINT`, `S3_REGION`, `S3_CLE`, `S3_SECRET`, `S3_BUCKET_FACTURES`,
  * `S3_BUCKET_FICHIERS`.
  *
+ * Une commande, un drapeau ou une option inconnus (`--base-seul`), ou une option sans valeur : la ligne
+ * d'usage sur la sortie d'erreur, code 2, rien n'est lu ni écrit.
+ *
  * Une seule ligne JSON sur la sortie standard : le rapport du transfert, ou le bilan du contrôle
  * (ses 200 premiers écarts et leur nombre). Jamais une URL, une clé, une adresse ni une empreinte :
  * les écarts ne citent que des identifiants et des valeurs sans donnée personnelle.
@@ -32,10 +35,41 @@ import { MigrationRefusee, transferer, transfererFichiers } from './transferer.t
 /** Les écarts écrits au plus ; leur nombre total l'est toujours. */
 const ECARTS_ECRITS = 200;
 
-function option(nom: string): string | undefined {
-  const i = process.argv.indexOf(`--${nom}`);
-  return i >= 0 ? process.argv[i + 1] : undefined;
+const USAGE =
+  'Usage : migration-cli.js transferer|controler [--fichiers-seulement|--base-seulement] [--source URL] [--cible URL]';
+
+/**
+ * Les arguments : la commande, puis des drapeaux connus seulement. Une commande ou un drapeau
+ * inconnu (`--base-seul`), ou une option sans sa valeur : la ligne d'usage sur la sortie d'erreur,
+ * code 2, et rien n'est lu ni écrit. Un drapeau mal tapé ne lance jamais un transfert complet.
+ */
+function lireArguments(argv: string[]): {
+  commande: 'transferer' | 'controler';
+  drapeaux: Set<string>;
+  options: Map<string, string>;
+} {
+  const refuser = (): never => {
+    console.error(USAGE);
+    process.exit(2);
+  };
+  const [commande, ...reste] = argv;
+  if (commande !== 'transferer' && commande !== 'controler') return refuser();
+  const drapeaux = new Set<string>();
+  const options = new Map<string, string>();
+  for (let i = 0; i < reste.length; i++) {
+    const arg = reste[i] as string;
+    if (arg === '--fichiers-seulement' || arg === '--base-seulement') drapeaux.add(arg);
+    else if (arg === '--source' || arg === '--cible') {
+      const valeur = reste[++i];
+      if (valeur === undefined || valeur.startsWith('--')) return refuser();
+      options.set(arg.slice(2), valeur);
+    } else return refuser();
+  }
+  return { commande, drapeaux, options };
 }
+
+const { commande, drapeaux, options } = lireArguments(process.argv.slice(2));
+const option = (nom: string): string | undefined => options.get(nom);
 
 function requise(nom: string, valeur: string | undefined): string {
   if (!valeur) throw new MigrationRefusee(`Paramètre manquant : ${nom}`);
@@ -52,15 +86,9 @@ function connecter(url: string): Sql {
   });
 }
 
-const commande = process.argv[2];
 let source: Sql | undefined;
 let cible: Sql | undefined;
 try {
-  if (commande !== 'transferer' && commande !== 'controler') {
-    throw new MigrationRefusee(
-      'Usage : migration-cli.js transferer|controler [--fichiers-seulement|--base-seulement] [--source URL] [--cible URL]',
-    );
-  }
   source = connecter(
     requise(
       '--source ou MIGRATION_SOURCE_URL',
@@ -91,8 +119,8 @@ try {
     }),
   };
 
-  const fichiersSeulement = process.argv.includes('--fichiers-seulement');
-  const baseSeulement = process.argv.includes('--base-seulement');
+  const fichiersSeulement = drapeaux.has('--fichiers-seulement');
+  const baseSeulement = drapeaux.has('--base-seulement');
   if (fichiersSeulement && baseSeulement) {
     throw new MigrationRefusee('--fichiers-seulement ou --base-seulement, pas les deux.');
   }

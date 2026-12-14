@@ -6,8 +6,8 @@
  * sur la sortie d'erreur) : le reste est fait, la passe suivante reprend.
  *
  * `--entreprise <id>` : une passe ciblée, qui ne purge que cette entreprise si elle est échue (le compte
- * de test de la bascule, docs/compte.md, 12.4, 4) ; voir `purger.ts`. Un identifiant illisible : code 2,
- * rien n'est fait.
+ * de test de la bascule, docs/compte.md, 12.4, 4) ; voir `purger.ts`. Un identifiant illisible, ou tout
+ * autre argument : code 2, rien n'est fait.
  */
 import { lireConfig } from './config.ts';
 import { connecter } from './db.ts';
@@ -23,12 +23,19 @@ function ecrireBilan(bilan: object): void {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const i = process.argv.indexOf('--entreprise');
-const entreprise = i === -1 ? undefined : process.argv[i + 1];
-if (i !== -1 && (entreprise === undefined || !UUID.test(entreprise))) {
+/**
+ * Rien, ou `--entreprise <uuid>` exactement. Tout autre argument (un drapeau mal tapé, un identifiant
+ * illisible) : la ligne d'usage, code 2, rien n'est fait. Un `--entreprises` ignoré lancerait une
+ * passe complète.
+ */
+function lireEntreprise(args: string[]): string | undefined {
+  if (args.length === 0) return undefined;
+  const [drapeau, id] = args;
+  if (args.length === 2 && drapeau === '--entreprise' && id !== undefined && UUID.test(id)) return id;
   console.error('usage : purger-cli.js [--entreprise <identifiant de l’entreprise>]');
   process.exit(2);
 }
+const entreprise = lireEntreprise(process.argv.slice(2));
 
 try {
   const config = lireConfig();
