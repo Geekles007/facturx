@@ -5,9 +5,10 @@
 #
 #   docker build -f serveur/Dockerfile -t facturx-serveur .
 #
-# Coolify (build pack « Dockerfile », chemin serveur/Dockerfile) : commande `node dist/index.js`,
-# pré-déploiement `node dist/migrer-cli.js`, tâche planifiée `node dist/purger-cli.js`
-# (docs/compte.md, « Coolify »). Aucun port publié : le proxy de Coolify seul y accède.
+# Coolify la déploie par serveur/coolify.compose.yml (docs/compte.md, « Coolify ») : le service
+# `migrer` lance `node dist/migrer-cli.js` (seul à recevoir l'URL du propriétaire), puis le service
+# `serveur` la commande de l'image, `node dist/index.js` ; tâche planifiée `node dist/purger-cli.js`
+# dans `serveur`. Aucun port publié : le proxy de Coolify seul y accède.
 
 # --- Étape 1 : construire le SDK et le serveur, puis isoler ses dépendances de production
 FROM node:22-alpine AS build

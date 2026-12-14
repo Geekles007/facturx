@@ -461,19 +461,23 @@ L'installation qui remplace Supabase (spec `docs/superpowers/specs/2026-12-14-so
 
 1. Coolify, dans le projet et l'environnement du site : *+ New → Databases → PostgreSQL*, version **17**, base initiale `facturx`. **Ne pas cocher *Make it publicly available*** : la base n'a aucun port publié, seul le réseau privé de Coolify la joint. Son adresse interne (*Internal URL*, un hôte comme `<uuid>:5432`) sert ci-dessous ; c'est `<hote-db>`.
 2. Vérifier que Postgres ne journalise pas les commandes de définition, qui contiendraient les mots de passe des rôles : dans le terminal de la base (*Terminal*), `psql -U postgres -d facturx -Atc 'show log_statement'` doit répondre `none` (ni `ddl`, ni `all`).
-3. **Les rôles, une fois, à la main, par le superutilisateur** (`serveur/sql/roles.sql` : `facturx_proprietaire`, `facturx_utilisateur`, `facturx_systeme`, `facturx_serveur`). Tirer deux mots de passe (`openssl rand -hex 24`, sur le poste) et les ranger dans le gestionnaire de mots de passe. Dans le terminal de la base, copier le fichier (il ne contient aucun secret), puis le jouer en lisant les mots de passe sans les afficher :
+3. **Les rôles, une fois, à la main, par le superutilisateur** (`serveur/sql/roles.sql` : `facturx_proprietaire`, `facturx_utilisateur`, `facturx_systeme`, `facturx_serveur`). Tirer deux mots de passe (`openssl rand -hex 24`, sur le poste) et les ranger dans le gestionnaire de mots de passe. Dans le terminal de la base, copier le fichier (il ne contient aucun secret), le jouer **sans** mot de passe, puis poser chacun par `\password`, qui le demande sans l'afficher et n'envoie au serveur que son empreinte SCRAM (rien dans la ligne de commande, les journaux de Postgres ni `pg_stat_activity`) :
 
    ```sh
    cat >/tmp/roles.sql            # coller serveur/sql/roles.sql, puis Ctrl-D
-   bash                           # pour `read -s`
-   read -rs MDP_PROPRIETAIRE; read -rs MDP_SERVEUR
-   psql -X -U postgres -d facturx -v ON_ERROR_STOP=1 \
-     -v mot_de_passe_proprietaire="$MDP_PROPRIETAIRE" -v mot_de_passe_serveur="$MDP_SERVEUR" \
-     -f /tmp/roles.sql
-   unset MDP_PROPRIETAIRE MDP_SERVEUR; rm /tmp/roles.sql; exit
+   psql -X -U postgres -d facturx -v ON_ERROR_STOP=1 -f /tmp/roles.sql && rm /tmp/roles.sql
+   psql -X -U postgres -d facturx
    ```
 
-   Ce qu'on doit voir : aucune erreur (deux `NOTICE` au plus, quand le fichier est rejoué). Le fichier se rejoue sans dommage ; sans les `-v`, il laisse les mots de passe tels qu'ils sont.
+   puis, dans `psql`, en collant chaque mot de passe à sa demande (deux fois) :
+
+   ```
+   \password facturx_proprietaire
+   \password facturx_serveur
+   \q
+   ```
+
+   Ce qu'on doit voir : aucune erreur (deux `NOTICE` au plus, quand le fichier est rejoué). Le fichier se rejoue sans dommage et laisse les mots de passe tels qu'ils sont.
 
 ### 6.2 Les buckets Scaleway
 
@@ -509,42 +513,37 @@ L'installation qui remplace Supabase (spec `docs/superpowers/specs/2026-12-14-so
 
 ### 6.3 L'application `serveur`
 
-1. *+ New → Application*, le dépôt `facturx`, branche `main`, *Build Pack* **Dockerfile**, *Base Directory* `/`, *Dockerfile Location* `/serveur/Dockerfile`. Même projet et même environnement que la base (même réseau privé) ; sinon, *Connect to Predefined Network* vers celui de la base.
-2. *Network* : *Ports Exposes* `3000` ; **Ports Mappings vide** : aucun port de l'hôte n'est publié, le conteneur n'est joint que par le proxy de Coolify (Traefik).
-3. **Le routage : Traefik envoie `/serveur/*` directement au conteneur**, sans passer par le nginx du site. C'est le plus simple : un seul saut, Traefik pose lui-même l'adresse du client (`X-Real-Ip`, ci-dessous), et l'image du site n'a pas à connaître le nom interne du serveur. Le nginx du site répond 404 sur `/serveur/`, sans journal (`docker/nginx.conf`) : une requête qui y arriverait signale un routage cassé. Dans *Domains*, rien ; dans *Container Labels* (décocher *Readonly labels*), les étiquettes Traefik :
+Une ressource **Docker Compose**, décrite par [`serveur/coolify.compose.yml`](../serveur/coolify.compose.yml) : deux services de la même image (`serveur/Dockerfile`).
 
-   ```
-   traefik.enable=true
-   traefik.http.routers.facturx-serveur.rule=Host(`facturx.ibird.dev`) && PathPrefix(`/serveur/`)
-   traefik.http.routers.facturx-serveur.entrypoints=https
-   traefik.http.routers.facturx-serveur.tls=true
-   traefik.http.routers.facturx-serveur.tls.certresolver=letsencrypt
-   traefik.http.routers.facturx-serveur.priority=100
-   traefik.http.services.facturx-serveur.loadbalancer.server.port=3000
-   ```
+- **`migrer`** lance `node dist/migrer-cli.js` (les migrations de `serveur/migrations/`, en `facturx_proprietaire`), puis s'arrête (`restart: "no"`). **C'est le seul service qui reçoit `DATABASE_URL_PROPRIETAIRE`** : le processus exposé à Internet ne détient jamais l'URL qui change le schéma.
+- **`serveur`** (`node dist/index.js`) ne démarre que si `migrer` a réussi (`depends_on`, `service_completed_successfully`) : une migration en échec arrête le déploiement, et l'ancien conteneur reste en service.
 
-   **Aucun middleware `stripprefix`** : le serveur attend le chemin entier, `/serveur/…`. La priorité passe devant le routeur du site (`Host(…)` seul) ; le routeur `http` du site redirige déjà vers `https`.
+Pas de *Pre-deployment command* : Coolify la lance par `docker exec` dans le conteneur **déjà en service**, c'est-à-dire avec l'ancienne image (les migrations d'une version n'arriveraient qu'au déploiement suivant), et ne lance rien au premier déploiement, faute de conteneur.
+
+1. *+ New → Docker Compose* (source : le dépôt `facturx`, branche `main`), *Base Directory* `/`, *Docker Compose Location* `/serveur/coolify.compose.yml`. Même projet et même environnement que la base ; cocher *Connect to Predefined Network*, pour que les services joignent la base et que Traefik joigne `serveur`.
+2. **Aucun port publié** : le fichier n'a que `expose: 3000`. Dans Coolify, ne rien ajouter en *Ports Mappings*. Le conteneur n'est joint que par le proxy de Coolify (Traefik).
+3. **Le routage : Traefik envoie `/serveur/*` directement au conteneur `serveur`**, sans passer par le nginx du site. C'est le plus simple : un seul saut, Traefik pose lui-même l'adresse du client (`X-Real-Ip`, ci-dessous), et l'image du site n'a pas à connaître le nom interne du serveur. Le nginx du site répond 404 sur `/serveur/`, sans journal (`docker/nginx.conf`) : une requête qui y arriverait signale un routage cassé. Les étiquettes Traefik sont dans le fichier Compose (routeur `facturx-serveur`, règle ``Host(`facturx.ibird.dev`) && PathPrefix(`/serveur/`)``, point d'entrée `https`, `certresolver=letsencrypt`, priorité 100, port 3000) : ne pas poser de domaine sur le service dans Coolify, qui ajouterait les siennes. **Aucun middleware `stripprefix`** : le serveur attend le chemin entier, `/serveur/…`. Vérifier, au premier déploiement, que le point d'entrée et le résolveur de certificats portent ces noms dans la configuration du proxy (*Servers → Proxy*) ; le routeur `http` du site redirige déjà vers `https`.
 4. **L'adresse du client.** Les limites de débit de Better Auth (connexion, inscription, mots de passe) ont pour clé l'adresse lue dans `X-Real-Ip`, et dans rien d'autre (`serveur/src/auth/index.ts`). Traefik écrase cet en-tête avec l'adresse de la connexion **tant que le client n'est pas dans ses `forwardedHeaders.trustedIPs`** : dans la configuration du proxy (*Servers → Proxy*), aucune option `--entrypoints.<nom>.forwardedHeaders.insecure=true`, ni `forwardedHeaders.trustedIPs` sur les points d'entrée `http` et `https`. Sans cela, un client choisirait sa clé (une adresse par essai) et contournerait les limites. Le serveur, lui, prend l'en-tête qu'il reçoit : ce que `serveur/test/auth.test.ts` éprouve (« les limites de débit sont tenues en base » : un `X-Forwarded-For` ajouté ne change pas la clé). **Si un CDN est un jour placé devant le site** (Cloudflare…), Traefik verrait l'adresse du CDN : tous les clients d'un même nœud partageraient un compteur. Il faudra alors revoir l'en-tête (l'adresse du client que pose le CDN) et les `trustedIPs` de Traefik.
-5. *Health check* : chemin `/serveur/sante`, port `3000` (l'image porte aussi un `HEALTHCHECK` sur le même chemin).
-6. **Les variables d'environnement**, toutes à l'exécution (jamais *Build Variable*), les secrets marqués comme tels :
+5. *Health check* : l'image porte un `HEALTHCHECK` sur `/serveur/sante` (port 3000). Le service `migrer` s'arrête après son travail : si Coolify le compte comme en panne, ajouter `exclude_from_hc: true` à ce service, dans l'éditeur de Compose de Coolify (une clé propre à Coolify, que `docker compose` refuserait dans le fichier du dépôt).
+6. **Les variables d'environnement.** Le fichier Compose n'a que des références `${…}` : Coolify les liste dans *Environment Variables*, où l'on pose les valeurs (marquées secrètes ; jamais *Build Variable*). Chaque variable ne va qu'au service qui la cite ; une variable vide arrête le déploiement (`:?`).
 
-   | Nom | Valeur |
-   |---|---|
-   | `DATABASE_URL` | `postgres://facturx_serveur:<mot de passe>@<hote-db>/facturx` |
-   | `DATABASE_URL_PROPRIETAIRE` | `postgres://facturx_proprietaire:<mot de passe>@<hote-db>/facturx` ; lue par la seule commande de pré-déploiement, jamais par le serveur |
-   | `FACTURX_ORIGINE` | `https://facturx.ibird.dev` |
-   | `FACTURX_SECRET_AUTH` | `openssl rand -hex 32` (64 caractères) ; le changer ferme toutes les sessions |
-   | `S3_ENDPOINT` | `https://s3.fr-par.scw.cloud` (c'est aussi l'origine des URL signées : `FACTURX_S3_PUBLIC` du site, 6.5) |
-   | `S3_REGION` | `fr-par` |
-   | `S3_CLE`, `S3_SECRET` | la clé de 6.2 |
-   | `S3_BUCKET_FACTURES`, `S3_BUCKET_FICHIERS` | `facturx-factures`, `facturx-fichiers` |
-   | `BREVO_API_KEY` | la clé de l'API Brevo ; **jamais `simule`** |
-   | `COMPTE_EXPEDITEUR` | `compte@ibird.dev` |
-   | `RELANCES_EXPEDITEUR` | `relances@ibird.dev` |
-   | `FACTURX_TESTS` | **absent** |
+   | Nom | Service | Valeur |
+   |---|---|---|
+   | `DATABASE_URL_PROPRIETAIRE` | `migrer` seul | `postgres://facturx_proprietaire:<mot de passe>@<hote-db>/facturx` |
+   | `DATABASE_URL` | `serveur` | `postgres://facturx_serveur:<mot de passe>@<hote-db>/facturx` |
+   | `FACTURX_ORIGINE` | `serveur` | `https://facturx.ibird.dev` |
+   | `FACTURX_SECRET_AUTH` | `serveur` | `openssl rand -hex 32` (64 caractères) ; le changer ferme toutes les sessions |
+   | `S3_ENDPOINT` | `serveur` | `https://s3.fr-par.scw.cloud` (les URL signées sont `<S3_ENDPOINT>/<bucket>/…` : `FACTURX_S3_PUBLIC` du site, 6.5) |
+   | `S3_REGION` | `serveur` | `fr-par` |
+   | `S3_CLE`, `S3_SECRET` | `serveur` | la clé de 6.2 |
+   | `S3_BUCKET_FACTURES`, `S3_BUCKET_FICHIERS` | `serveur` | `facturx-factures`, `facturx-fichiers` |
+   | `BREVO_API_KEY` | `serveur` | la clé de l'API Brevo ; **jamais `simule`** |
+   | `COMPTE_EXPEDITEUR` | `serveur` | `compte@ibird.dev` |
+   | `RELANCES_EXPEDITEUR` | `serveur` | `relances@ibird.dev` |
 
-7. *Pre-deployment command* : `node dist/migrer-cli.js` (les migrations de `serveur/migrations/`, en `facturx_proprietaire`, avant chaque démarrage). *Start command* : celle de l'image, `node dist/index.js`. Ce qu'on doit voir au premier déploiement : `migration appliquée : 0001_socle.sql`, puis `0002_…`, puis `{"serveur":"demarre","port":3000}`. Une migration déjà appliquée et modifiée depuis arrête le déploiement (`MIGRATION_MODIFIEE`) : une migration publiée ne se corrige que par une nouvelle.
-8. **La purge de nuit** : *Scheduled Tasks → + Add*, nom `purge`, commande `node dist/purger-cli.js`, fréquence `17 3 * * *`, conteneur `serveur`. Les tâches suivent le fuseau du serveur Coolify (*Servers → General → Timezone*) : le régler à `Europe/Paris`, sinon la tâche part à 3 h 17 UTC. Elle écrit une ligne de bilan (`{"comptes":…,"orphelins":…,"suspects":…,"echecs":…}`) et sort en 1 si une étape a échoué, ou si la base n'a aucune entreprise (disjoncteur : aucun fichier n'est alors balayé) ; Coolify marque l'exécution en échec et le notifie.
+   `FACTURX_TESTS` n'existe pas dans le fichier : rien ne peut l'activer en production.
+7. Ce qu'on doit voir à chaque déploiement : dans les journaux de `migrer`, `migration appliquée : 0001_socle.sql`, `… 0002_…` (au premier ; ensuite `aucune migration à appliquer`, ou les seules nouvelles), puis, dans ceux de `serveur`, `{"serveur":"demarre","port":3000}`. Une migration déjà appliquée et modifiée depuis arrête le déploiement (`MIGRATION_MODIFIEE`) : une migration publiée ne se corrige que par une nouvelle. `.github/workflows/serveur.yml` vérifie le fichier Compose à chaque push : l'URL du propriétaire dans `migrer` seul, aucun port publié, l'ordre `migrer` puis `serveur`.
+8. **La purge de nuit** : *Scheduled Tasks → + Add*, nom `purge`, commande `node dist/purger-cli.js`, fréquence `17 3 * * *`, conteneur **`serveur`** (elle prend ses variables, et ne touche pas au schéma). Les tâches suivent le fuseau du serveur Coolify (*Servers → General → Timezone*) : le régler à `Europe/Paris`, sinon la tâche part à 3 h 17 UTC. Elle écrit une ligne de bilan (`{"comptes":…,"orphelins":…,"suspects":…,"echecs":…}`) et sort en 1 si une étape a échoué, ou si la base n'a aucune entreprise (disjoncteur : aucun fichier n'est alors balayé) ; Coolify marque l'exécution en échec et le notifie.
 
    **Après toute restauration de la base, suspendre la tâche `purge` jusqu'à ce que la restauration soit vérifiée.** La purge efface les PDF du bucket qu'aucune facture ne cite, entre 1 et 7 jours d'âge : une base restaurée d'une sauvegarde de la veille ne cite pas les factures émises depuis, et la nuit suivante effacerait leurs PDF.
 
@@ -561,13 +560,13 @@ L'installation qui remplace Supabase (spec `docs/superpowers/specs/2026-12-14-so
 À la bascule seulement, l'application du site reçoit ses nouvelles **variables de construction** (*Build Variable*), et perd `FACTURX_SUPABASE_URL` et `FACTURX_SUPABASE_KEY` :
 
 - `FACTURX_COMPTE` = `1` : le Studio offre le compte et parle au serveur sous `/serveur/` ; les pages du compte (CGU, sous-traitance) sont publiées.
-- `FACTURX_S3_PUBLIC` = `https://s3.fr-par.scw.cloud` : l'origine des URL signées des PDF, la seule origine extérieure de `connect-src` (`docker/ecrire-csp.sh`). Une image avec `FACTURX_COMPTE=1` et sans elle ne se construit pas.
+- `FACTURX_S3_PUBLIC` = `https://s3.fr-par.scw.cloud/facturx-factures/` : le bucket des URL signées des PDF, seule adresse extérieure de `connect-src` (`docker/ecrire-csp.sh` ; la barre finale en fait un préfixe, ajoutée si elle manque). Ni l'autre bucket ni un autre service S3 ne sont joignables depuis le Studio. Une image avec `FACTURX_COMPTE=1` et sans elle ne se construit pas.
 
 Le serveur se déploie avant le site. Ce qu'on doit voir : sur le Studio, la connexion, puis un PDF émis qui s'ouvre, sans violation de CSP ni erreur CORS dans la console du navigateur.
 
 ### 6.6 La CI
 
-`.github/workflows/serveur.yml`, à chaque push : la pile `docker-compose.yml` (Postgres 17 et pgTAP, MinIO, Mailpit), `pnpm compte:test` (pgTAP du serveur, Vitest du serveur, tests du Studio contre le serveur avec `FACTURX_SERVEUR_TESTS=1`, PDF émis passés à veraPDF), puis l'image du serveur construite, migrant une base neuve et répondant sur `/serveur/sante`. En local, la même chose : `docker compose up -d --wait`, `pnpm build`, `pnpm compte:test`. Le job `compte` de `ci.yml` garde les tests de Supabase (`pnpm compte:test:supabase`) jusqu'à la bascule.
+`.github/workflows/serveur.yml`, à chaque push : la pile `docker-compose.yml` (Postgres 17 et pgTAP, MinIO, Mailpit), `pnpm compte:test` (pgTAP du serveur, Vitest du serveur, tests du Studio contre le serveur avec `FACTURX_SERVEUR_TESTS=1`, PDF émis passés à veraPDF), puis le fichier Compose de Coolify vérifié (valeurs factices), et l'image du serveur construite, migrant une base neuve et répondant sur `/serveur/sante`. En local, la même chose : `docker compose up -d --wait`, `pnpm build`, `pnpm compte:test`. Le job `compte` de `ci.yml` garde les tests de Supabase (`pnpm compte:test:supabase`) jusqu'à la bascule.
 
 ## Annexe : la mesure locale de D74 (tâche 2, 6 novembre 2026)
 

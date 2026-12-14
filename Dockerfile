@@ -45,12 +45,13 @@ COPY docker/entrypoint.sh docker/goaccess-report.sh docker/compteurs-report.sh d
 # /stats/, n'est pas un volume : le fichier de l'image y est à chaque démarrage.
 COPY docker/rapport.js /var/lib/goaccess/
 # La CSP : le Studio lit les PDF des factures émises par des URL S3 présignées, chez Scaleway, hors
-# de l'origine du site. FACTURX_S3_PUBLIC est l'origine de ces URL, seule origine extérieure que
-# connect-src autorise : `https://s3.fr-par.scw.cloud` (le serveur signe en adressage par chemin,
-# https://s3.fr-par.scw.cloud/facturx-factures/…). Elle est écrite ici, à la construction, comme le
-# compte l'est dans le bundle : une image avec compte sans cette origine arrête la construction (le
-# Studio ne pourrait pas ouvrir un seul PDF émis). Une valeur qui n'est pas une origine l'arrête
-# aussi (voir docker/ecrire-csp.sh).
+# de l'origine du site. FACTURX_S3_PUBLIC est le bucket de ces URL, seule adresse extérieure que
+# connect-src autorise : `https://s3.fr-par.scw.cloud/facturx-factures/` (le serveur signe en
+# adressage par chemin, https://s3.fr-par.scw.cloud/facturx-factures/<entreprise>/<facture>.pdf).
+# Elle est écrite ici, à la construction, comme le compte l'est dans le bundle : une image avec
+# compte sans elle arrête la construction (le Studio ne pourrait pas ouvrir un seul PDF émis). Une
+# valeur qui n'est pas une origine, suivie ou non d'un chemin simple, l'arrête aussi (voir
+# docker/ecrire-csp.sh).
 ARG FACTURX_COMPTE=""
 ARG FACTURX_S3_PUBLIC=""
 # Dans l'image nginx, access.log est un lien vers /dev/stdout : GoAccess a besoin d'un vrai fichier.

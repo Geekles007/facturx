@@ -121,9 +121,9 @@ jobs:
           grep -q 'ecrire-csp.sh "\$FACTURX_S3_PUBLIC"' Dockerfile \
             || { echo "Dockerfile : la CSP n'est plus écrite depuis FACTURX_S3_PUBLIC"; exit 1; }
 
-      # L'origine S3 des PDF est un argument de construction : docker/ecrire-csp.sh l'écrit dans
+      # Le bucket des PDF est un argument de construction : docker/ecrire-csp.sh l'écrit dans
       # connect-src. On essaie le script dans l'image plutôt que de la reconstruire pour chaque cas.
-      - name: L'origine S3 entre dans connect-src, et rien d'autre
+      - name: Le bucket S3 des PDF entre dans connect-src, et rien d'autre
         run: |
           csp() {
             docker run --rm --entrypoint /usr/local/bin/ecrire-csp.sh facturx-site \
@@ -134,14 +134,18 @@ jobs:
             [ "$obtenu" = "$2" ] || { echo "« $1 » : attendu « $2 », reçu « $obtenu »"; exit 1; }
           }
           attendu '' "connect-src 'self';"
+          # Le bucket des PDF : origine et chemin, toujours avec la barre finale qui en fait un préfixe.
+          bucket="https://s3.fr-par.scw.cloud/facturx-factures/"
+          attendu 'https://s3.fr-par.scw.cloud/facturx-factures/' "connect-src 'self' $bucket;"
+          attendu 'https://s3.fr-par.scw.cloud/facturx-factures' "connect-src 'self' $bucket;"
           attendu 'https://s3.fr-par.scw.cloud' "connect-src 'self' https://s3.fr-par.scw.cloud;"
-          attendu 'https://s3.fr-par.scw.cloud/' "connect-src 'self' https://s3.fr-par.scw.cloud;"
-          attendu 'http://127.0.0.1:9000' "connect-src 'self' http://127.0.0.1:9000;"
+          attendu 'http://127.0.0.1:9000/facturx-factures' \
+            "connect-src 'self' http://127.0.0.1:9000/facturx-factures/;"
           # Une valeur qui n'est pas une origine ajouterait une directive à l'en-tête : la
           # construction s'arrête plutôt que de publier une politique qu'on n'a pas écrite.
-          for mauvaise in "https://s3.fr-par.scw.cloud; script-src *" \
-              "https://s3.fr-par.scw.cloud/facturx-factures" "scw.cloud" "javascript:alert(1)" \
-              "https://x y.co"; do
+          for mauvaise in "https://s3.fr-par.scw.cloud/facturx-factures/; script-src *" \
+              "https://s3.fr-par.scw.cloud/../facturx-fichiers" "https://s3.fr-par.scw.cloud/a?b" \
+              "https://s3.fr-par.scw.cloud//x" "scw.cloud" "javascript:alert(1)" "https://x y.co"; do
             if docker run --rm --entrypoint /usr/local/bin/ecrire-csp.sh facturx-site \
                 "$mauvaise" /etc/nginx/csp.gabarit /dev/null 2>/dev/null; then
               echo "« $mauvaise » aurait dû être refusée"

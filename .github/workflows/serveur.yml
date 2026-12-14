@@ -44,6 +44,32 @@ jobs:
         env:
           VERAPDF: '1'
 
+      # Le fichier que Coolify déploie (docs/compte.md, § 6.3) : l'URL du propriétaire n'entre que
+      # dans le service `migrer`, le serveur attend qu'il ait réussi, aucun port n'est publié, et une
+      # variable manquante arrête le déploiement. Valeurs factices : rien ne se connecte.
+      - name: Le fichier Compose de Coolify
+        run: |
+          for v in DATABASE_URL_PROPRIETAIRE DATABASE_URL FACTURX_ORIGINE FACTURX_SECRET_AUTH S3_ENDPOINT \
+              S3_REGION S3_CLE S3_SECRET S3_BUCKET_FACTURES S3_BUCKET_FICHIERS BREVO_API_KEY \
+              COMPTE_EXPEDITEUR RELANCES_EXPEDITEUR; do
+            export "$v=essai-$v"
+          done
+          docker compose -f serveur/coolify.compose.yml config --format json >/tmp/coolify.json
+          jq -e '
+            (.services.migrer.environment | keys) == ["DATABASE_URL_PROPRIETAIRE"]
+            and (.services.migrer.command == ["node", "dist/migrer-cli.js"])
+            and (.services.serveur.environment | has("DATABASE_URL_PROPRIETAIRE") | not)
+            and (.services.serveur.environment | has("FACTURX_TESTS") | not)
+            and (.services.serveur.ports == null)
+            and (.services.migrer.ports == null)
+            and (.services.serveur.depends_on.migrer.condition == "service_completed_successfully")
+          ' /tmp/coolify.json
+          unset DATABASE_URL_PROPRIETAIRE
+          if docker compose -f serveur/coolify.compose.yml config -q 2>/dev/null; then
+            echo "une variable manquante aurait dû arrêter la configuration"; exit 1
+          fi
+          echo "coolify.compose.yml : URL du propriétaire dans migrer seul, aucun port publié"
+
       # L'image que Coolify construit : elle démarre, applique les migrations à une base neuve et
       # répond sur /serveur/sante. Le conteneur rejoint le réseau de la pile ; son port n'est publié
       # que sur la boucle locale du runner, pour l'essai.

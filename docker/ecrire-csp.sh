@@ -4,12 +4,13 @@
 # Lancé à la CONSTRUCTION de l'image (voir le Dockerfile), pas au démarrage, à partir de l'argument
 # FACTURX_S3_PUBLIC. Avec le compte, le Studio lit les PDF des factures émises par des URL que le
 # serveur signe pour 60 s (`S3_ENDPOINT` du serveur, adressage par chemin :
-# https://s3.fr-par.scw.cloud/facturx-factures/<entreprise>/<facture>.pdf?X-Amz-…) : leur origine,
-# et elle seule, s'ajoute à connect-src. Une autre origine, ou aucune, et le Studio ne peut plus
-# ouvrir un PDF émis.
+# https://s3.fr-par.scw.cloud/facturx-factures/<entreprise>/<facture>.pdf?X-Amz-…) : le bucket
+# (origine et chemin), et lui seul, s'ajoute à connect-src. Une autre adresse, ou aucune, et le
+# Studio ne peut plus ouvrir un PDF émis.
 #
 # Usage : ecrire-csp.sh URL [GABARIT [SORTIE]]
-#   URL      origine S3 (https://s3.fr-par.scw.cloud), ou rien : image sans compte
+#   URL      le bucket des PDF (https://s3.fr-par.scw.cloud/facturx-factures/), une origine seule
+#            (https://s3.fr-par.scw.cloud, tout le service), ou rien : image sans compte
 #   GABARIT  /etc/nginx/csp.gabarit par défaut
 #   SORTIE   /etc/nginx/csp.conf par défaut, inclus par docker/nginx.conf
 set -eu
@@ -18,21 +19,31 @@ gabarit="${2:-/etc/nginx/csp.gabarit}"
 sortie="${3:-/etc/nginx/csp.conf}"
 
 refuser() {
-    echo "csp : FACTURX_S3_PUBLIC doit être une origine (https://s3.fr-par.scw.cloud), reçu « $url » — construction abandonnée" >&2
+    echo "csp : FACTURX_S3_PUBLIC doit être une origine, ou une origine et le chemin d'un bucket (https://s3.fr-par.scw.cloud/facturx-factures/), reçu « $url » — construction abandonnée" >&2
     exit 1
 }
 
-# Les espaces autour et les barres finales ne changent pas l'origine.
+# Les espaces autour et les barres finales ne changent pas l'adresse ; un chemin reçoit ensuite sa
+# barre finale (plus bas), sans laquelle la CSP n'admettrait que ce chemin exact, et non ce qu'il y a
+# dessous.
 url=$(printf '%s' "${1-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's|/*$||')
 
 # L'adresse est insérée telle quelle dans un en-tête et dans la configuration nginx : un espace, un
 # point-virgule ou un guillemet y ajouterait une directive que personne n'a écrite. On n'admet donc
-# que les caractères d'une origine, avant même de regarder sa forme.
+# que les caractères d'une origine et d'un chemin simple, avant même de regarder sa forme.
 case "$url" in
     *[!A-Za-z0-9.:/-]*) refuser ;;
 esac
 if [ -n "$url" ]; then
-    printf '%s\n' "$url" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?$' || refuser
+    printf '%s\n' "$url" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9.-]+)*$' || refuser
+    # Ni `.` ni `..` comme segment : le chemin ne remonte nulle part.
+    case "$url/" in
+        */./*|*/../*) refuser ;;
+    esac
+    # Un chemin après l'origine : la barre finale fait de la source un préfixe (le bucket entier).
+    if printf '%s\n' "$url" | grep -Eq '^https?://[^/]+/'; then
+        url="$url/"
+    fi
 fi
 
 if [ -z "$url" ]; then

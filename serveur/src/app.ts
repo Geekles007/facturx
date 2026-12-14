@@ -26,6 +26,9 @@ import * as relancer from './routes/relancer.js';
 import * as suppression from './routes/suppression.js';
 import type { Stockage } from './stockage.js';
 
+/** Les routes GET de Better Auth qui lisent un jeton dans l'adresse, fermées (voir `creerApp`). */
+const ROUTES_A_JETON = /^\/serveur\/auth\/(verify-email|reset-password)(\/|$)/i;
+
 /** Ce que les routes reçoivent ; les champs s'ajoutent tâche après tâche. */
 export interface Dependances {
   config: Config;
@@ -168,8 +171,12 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
   // (le jeton est dans le fragment, posté à `/verifier` ou à `reset-password`), et une adresse qui
   // en porte un finirait dans les journaux d'accès du proxy. Elles répondent comme une adresse
   // inconnue, et le jeton n'est pas consommé.
-  app.get('/serveur/auth/verify-email', (c) => c.notFound());
-  app.get('/serveur/auth/reset-password/*', (c) => c.notFound());
+  // Tout chemin qui commence par l'une d'elles (barre finale, sous-chemin, casse) : le routeur de
+  // Better Auth ne les distingue pas toutes.
+  app.on(['GET', 'HEAD'], '/serveur/auth/*', async (c, next) => {
+    if (ROUTES_A_JETON.test(c.req.path)) return c.notFound();
+    await next();
+  });
 
   // Better Auth répond lui-même, à son format d'erreur (`{ code, message }`, ses codes).
   app.on(['GET', 'POST'], '/serveur/auth/*', (c) => deps.auth.handler(c.req.raw));

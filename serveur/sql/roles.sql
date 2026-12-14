@@ -1,16 +1,20 @@
 -- Les rôles de la base (spec § 7), à jouer une fois par un superutilisateur, sur la base de
 -- l'application, avant la première migration :
 --
---   psql -d facturx -v ON_ERROR_STOP=1 \
---        -v mot_de_passe_proprietaire=… -v mot_de_passe_serveur=… -f serveur/sql/roles.sql
+--   psql -d facturx -v ON_ERROR_STOP=1 -f serveur/sql/roles.sql
+--   \password facturx_proprietaire
+--   \password facturx_serveur
 --
 -- Ce n'est pas une migration : les rôles appartiennent à la grappe, pas à la base, et les créer
 -- demande `CREATEROLE` (et `BYPASSRLS` pour `facturx_systeme`), que `facturx_proprietaire` n'a pas.
 -- Le fichier se rejoue sans dommage : il crée ce qui manque et remet chaque attribut à sa valeur.
 --
--- Les mots de passe ne sont jamais écrits ici : ils viennent des variables psql
--- `mot_de_passe_proprietaire` et `mot_de_passe_serveur`. Une variable absente laisse le mot de passe
--- du rôle tel qu'il est. En local, la pile et les tests emploient `facturx`, sans valeur ailleurs.
+-- Les mots de passe ne sont jamais écrits ici. En production, `\password` de psql les demande sans
+-- les afficher et n'envoie au serveur que leur empreinte SCRAM : ni la ligne de commande, ni les
+-- journaux, ni `pg_stat_activity` ne les voient (docs/compte.md, § 6.1). En local, la pile et les
+-- tests passent le mot de passe `facturx`, sans valeur ailleurs, par les variables psql
+-- `mot_de_passe_proprietaire` et `mot_de_passe_serveur` ; une variable absente laisse le mot de passe
+-- du rôle tel qu'il est.
 --
 --   - `facturx_proprietaire` : se connecte pour `pnpm serveur:migrer` ; possède le schéma `public`,
 --     les tables, les fonctions `security definer` et les tables de Better Auth ;

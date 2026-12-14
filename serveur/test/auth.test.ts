@@ -275,6 +275,9 @@ describe('inscription', () => {
     for (const chemin of [
       `/serveur/auth/verify-email?token=${jeton}`,
       `/serveur/auth/reset-password/${jeton}?callbackURL=/studio/`,
+      `/serveur/auth/verify-email/?token=${jeton}`,
+      `/serveur/auth/Verify-Email?token=${jeton}`,
+      `/serveur/auth/reset-password?token=${jeton}`,
     ]) {
       const rep = await appeler(chemin, { methode: 'GET', ip });
       expect(rep.status).toBe(404);
