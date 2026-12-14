@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Data processing agreement — facturx</title>
-<meta name="description" content="Data processing agreement (GDPR article 28) between the user of a facturx account, the controller, and facturx, its processor: sub-processors, security, end of contract. Version 2026-11.">
+<meta name="description" content="Data processing agreement (GDPR article 28) between the user of a facturx account, the controller, and facturx, its processor: sub-processors, security, end of contract. Version [[VERSION]].">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <meta property="og:title" content="Data processing agreement">
-<meta property="og:description" content="Data processing agreement (GDPR article 28) between the user of a facturx account, the controller, and facturx, its processor: sub-processors, security, end of contract. Version 2026-11.">
+<meta property="og:description" content="Data processing agreement (GDPR article 28) between the user of a facturx account, the controller, and facturx, its processor: sub-processors, security, end of contract. Version [[VERSION]].">
 <meta property="og:url" content="https://facturx.ibird.dev/en/sous-traitance/">
 <link rel="canonical" href="https://facturx.ibird.dev/en/sous-traitance/">
 <link rel="alternate" hreflang="fr" href="https://facturx.ibird.dev/sous-traitance/">
@@ -47,7 +47,7 @@
 
 <main id="content" class="legal">
   <div class="wrap">
-    <p class="chip"><span class="dot"></span>Version 2026-11</p>
+    <p class="chip"><span class="dot"></span>Version [[VERSION]]</p>
     <h1>Data processing agreement</h1>
     <p class="lede">When you use the Service with an account, you put your customers' personal data into it. This agreement sets out, as article 28 of the GDPR requires, what facturx may do with it. It is part of the terms of use: accepting them means accepting it.</p>
     <nav class="legal-nav" aria-label="Legal texts">
@@ -63,7 +63,7 @@
     <li>For your account and company data (e-mail address, acceptance of the terms, your company's profile and payment details, site logs), facturx is itself the controller: see the <a href="../confidentialite/">privacy policy</a>.</li>
     </ul>
     <p>facturx is published by <b>Ibird</b>, a private individual, on a non-professional, free-of-charge basis. Contact: <a href="mailto:hello@ibird.dev">hello@ibird.dev</a>.</p>
-    <p>This agreement carries version number <b>2026-11</b>, like the <a href="../cgu/">terms of use</a> it is part of, and applies from 8 November 2026.</p>
+    <p>This agreement carries version number <b>[[VERSION]]</b>, like the <a href="../cgu/">terms of use</a> it is part of, and applies from [[DATE]].</p>
     </section>
 
     <section id="objet">
@@ -98,11 +98,11 @@
     <ul>
     <li>Access rules on every table, denying by default: one account can neither read nor write another's data.</li>
     <li>Legally binding writes (issuing, reminders) made only by server functions; no issued invoice can be edited or deleted from the browser.</li>
-    <li>Private storage, opened through signed links valid for 60 seconds.</li>
-    <li>A service key that stays in the server functions' secrets.</li>
-    <li>Encryption at rest by the host. The data remains readable by the Service, which needs it to issue, number, work out what is still to be paid and send reminders: it is not end-to-end encryption.</li>
+    <li>Private storage: PDFs open through signed links valid for 60 seconds, logos and fonts through the server only.</li>
+    <li>Credentials for the database and the storage that stay in the server's configuration.</li>
+    <li>Data readable by the Service, which needs it to issue, number, work out what is still to be paid and send reminders: it is not end-to-end encryption.</li>
     </ul>
-    <p>The Service does not, at present, make backup copies of the data: it is held only by the host. The export (“Export my data”) is how you keep a copy.</p>
+    <p>The Service does not, at present, make backup copies of the data: it is held only by the sub-processors in section 7. The export (“Export my data”) is how you keep a copy.</p>
     </section>
 
     <section id="sous-traitants">
@@ -112,12 +112,13 @@
     <table class="stack">
     <thead><tr><th scope="col">Sub-processor</th><th scope="col">Processing entrusted</th><th scope="col">Company</th><th scope="col">Where</th></tr></thead>
     <tbody>
-    <tr><td data-label="Sub-processor">Supabase</td><td data-label="Processing entrusted">Database, authentication, storage of PDFs and files, the Service's functions</td><td data-label="Company">Supabase Pte. Ltd., a Singapore company; support and operations by Supabase Inc., a US company</td><td data-label="Where">eu-central-1 region (Frankfurt, Germany), on AWS infrastructure</td></tr>
+    <tr><td data-label="Sub-processor">[[HÉBERGEUR, PAYS]]</td><td data-label="Processing entrusted">Hosting the Service's server and its database</td><td data-label="Company">[[HÉBERGEUR, PAYS]]</td><td data-label="Where">[[HÉBERGEUR, PAYS]], in the European Union</td></tr>
+    <tr><td data-label="Sub-processor">Scaleway</td><td data-label="Processing entrusted">Storage of invoice PDFs and of uploaded logos and fonts</td><td data-label="Company">Scaleway SAS, a French company</td><td data-label="Where">fr-par region (Paris, France)</td></tr>
     <tr><td data-label="Sub-processor">Brevo</td><td data-label="Processing entrusted">Sending authentication e-mails and reminders</td><td data-label="Company">French company</td><td data-label="Where">Hosted in the European Union</td></tr>
     </tbody>
     </table>
     </div>
-    <p><b>Transfers outside the European Union.</b> Your data is hosted in Frankfurt. Supabase may nevertheless access it from Singapore, where the Supabase company we contract with is based, and from the United States, where Supabase Inc. provides support and operations, when those tasks require it. These transfers are governed by the European Commission's standard contractual clauses (Decision 2021/914), which Supabase's data processing addendum incorporates. Supabase Inc. also remains subject to US law: we cannot promise that your customers' data escapes every request from a US authority addressed to that provider. If that is a problem for you, do not use the Service with an account for your customers' data: the account-less Studio sends nothing you enter.</p>
+    <p><b>Data hosted in the European Union.</b> The Service's server and its database are at [[HÉBERGEUR, PAYS]]; the PDFs, logos and fonts at Scaleway, in Paris. Brevo, which sends the e-mails, is hosted in the European Union.</p>
     <p>We bind each sub-processor by a contract that imposes on it the data protection obligations of this agreement, and we remain liable to you if it fails to meet them (article 28(4) of the GDPR). Any addition or replacement of a sub-processor is announced to you by e-mail, at your account address, at least 30 days before it takes effect, and published on this page under a new version number. If you object, write to us within that period; if we cannot give up the change, you can end this agreement by exporting your data and deleting your account.</p>
     </section>
 
@@ -137,15 +138,15 @@
     <ol>
     <li>Before deleting your account, export your data: “Export my data” gives you a zip archive with a portable JSON file and all your PDFs.</li>
     <li>When you request deletion, a 30-day grace period begins. The Service issues nothing and sends no reminders; it offers only the export, the cancellation of the deletion and signing out.</li>
-    <li>After 30 days, at the first nightly run that follows, we erase everything, in this order: the PDFs and files, your sign-in identity, your company's data (invoices, customers, catalogue, payments, reminders), then the traces of your sign-ins kept by the authentication server.</li>
+    <li>After 30 days, at the first nightly run that follows, we erase everything, in this order: your company's data (invoices, customers, catalogue, payments, reminders), your sign-in identity with the traces of your sign-ins kept by the server, then the PDFs and files.</li>
     </ol>
-    <p>The host's technical logs are not rewritten by this erasure: they expire on their own after one day (see the <a href="../confidentialite/#conservation">privacy policy</a>).</p>
+    <p>The technical logs of the Service's server are not rewritten by this erasure: they are erased at each update of the server (see the <a href="../confidentialite/#conservation">privacy policy</a>).</p>
     <p>The law requires you to keep your invoices for ten years. That obligation is yours, not facturx's: the export is how you keep them.</p>
     </section>
 
     <section id="preuves">
     <h2>11. Evidence and audits</h2>
-    <p>So that you can check that we respect this agreement, we make available this text, the privacy policy and the Service's code, published in the <a href="https://github.com/Geekles007/facturx/tree/main/supabase">project repository</a> (schema, access rules, issuing and reminder functions). We contribute to audits that you request, or that an auditor you appoint requests, on terms agreed in advance.</p>
+    <p>So that you can check that we respect this agreement, we make available this text, the privacy policy and the Service's code, published in the <a href="https://github.com/Geekles007/facturx/tree/main/serveur">project repository</a> (schema, access rules, issuing and reminder code). We contribute to audits that you request, or that an auditor you appoint requests, on terms agreed in advance.</p>
     </section>
 
     <section id="obligations">

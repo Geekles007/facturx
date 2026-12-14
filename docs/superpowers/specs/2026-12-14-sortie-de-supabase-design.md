@@ -110,7 +110,7 @@ D'après le relevé du dépôt (14 décembre 2026) :
 
 ## 9. Tâches de nuit, sauvegardes, journaux
 
-- **Purge** : tâche planifiée de Coolify, chaque nuit à 03:17 (Europe/Paris), `node dist/purger-cli.js` dans le conteneur du serveur (le commentaire de `0001_socle.sql` dit encore `dist/purger.js` : une migration publiée ne se modifie pas, son empreinte est vérifiée). Plus de `pg_cron`, `pg_net`, `vault` ni secret HTTP. Elle supprime les comptes dont le délai de 30 jours est passé (tables, fichiers, utilisateur, sessions) et les PDF orphelins de plus d'un jour.
+- **Purge** : tâche planifiée de Coolify, chaque nuit à 03:17 (Europe/Paris), `node dist/purger-cli.js` dans le conteneur du serveur (note du 14 décembre 2026 : le commentaire de `0001_socle.sql` dit encore `dist/purger.js`, le fichier réel est `dist/purger-cli.js` ; une migration publiée ne se modifie pas, son empreinte est vérifiée). Plus de `pg_cron`, `pg_net`, `vault` ni secret HTTP. Elle supprime les comptes dont le délai de 30 jours est passé (tables, fichiers, utilisateur, sessions) et les PDF orphelins de plus d'un jour.
 - **Sauvegarde** : le script actuel adapté (`pg_dump` de la base entière, copie des deux buckets, chiffrement `age`, dépôt chez Scaleway, 12 semaines). Il tourne en tâche planifiée de Coolify, au plus près de la base, et non plus dans GitHub Actions, qui n'atteindrait pas une base privée. `restaurer.sh` est adapté, et **une restauration complète est essayée avant la bascule**.
 - **Journaux** : ceux du conteneur, sans corps de requête, sans cookie, sans mot de passe ni jeton.
 
@@ -133,6 +133,7 @@ D'après le relevé du dépôt (14 décembre 2026) :
 1. **Construire et tester** le serveur contre une copie des données de production, chargée dans la base locale.
 2. **Répétition générale** sur la base Coolify : import, contrôles du § 13, puis la base est vidée.
 3. **Annonce** aux comptes ouverts, par e-mail, quelques jours avant : une coupure d'une heure au plus **(à valider)**, et une reconnexion à prévoir.
+   *Note du 14 décembre 2026 : l'accord de sous-traitance (D78) impose d'annoncer un nouveau sous-traitant au moins 30 jours avant qu'il prenne effet. L'annonce part donc à J-30 au moins, avant la répétition générale qui charge les données de production chez lui ; `docs/compte.md`, « La bascule ».*
 4. **Jour J** :
    - le site passe en mode « compte en maintenance » : connexion fermée, Studio local intact ;
    - export final de Supabase (`public`, et `auth.users` : id, e-mail, empreinte, confirmation, date) ;

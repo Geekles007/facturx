@@ -5,7 +5,7 @@
 #
 #   docker build -f serveur/sauvegarde.Dockerfile -t facturx-sauvegarde .
 #
-# Coolify la déploie comme application distincte du serveur (docs/compte.md, § 6.7) : le conteneur
+# Coolify la déploie comme application distincte du serveur (docs/compte.md, § 9) : le conteneur
 # reste en veille, et la tâche planifiée y lance `sauvegarde-coolify.sh` à 2 h 23. Il n'écoute sur
 # aucun port.
 #

@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Privacy policy — facturx</title>
-<meta data-compte name="description" content="What facturx does with your data with and without an account: what is received, who hosts it (Supabase, a US company, eu-central-1 region; Brevo), for how long, your rights. Version 2026-11.">
-<meta data-sans-compte name="description" content="What facturx does with your data: what is received, for how long, your rights. Version 2026-11.">
+<meta data-compte name="description" content="What facturx does with your data with and without an account: what is received, who hosts it ([[HÉBERGEUR, PAYS]]; Scaleway, in Paris; Brevo), for how long, your rights. Version [[VERSION]].">
+<meta data-sans-compte name="description" content="What facturx does with your data: what is received, for how long, your rights. Version [[VERSION]].">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <meta property="og:title" content="Privacy policy">
-<meta data-compte property="og:description" content="What facturx does with your data with and without an account: what is received, who hosts it (Supabase, a US company, eu-central-1 region; Brevo), for how long, your rights. Version 2026-11.">
-<meta data-sans-compte property="og:description" content="What facturx does with your data: what is received, for how long, your rights. Version 2026-11.">
+<meta data-compte property="og:description" content="What facturx does with your data with and without an account: what is received, who hosts it ([[HÉBERGEUR, PAYS]]; Scaleway, in Paris; Brevo), for how long, your rights. Version [[VERSION]].">
+<meta data-sans-compte property="og:description" content="What facturx does with your data: what is received, for how long, your rights. Version [[VERSION]].">
 <meta property="og:url" content="https://facturx.ibird.dev/en/confidentialite/">
 <link rel="canonical" href="https://facturx.ibird.dev/en/confidentialite/">
 <link rel="alternate" hreflang="fr" href="https://facturx.ibird.dev/confidentialite/">
@@ -49,7 +49,7 @@
 
 <main id="content" class="legal">
   <div class="wrap">
-    <p class="chip"><span class="dot"></span>Version 2026-11</p>
+    <p class="chip"><span class="dot"></span>Version [[VERSION]]</p>
     <h1>Privacy policy</h1>
     <p data-compte class="lede">What facturx does with your data, depending on whether you use the Studio without an account or with one: what is received, where it is hosted, how long it stays, and what you can demand.</p>
     <p data-sans-compte class="lede">What facturx does with your data: what is received, how long it stays, and what you can demand.</p>
@@ -64,13 +64,13 @@
     <p data-sans-compte>For the site logs (sections 2 and 3), the controller is the publisher of the facturx site, named below.</p>
     <p>Site publisher and controller: <b>Ibird</b>, a private individual, on a non-professional, free-of-charge basis. Contact, including to exercise your rights: <a href="mailto:hello@ibird.dev">hello@ibird.dev</a>.</p>
     <p>Site host: Hetzner Online GmbH, Industriestr. 25, 91710 Gunzenhausen, Germany, +49 9831 505-0.</p>
-    <p>This policy carries version number <b>2026-11</b><span data-compte>, like the <a href="../cgu/">terms of use</a></span>, and applies from 8 November 2026.</p>
+    <p>This policy carries version number <b>[[VERSION]]</b><span data-compte>, like the <a href="../cgu/">terms of use</a></span>, and applies from [[DATE]].</p>
     </section>
 
     <section id="sans-compte">
     <h2 data-compte>2. Without an account, nothing you enter is sent</h2>
     <h2 data-sans-compte>2. Nothing you enter is sent</h2>
-    <p>The<span data-compte> account-less</span> Studio keeps everything in your browser (IndexedDB): your company, your customers, your catalogue, your history and your numbering. The online validator reads your file in your browser. Neither sends what you type or drop to any server, ours or a third party's.<span data-compte> As long as you do not open the sign-in, the Studio does not even load the account code and does not contact Supabase.</span></p>
+    <p>The<span data-compte> account-less</span> Studio keeps everything in your browser (IndexedDB): your company, your customers, your catalogue, your history and your numbering. The online validator reads your file in your browser. Neither sends what you type or drop to any server, ours or a third party's.<span data-compte> As long as you do not open the sign-in, the Studio does not even load the account code and does not contact the Service's server.</span></p>
     <p>One thing does go out, and it carries neither what you entered nor your files. For each PDF produced in the Studio and each file checked in the validator, the page requests an address on our own site, with nothing attached. The server answers with no body, but the request leaves a line in two logs: the statistics log, where the IP address is truncated of its last byte, and the short-lived operating log, which keeps the full address (section 5). No file name, no verdict, no cookie: it is a count, to know whether the tool is used. The full IP address in the operating log is nonetheless personal data, which can identify your connection: that is why that log is short-lived, and the statistics log keeps only a truncated address.</p>
     <p>This data stays with you, so we cannot recover it: if you clear the site's data in your browser, it is gone. Think of the Studio's backup.</p>
     </section>
@@ -104,15 +104,16 @@
     <table class="stack">
     <thead><tr><th scope="col">Provider</th><th scope="col">What it does</th><th scope="col">Company</th><th scope="col">Where</th></tr></thead>
     <tbody>
-    <tr><td data-label="Provider">Supabase</td><td data-label="What it does">Database, authentication, storage of PDFs and files, the Service's functions</td><td data-label="Company">Supabase Pte. Ltd., a Singapore company; support and operations by Supabase Inc., a US company</td><td data-label="Where">eu-central-1 region (Frankfurt, Germany), on AWS infrastructure</td></tr>
+    <tr><td data-label="Provider">[[HÉBERGEUR, PAYS]]</td><td data-label="What it does">Hosting the Service's server and its database: accounts, authentication, company data, invoices</td><td data-label="Company">[[HÉBERGEUR, PAYS]]</td><td data-label="Where">[[HÉBERGEUR, PAYS]], in the European Union</td></tr>
+    <tr><td data-label="Provider">Scaleway</td><td data-label="What it does">Storage of invoice PDFs and of uploaded logos and fonts</td><td data-label="Company">Scaleway SAS, a French company</td><td data-label="Where">fr-par region (Paris, France)</td></tr>
     <tr><td data-label="Provider">Brevo</td><td data-label="What it does">Sending e-mails: address confirmation, forgotten password, reminders</td><td data-label="Company">French company</td><td data-label="Where">Hosted in the European Union</td></tr>
     </tbody>
     </table>
     </div>
-    <p data-compte>Brevo receives your account's e-mail address and, for a reminder, the recipient's address, the subject, the text, the invoice's number, amount due and due date, and the attached PDF. The site itself (pages, Studio, validator) is served by the publisher's server, rented from Hetzner in Falkenstein (Germany): it receives no account data, only page requests and their log.</p>
+    <p data-compte>Brevo receives your account's e-mail address and, for a reminder, the recipient's address, the subject, the text, the invoice's number, amount due and due date, and the attached PDF. The site's pages (pages, Studio, validator) are served by the publisher's server, rented from Hetzner in Falkenstein (Germany); the account's requests go to the Service's server, described above.</p>
     <p data-sans-compte>The site (pages, Studio, validator) is served by the publisher's server, rented from Hetzner in Falkenstein (Germany): it receives only page requests and their log (sections 2 and 5).</p>
-    <p data-compte><b>Transfers outside the European Union.</b> Your data is hosted in Frankfurt. Supabase may nevertheless access it from Singapore, where the Supabase company we contract with is based, and from the United States, where Supabase Inc. provides support and operations, when those tasks require it. These transfers are governed by the European Commission's standard contractual clauses (Decision 2021/914), which Supabase's data processing addendum incorporates. Nor does hosting in Europe change the provider's nationality: Supabase Inc. remains subject to US law. We therefore cannot promise that your data escapes every request from a US authority addressed to that provider. If that is an obstacle for you, use the Studio without an account: nothing you enter or drop then leaves your browser.</p>
-    <p data-compte><b>No end-to-end encryption.</b> Your data is encrypted at rest by the host, but it remains readable by the Service: the server reads your invoice to issue it, number it, work out what is still to be paid and send a reminder. That is the trade-off of having an account, and the choice is yours.</p>
+    <p data-compte><b>Data hosted in the European Union.</b> The Service's server and its database are at [[HÉBERGEUR, PAYS]]; your PDFs, logos and fonts at Scaleway, in Paris. Brevo, which sends the e-mails, is hosted in the European Union.</p>
+    <p data-compte><b>No end-to-end encryption.</b> Your data remains readable by the Service: the server reads your invoice to issue it, number it, work out what is still to be paid and send a reminder. That is the trade-off of having an account, and the choice is yours.</p>
     </section>
 
     <section id="conservation">
@@ -123,9 +124,9 @@
     <tbody>
     <tr data-compte><td data-label="Situation">Your account exists</td><td data-label="Duration">Your data is kept as long as the account exists. An issued invoice is neither edited nor deleted in the meantime.</td></tr>
     <tr data-compte><td data-label="Situation">You request deletion of the account</td><td data-label="Duration">30 days of grace, which you can cancel. During that time the Service issues nothing and sends no reminders: it offers only the export, the cancellation and signing out.</td></tr>
-    <tr data-compte><td data-label="Situation">The 30 days have passed</td><td data-label="Duration">Everything is erased at the first nightly run after that, in this order: your PDFs and files; your sign-in identity; the company's data (invoices, customers, catalogue, payments, reminders); finally the traces the authentication server keeps of your sign-up and sign-ins (email address, identifier, and for some events IP address). Only the host's technical logs remain (requests to the API and the authentication server, which may contain your IP address and email address), and they expire on their own after one day.</td></tr>
+    <tr data-compte><td data-label="Situation">The 30 days have passed</td><td data-label="Duration">Everything is erased at the first nightly run after that, in this order: the company's data (invoices, customers, catalogue, payments, reminders); your sign-in identity, with the traces the server keeps of your sign-ins (sessions, which record the IP address and browser); finally your PDFs and files. Only the Service's server technical logs remain, which record its errors without the content of requests and are erased at each update of the server.</td></tr>
     <tr data-compte><td data-label="Situation">An invoice issuance is interrupted and leaves a PDF without an invoice</td><td data-label="Duration">The PDF is erased after at least one day, at the next nightly run.</td></tr>
-    <tr data-compte><td data-label="Situation">Backups</td><td data-label="Duration">None at present: the Service makes no backup copy of your data, which is held only at Supabase. To keep a copy, export it regularly (“Export my data”, in the account menu).</td></tr>
+    <tr data-compte><td data-label="Situation">Backups</td><td data-label="Duration">None at present: the Service makes no backup copy of your data, which is held only by the providers in section 4. To keep a copy, export it regularly (“Export my data”, in the account menu).</td></tr>
     <tr><td data-label="Situation">Site logs</td><td data-label="Duration">The log used for statistics never holds a full address. A separate, short-lived operating log is used for diagnosis and keeps full addresses. Periods: 13 months for the statistics log, whose older lines are erased every night; the operating log is erased at each update of the site.</td></tr>
     </tbody>
     </table>
@@ -145,12 +146,12 @@
     <ul>
     <li>Every table in the database is protected by access rules that deny by default: one account can neither read nor write another's data.</li>
     <li>Issuing an invoice and sending a reminder are done only by server functions. The browser has no write access to an issued invoice.</li>
-    <li>Your PDFs, your logos and your fonts sit in private storage. They open only through a signed link, valid for 60 seconds.</li>
-    <li>The database's service key exists only in the server functions' secrets; it is never sent to the browser.</li>
+    <li>Your PDFs, your logos and your fonts sit in private storage. A PDF opens only through a signed link, valid for 60 seconds; a logo or a font is read only through the server.</li>
+    <li>The credentials for the database and the storage exist only in the server's configuration; they are never sent to the browser.</li>
     <li>The Service does not, at present, make backup copies of the data: export yours regularly (“Export my data”).</li>
-    <li>Your sign-in session is kept in your browser's storage, so that you stay signed in. So that nothing you type is lost, the open draft is also copied into the browser.</li>
+    <li>Your sign-in session is kept in a cookie that the pages' scripts cannot read, so that you stay signed in; a second cookie, with no secret, only tells the Studio that you are signed in. So that nothing you type is lost, the open draft is also copied into the browser.</li>
     </ul>
-    <p>The database schema, its access rules and the Service's functions are published in the <a href="https://github.com/Geekles007/facturx/tree/main/supabase">project repository</a>: you can read them.</p>
+    <p>The database schema, its access rules and the code of the Service's server are published in the <a href="https://github.com/Geekles007/facturx/tree/main/serveur">project repository</a>: you can read them.</p>
     </section>
 
     <section id="mesure">

@@ -228,7 +228,7 @@ fi
 envoyer() { # <dossier> <bucket> <type MIME>
   [[ -d "$1" ]] || return 0
   rclone copy "$1" "cible:$2" --header-upload "Content-Type: $3" --quiet ||
-    echec "bucket $2 : envoi impossible. La base est restaurée : relancer avec --buckets-seuls après avoir vidé les buckets (docs/compte.md, 6.8)."
+    echec "bucket $2 : envoi impossible. La base est restaurée : relancer avec --buckets-seuls après avoir vidé les buckets (docs/compte.md, 10)."
 }
 if [[ -z "$base_seule" ]]; then
   echo 'restauration : buckets'

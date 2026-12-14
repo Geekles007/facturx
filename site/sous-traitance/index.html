@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Accord de sous-traitance des données — facturx</title>
-<meta name="description" content="Accord de sous-traitance (article 28 du RGPD) entre l'utilisateur d'un compte facturx, responsable du traitement, et facturx, son sous-traitant : sous-traitants ultérieurs, sécurité, fin de contrat. Version 2026-11.">
+<meta name="description" content="Accord de sous-traitance (article 28 du RGPD) entre l'utilisateur d'un compte facturx, responsable du traitement, et facturx, son sous-traitant : sous-traitants ultérieurs, sécurité, fin de contrat. Version [[VERSION]].">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <meta property="og:title" content="Accord de sous-traitance">
-<meta property="og:description" content="Accord de sous-traitance (article 28 du RGPD) entre l'utilisateur d'un compte facturx, responsable du traitement, et facturx, son sous-traitant : sous-traitants ultérieurs, sécurité, fin de contrat. Version 2026-11.">
+<meta property="og:description" content="Accord de sous-traitance (article 28 du RGPD) entre l'utilisateur d'un compte facturx, responsable du traitement, et facturx, son sous-traitant : sous-traitants ultérieurs, sécurité, fin de contrat. Version [[VERSION]].">
 <meta property="og:url" content="https://facturx.ibird.dev/sous-traitance/">
 <link rel="canonical" href="https://facturx.ibird.dev/sous-traitance/">
 <link rel="alternate" hreflang="fr" href="https://facturx.ibird.dev/sous-traitance/">
@@ -47,7 +47,7 @@
 
 <main id="contenu" class="legal">
   <div class="wrap">
-    <p class="chip"><span class="dot"></span>Version 2026-11</p>
+    <p class="chip"><span class="dot"></span>Version [[VERSION]]</p>
     <h1>Accord de sous-traitance</h1>
     <p class="lede">Quand vous utilisez le Service avec un compte, vous y mettez des données personnelles de vos clients. Cet accord fixe, comme l'exige l'article 28 du RGPD, ce que facturx peut en faire. Il fait partie des conditions générales d'utilisation&nbsp;: les accepter, c'est l'accepter.</p>
     <nav class="legal-nav" aria-label="Textes juridiques">
@@ -63,7 +63,7 @@
     <li>Pour les données de votre compte et de votre entreprise (adresse e-mail, acceptation des CGU, profil de votre entreprise et coordonnées de paiement, journaux du site), facturx est lui-même responsable du traitement&nbsp;: voir la <a href="../confidentialite/">politique de confidentialité</a>.</li>
     </ul>
     <p>facturx est édité par <b>Ibird</b>, particulier, à titre non professionnel et gratuit. Contact&nbsp;: <a href="mailto:hello@ibird.dev">hello@ibird.dev</a>.</p>
-    <p>Cet accord porte le numéro de version <b>2026-11</b>, comme les <a href="../cgu/">conditions générales d'utilisation</a> dont il fait partie, et s'applique depuis le 8&nbsp;novembre&nbsp;2026.</p>
+    <p>Cet accord porte le numéro de version <b>[[VERSION]]</b>, comme les <a href="../cgu/">conditions générales d'utilisation</a> dont il fait partie, et s'applique depuis le [[DATE]].</p>
     </section>
 
     <section id="objet">
@@ -98,11 +98,11 @@
     <ul>
     <li>Des règles d'accès sur chaque table, qui refusent par défaut&nbsp;: un compte ne lit ni n'écrit les données d'un autre.</li>
     <li>Des écritures qui engagent juridiquement (émission, relance) faites uniquement par des fonctions du serveur&nbsp;; aucune facture émise ne peut être modifiée ni supprimée depuis le navigateur.</li>
-    <li>Des espaces de stockage privés, ouverts par des liens signés valables 60 secondes.</li>
-    <li>Une clé de service qui reste dans les secrets des fonctions du serveur.</li>
-    <li>Un chiffrement au repos par l'hébergeur. Les données restent lisibles par le Service, qui en a besoin pour émettre, numéroter, calculer ce qu'il reste à payer et relancer&nbsp;: ce n'est pas un chiffrement de bout en bout.</li>
+    <li>Des espaces de stockage privés&nbsp;: les PDF s'ouvrent par des liens signés valables 60 secondes, les logos et les polices par le serveur seul.</li>
+    <li>Des accès à la base et au stockage qui restent dans la configuration du serveur.</li>
+    <li>Des données lisibles par le Service, qui en a besoin pour émettre, numéroter, calculer ce qu'il reste à payer et relancer&nbsp;: ce n'est pas un chiffrement de bout en bout.</li>
     </ul>
-    <p>Le Service ne fait pas, à ce jour, de copie de sauvegarde des données&nbsp;: elles ne sont que chez l'hébergeur. L'export («&nbsp;Exporter mes données&nbsp;») est le moyen d'en garder une copie.</p>
+    <p>Le Service ne fait pas, à ce jour, de copie de sauvegarde des données&nbsp;: elles ne sont que chez les sous-traitants ultérieurs de l'article 7. L'export («&nbsp;Exporter mes données&nbsp;») est le moyen d'en garder une copie.</p>
     </section>
 
     <section id="sous-traitants">
@@ -112,12 +112,13 @@
     <table class="stack">
     <thead><tr><th scope="col">Sous-traitant</th><th scope="col">Traitement confié</th><th scope="col">Société</th><th scope="col">Où</th></tr></thead>
     <tbody>
-    <tr><td data-label="Sous-traitant">Supabase</td><td data-label="Traitement confié">Base de données, authentification, stockage des PDF et des fichiers, fonctions du Service</td><td data-label="Société">Supabase Pte. Ltd., société singapourienne&nbsp;; support et exploitation par Supabase Inc., société américaine</td><td data-label="Où">Région eu-central-1 (Francfort, Allemagne), sur l'infrastructure d'AWS</td></tr>
+    <tr><td data-label="Sous-traitant">[[HÉBERGEUR, PAYS]]</td><td data-label="Traitement confié">Hébergement du serveur du Service et de sa base de données</td><td data-label="Société">[[HÉBERGEUR, PAYS]]</td><td data-label="Où">[[HÉBERGEUR, PAYS]], dans l'Union européenne</td></tr>
+    <tr><td data-label="Sous-traitant">Scaleway</td><td data-label="Traitement confié">Stockage des PDF des factures, des logos et des polices déposés</td><td data-label="Société">Scaleway SAS, société française</td><td data-label="Où">Région fr-par (Paris, France)</td></tr>
     <tr><td data-label="Sous-traitant">Brevo</td><td data-label="Traitement confié">Envoi des e-mails d'authentification et des relances</td><td data-label="Société">Société française</td><td data-label="Où">Hébergement dans l'Union européenne</td></tr>
     </tbody>
     </table>
     </div>
-    <p><b>Des transferts hors de l'Union européenne.</b> Vos données sont hébergées à Francfort. Supabase peut toutefois y accéder depuis Singapour, où se trouve la société de Supabase avec laquelle nous contractons, et depuis les États-Unis, où Supabase Inc. assure le support et l'exploitation, quand ces tâches l'exigent. Ces transferts sont encadrés par les clauses contractuelles types de la Commission européenne (décision 2021/914), que reprend l'accord de traitement des données de Supabase. Supabase Inc. reste par ailleurs soumise au droit des États-Unis&nbsp;: nous ne pouvons pas vous promettre que les données de vos clients échappent à toute demande d'une autorité américaine adressée à ce prestataire. Si cela vous pose problème, n'utilisez pas le Service avec un compte pour les données de vos clients&nbsp;: le Studio sans compte ne transmet rien de ce que vous saisissez.</p>
+    <p><b>Des données hébergées dans l'Union européenne.</b> Le serveur du Service et sa base de données sont chez [[HÉBERGEUR, PAYS]]&nbsp;; les PDF, les logos et les polices chez Scaleway, à Paris. Brevo, qui envoie les e-mails, est hébergé dans l'Union européenne.</p>
     <p>Nous lions chaque sous-traitant ultérieur par un contrat qui lui impose les obligations de protection du présent accord, et nous restons responsables envers vous s'il y manque (article 28, paragraphe 4 du RGPD). Tout ajout ou remplacement d'un sous-traitant ultérieur vous est annoncé par e-mail, à l'adresse de votre compte, au moins 30 jours avant de prendre effet, et publié sur cette page sous un nouveau numéro de version. Si vous vous y opposez, écrivez-nous dans ce délai&nbsp;; si nous ne pouvons pas renoncer au changement, vous pouvez mettre fin à cet accord en exportant vos données et en supprimant votre compte.</p>
     </section>
 
@@ -137,15 +138,15 @@
     <ol>
     <li>Avant de supprimer votre compte, exportez vos données&nbsp;: «&nbsp;Exporter mes données&nbsp;» vous remet une archive zip, avec un fichier JSON portable et tous vos PDF.</li>
     <li>À votre demande de suppression, un délai de grâce de 30 jours commence. Le Service n'émet plus rien et n'envoie plus de relance&nbsp;; il ne propose que l'export, l'annulation de la suppression et la déconnexion.</li>
-    <li>Après 30 jours, à la première passe de nuit qui suit, nous effaçons tout, dans cet ordre&nbsp;: les PDF et les fichiers, votre identifiant de connexion, les données de votre entreprise (factures, clients, catalogue, paiements, relances), puis les traces de vos connexions que garde le serveur d'authentification.</li>
+    <li>Après 30 jours, à la première passe de nuit qui suit, nous effaçons tout, dans cet ordre&nbsp;: les données de votre entreprise (factures, clients, catalogue, paiements, relances), votre identifiant de connexion avec les traces de vos connexions que garde le serveur, puis les PDF et les fichiers.</li>
     </ol>
-    <p>Les journaux techniques de l'hébergeur ne sont pas réécrits par cet effacement&nbsp;: ils s'effacent d'eux-mêmes au bout d'un jour (voir la <a href="../confidentialite/#conservation">politique de confidentialité</a>).</p>
+    <p>Les journaux techniques du serveur du Service ne sont pas réécrits par cet effacement&nbsp;: ils sont effacés à chaque mise à jour du serveur (voir la <a href="../confidentialite/#conservation">politique de confidentialité</a>).</p>
     <p>La loi impose de conserver vos factures pendant dix ans. Cette obligation est la vôtre, pas celle de facturx&nbsp;: l'export est le moyen de les garder.</p>
     </section>
 
     <section id="preuves">
     <h2>11. Preuves et audits</h2>
-    <p>Pour que vous puissiez vérifier que nous respectons cet accord, nous mettons à votre disposition ce texte, la politique de confidentialité et le code du Service, publié dans le <a href="https://github.com/Geekles007/facturx/tree/main/supabase">dépôt du projet</a> (schéma, règles d'accès, fonctions d'émission et de relance). Nous contribuons aux audits que vous demandez, ou que demande un auditeur que vous mandatez, dans des conditions convenues à l'avance.</p>
+    <p>Pour que vous puissiez vérifier que nous respectons cet accord, nous mettons à votre disposition ce texte, la politique de confidentialité et le code du Service, publié dans le <a href="https://github.com/Geekles007/facturx/tree/main/serveur">dépôt du projet</a> (schéma, règles d'accès, code d'émission et de relance). Nous contribuons aux audits que vous demandez, ou que demande un auditeur que vous mandatez, dans des conditions convenues à l'avance.</p>
     </section>
 
     <section id="obligations">

@@ -11,7 +11,7 @@
 --
 -- Les mots de passe ne sont jamais écrits ici. En production, `\password` de psql les demande sans
 -- les afficher et n'envoie au serveur que leur empreinte SCRAM : ni la ligne de commande, ni les
--- journaux, ni `pg_stat_activity` ne les voient (docs/compte.md, § 6.1). En local, la pile et les
+-- journaux, ni `pg_stat_activity` ne les voient (docs/compte.md, § 3). En local, la pile et les
 -- tests passent le mot de passe `facturx`, sans valeur ailleurs, par les variables psql
 -- `mot_de_passe_proprietaire` et `mot_de_passe_serveur` ; une variable absente laisse le mot de passe
 -- du rôle tel qu'il est.

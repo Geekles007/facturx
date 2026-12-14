@@ -44,7 +44,7 @@ jobs:
         env:
           VERAPDF: '1'
 
-      # Le fichier que Coolify déploie (docs/compte.md, § 6.3) : l'URL du propriétaire n'entre que
+      # Le fichier que Coolify déploie (docs/compte.md, § 5) : l'URL du propriétaire n'entre que
       # dans le service `migrer`, le serveur attend qu'il ait réussi, aucun port n'est publié, et une
       # variable manquante arrête le déploiement. Valeurs factices : rien ne se connecte.
       - name: Le fichier Compose de Coolify
@@ -70,7 +70,7 @@ jobs:
           fi
           echo "coolify.compose.yml : URL du propriétaire dans migrer seul, aucun port publié"
 
-      # La sauvegarde et la restauration de Coolify (docs/compte.md, § 6.7 et 6.8), dans leur image : base
+      # La sauvegarde et la restauration de Coolify (docs/compte.md, § 9 et 10), dans leur image : base
       # et buckets de la pile, clé age jetable créée pendant l'essai, aucun secret.
       - name: Sauvegarde et restauration (image, rétention, restauration conforme au manifeste)
         run: pnpm sauvegarde:test

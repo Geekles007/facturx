@@ -2,7 +2,7 @@
 # Sauvegarde chiffrée du compte sur Coolify (spec de sortie de Supabase, § 11) : la base Postgres 17 et
 # les deux buckets Scaleway, en une archive chiffrée par `age`, déposée dans un bucket de sauvegarde.
 # Lancée chaque nuit à 2 h 23 par une tâche planifiée de Coolify, dans le conteneur de
-# serveur/sauvegarde.Dockerfile (docs/compte.md, § 6.7). Remplace scripts/sauvegarde.sh, qui sauvegarde
+# serveur/sauvegarde.Dockerfile (docs/compte.md, § 9). Remplace scripts/sauvegarde.sh, qui sauvegarde
 # encore Supabase jusqu'à la bascule.
 #
 #   sauvegarde-coolify.sh                  dépose l'archive chez Scaleway et applique la rétention
@@ -27,7 +27,7 @@
 #    ne descend pas sous 7 jours. Un effacement qui échoue (verrouillage d'objets) est un avertissement :
 #    le dépôt a réussi, la sauvegarde aussi.
 #
-# Variables (Coolify, application de sauvegarde ; les secrets en « secret » ; docs/compte.md § 6.7) :
+# Variables (Coolify, application de sauvegarde ; les secrets en « secret » ; docs/compte.md § 9) :
 #   SAUVEGARDE_DB_URL     URL Postgres du rôle facturx_proprietaire (le même que DATABASE_URL_PROPRIETAIRE)
 #   S3_ENDPOINT, S3_REGION, S3_CLE, S3_SECRET, S3_BUCKET_FACTURES, S3_BUCKET_FICHIERS
 #                         ceux du serveur (de préférence une clé en lecture seule de ces deux buckets)

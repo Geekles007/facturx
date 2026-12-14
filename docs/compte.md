@@ -1,84 +1,57 @@
 # Le compte en production
 
-> **Jusqu'à la bascule.** Les sections 1 à 5 décrivent la production actuelle, sur Supabase : elle tourne ainsi jusqu'à la bascule (tâche 18 de `docs/superpowers/plans/2026-12-14-sortie-de-supabase.md`). L'installation qui la remplace (Postgres et le serveur `serveur/` sur Coolify, fichiers chez Scaleway) est décrite à la section 6, « Coolify ».
+Le guide d'exploitation du compte du Studio : installer, vérifier, déployer, sauvegarder et restaurer le serveur `serveur/` et sa base sur Coolify, et la bascule qui y a amené les comptes (12).
 
-Le guide d'exploitation du compte (spec `docs/superpowers/specs/2026-11-03-comptes-et-suivi-design.md`) : mettre en service le projet Supabase, les e-mails et les sauvegardes, confirmer la mesure D74 sur le projet déployé, déployer chaque nouvelle version, restaurer une sauvegarde.
+Depuis la bascule du [[DATE]] (D79, spec `docs/superpowers/specs/2026-12-14-sortie-de-supabase-design.md`), le compte tourne sur :
 
-Les services : **Supabase** (projet en `eu-central-1`, Francfort, plan Free : 1.2 et D75), **Brevo** (e-mails de l'authentification par SMTP, relances par API), **Scaleway Object Storage** (`fr-par`, les sauvegardes chiffrées : reportées, D77), **GitHub Actions** (deux workflows : [`compte-deploy.yml`](../.github/workflows/compte-deploy.yml), à la main ; [`sauvegarde.yml`](../.github/workflows/sauvegarde.yml), chaque nuit une fois en service), **Coolify** (le site, comme aujourd'hui).
+- **Coolify**, chez [[HÉBERGEUR, PAYS]], dans l'UE : une base **Postgres 17** (3), jamais exposée sur Internet, et l'application **`serveur`** (Node 22, Hono, Better Auth ; 5), que le proxy de Coolify (Traefik) sert sous `https://facturx.ibird.dev/serveur/`, sur l'origine du site. Le site lui-même est une autre application du même Coolify (`site/README.md`) ;
+- **Scaleway Object Storage** (`fr-par`, Paris) : les buckets privés `facturx-factures` et `facturx-fichiers` (4), et celui des sauvegardes (9) ;
+- **Brevo** : les e-mails du compte et les relances (2).
 
-Conventions de ce guide : `<ref>` est l'identifiant du projet Supabase (20 lettres minuscules, dans l'adresse du tableau de bord : `supabase.com/dashboard/project/<ref>`) ; le site est `https://facturx.ibird.dev` ; le domaine d'envoi des e-mails est `ibird.dev` (1.3). Les commandes se lancent depuis la racine du dépôt.
+*Historique.* Du 8 novembre 2026 à la bascule, le compte tournait sur un projet Supabase (D75). Ce guide le décrivait alors : sa version d'avant la bascule se lit dans l'historique du dépôt (commit `f1725be`). La section 12 et l'annexe sont datées : elles disent ce qui a été fait, et comment.
 
-**Le dépôt est public, et les journaux de ses Actions aussi.** Aucun secret ne s'écrit dans un fichier du dépôt, une issue, une commande partagée ou un journal. Les valeurs secrètes vont dans un gestionnaire de mots de passe, puis dans Supabase ou dans les secrets GitHub.
+Conventions : le site est `https://facturx.ibird.dev` ; le domaine d'envoi des e-mails est `ibird.dev` (2) ; `<hote-db>` est l'adresse interne de la base (3). Les commandes se lancent depuis la racine du dépôt, sauf celles qui disent se lancer dans un terminal de Coolify.
+
+**Le dépôt est public, et les journaux de ses Actions aussi.** Aucun secret ne s'écrit dans un fichier du dépôt, une issue, une commande partagée ou un journal. Les mots de passe des rôles, le secret des sessions et les clés vont du gestionnaire de mots de passe aux variables de Coolify (cases *Is Secret* / cadenas), ou à une commande par `read -rs` : jamais en argument visible, jamais dans un `echo`. Le workflow `serveur.yml` n'en emploie aucun : il ne connaît que les mots de passe de la pile locale.
 
 ## Les secrets et réglages, en un coup d'œil
 
-**Secrets des Edge Functions** (`supabase secrets set`, section 1.5). Les noms sont ceux que lit le code (`supabase/functions/_shared/erreurs.ts`, `relancer/brevo.ts`, `relancer/message.ts`, `purger/secret.ts`) ; `supabase/functions/.env.example` en donne les valeurs locales.
-
-| Nom | Valeur en production | Sans lui |
+| Où | Quoi | Section |
 |---|---|---|
-| `FACTURX_ORIGINES` | `https://facturx.ibird.dev` : l'origine du site, sans barre finale (plusieurs, séparées par des virgules) | aucune origine admise : le navigateur bloque tout appel du Studio (CORS) |
-| `BREVO_API_KEY` | la clé de l'API Brevo (`xkeysib-…`) ; **jamais `simule`**, refusé sur un projet hébergé | `relancer` échoue (500) ; une clé que Brevo refuse, ou son blocage des adresses IP, donne un refus 401 de Brevo à chaque relance (1.3, 9) |
-| `RELANCES_EXPEDITEUR` | `relances@ibird.dev`, sur le domaine authentifié chez Brevo | `relancer` échoue (500) |
-| `PURGE_SECRET` | 64 caractères aléatoires (`openssl rand -hex 32`), **la même valeur** que `purger_secret` dans le Vault | `purger` refuse tout (401) ; un secret de moins de 32 caractères, ou celui de `.env.example`, aussi |
-| `FACTURX_TESTS` | **absent** : il laisserait un en-tête fixer « aujourd'hui » (la fonction l'ignore déjà sur `*.supabase.co`) | — |
+| Base Postgres (terminal de Coolify) | les rôles `facturx_proprietaire` et `facturx_serveur`, leurs mots de passe posés par `\password` | 3 |
+| Application `serveur`, service `migrer` | `DATABASE_URL_PROPRIETAIRE` | 5 |
+| Application `serveur`, service `serveur` | `DATABASE_URL`, `FACTURX_ORIGINE`, `FACTURX_SECRET_AUTH`, `S3_*`, `BREVO_API_KEY`, `COMPTE_EXPEDITEUR`, `RELANCES_EXPEDITEUR` ; jamais `FACTURX_TESTS` | 5 |
+| Application `serveur`, tâche planifiée | `purge`, `node dist/purger-cli.js`, `17 3 * * *` | 5 |
+| Application de sauvegarde | `SAUVEGARDE_DB_URL`, `S3_*`, `SAUVEGARDE_S3_*`, `AGE_RECIPIENT` ; tâche `sauvegarde`, non planifiée tant que D77 tient | 9 |
+| Application du site (variables de construction) | `FACTURX_COMPTE=1`, `FACTURX_S3_PUBLIC` | 7 |
+| Scaleway | la clé `facturx-serveur` (deux buckets) et celle des sauvegardes ; le CORS de `facturx-factures` | 4, 9 |
+| Brevo | la clé d'API ; le suivi des clics désactivé | 2 |
+| Hors de tout serveur | la clé privée age, dans le gestionnaire de mots de passe et en copie hors ligne | 9 |
 
-`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` et `SUPABASE_DB_URL` sont fournis par Supabase à chaque fonction : ne pas les poser.
+Aucun secret GitHub n'est nécessaire au compte : Coolify construit les images depuis le dépôt public.
 
-**Secrets du Vault** (la purge de nuit, migration `20261104000600_purge.sql`, section 1.8) : `purger_url` (`https://<ref>.supabase.co/functions/v1/purger`) et `purger_secret` (la valeur de `PURGE_SECRET`).
+## 1. Les outils de la machine
 
-**Authentification** (tableau de bord, section 1.4) : SMTP `smtp-relay.brevo.com:587` ; Site URL `https://facturx.ibird.dev/studio/` ; Redirect URLs `https://facturx.ibird.dev/studio/` et `https://facturx.ibird.dev/en/studio/` (le Studio y renvoie, `site-src/studio/compte/index.ts`) ; e-mail confirmé obligatoire ; les modèles d'e-mails ne se règlent pas ici : ils viennent du dépôt (`supabase/templates/`) et du workflow (1.4, 5).
-
-**Secrets GitHub** (Settings → Secrets and variables → Actions) :
-
-| Workflow | Secrets |
-|---|---|
-| `compte-deploy.yml` | `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `SUPABASE_PROJECT_REF` ; `SUPABASE_SERVICE_ROLE_KEY` facultatif (sinon lue par le CLI) |
-| `sauvegarde.yml` | `SAUVEGARDE_DB_URL`, `SUPABASE_S3_ENDPOINT`, `SUPABASE_S3_REGION`, `SUPABASE_S3_ACCESS_KEY_ID`, `SUPABASE_S3_SECRET_ACCESS_KEY`, `SCALEWAY_S3_BUCKET`, `SCALEWAY_S3_ACCESS_KEY_ID`, `SCALEWAY_S3_SECRET_ACCESS_KEY`, `AGE_RECIPIENT` ; et la **variable** `SAUVEGARDE_ACTIVE` = `true`, qui met le workflow en service (1.12) |
-
-**Le site** (Coolify, variables de construction), jusqu'à la bascule : `FACTURX_SUPABASE_URL` (`https://<ref>.supabase.co`) et `FACTURX_SUPABASE_KEY` (la clé **publique** ; une clé de service arrête la construction). Elles n'ont plus d'effet sur une image construite depuis la branche de la bascule, qui lit `FACTURX_COMPTE` et `FACTURX_S3_PUBLIC` (section 6.5).
-
-## 1. Mise en service, une fois, dans l'ordre
-
-Chaque étape dit ce qu'on doit voir. Si ce n'est pas ce qu'on voit, s'arrêter là : les étapes suivantes en dépendent.
-
-### 1.1 Les outils de la machine
-
-- **CLI Supabase 3.0.0**, la version avec laquelle `config.toml` et les workflows ont été écrits (`supabase --version` doit répondre `3.0.0`). Sur la machine de développement, il a été installé hors Homebrew : `brew install supabase/tap/supabase` échouait (Command Line Tools trop anciens), l'archive `supabase_3.0.0_darwin_arm64.tar.gz` des releases du dépôt `supabase/cli` a été vérifiée contre l'empreinte de la formule puis copiée dans `/opt/homebrew/bin/supabase`. `brew upgrade` ne la met donc pas à jour.
-- **age** et **AWS CLI** (les sauvegardes) : `brew install age awscli`. **Deno** (la confirmation de D74), **psql** (`postgresql@18`) et **jq** sont déjà sur la machine de développement.
-- **Docker**, pour la pile locale (la restauration d'essai).
+- **Docker**, pour la pile locale (`docker compose up -d --wait` : Postgres 17 et pgTAP, MinIO, Mailpit) et les essais de sauvegarde (`pnpm sauvegarde:test`).
+- **age** (`brew install age`), pour la paire de clés des sauvegardes (9) ; **rclone** ou l'**AWS CLI** pour lire un bucket de Scaleway depuis la machine ; **psql** et **jq**.
 - **gh**, connecté au dépôt (`gh auth status`).
 
-### 1.2 Le projet Supabase
+Le reste se fait dans les terminaux de Coolify (la base, le conteneur `serveur`, l'application de sauvegarde), où les outils sont dans les images.
 
-1. Le projet est `facturx`, dans une organisation au **plan Free** (D75), région **Central EU (Frankfurt)** (`eu-central-1`). Son mot de passe de base est dans le gestionnaire de mots de passe ; s'il manque, en générer un autre dans les réglages de la base du tableau de bord. Noter `<ref>`. Un projet neuf se crée de même (*New project*) ; le palier gratuit n'admet que deux projets actifs par compte.
-2. *Project Settings → Infrastructure* : la version de Postgres doit être **17** (celle de `config.toml`, `major_version = 17`, et de `PG_MAJEURE` dans `sauvegarde.yml`). Si le projet est créé dans une autre version majeure, changer les deux avant d'aller plus loin.
-3. Un jeton d'accès personnel : *Account → Access Tokens → Generate new token*, nommé `facturx-deploiement`. Il ouvre **tous** les projets du compte : il ne va que dans le secret GitHub `SUPABASE_ACCESS_TOKEN` et le gestionnaire de mots de passe.
-4. Sur la machine : `supabase login` (navigateur), puis `supabase link --project-ref <ref>` (le CLI demande le mot de passe de la base, ou le lit dans `SUPABASE_DB_PASSWORD`). Le CLI confirme le lien, que `supabase/.temp/` (non versionné) garde. Puis `supabase migration list --remote` : la colonne *Remote* ne doit montrer que des migrations du dépôt, ou aucune, sans quoi `db push --remote` refusera. Un projet qui porte le schéma d'une autre application se vide d'abord : ses tables, son historique de migrations (`supabase_migrations.schema_migrations`) et ses fonctions.
+## 2. Brevo et le domaine d'envoi
 
-**Ce que le plan Free impose** (D75 ; supabase.com/pricing, lu le 8 novembre 2026) :
+Brevo envoie les e-mails du compte (confirmation, mot de passe oublié, changement d'adresse) et les relances, les uns et les autres par son API, depuis le serveur (`serveur/src/auth/courriels.ts`, `serveur/src/routes/brevo.ts`). Les deux partent de `ibird.dev`, le domaine de l'éditeur, authentifié par DKIM et DMARC **avant le premier envoi** (spec § 15) : `compte@ibird.dev` pour les e-mails de compte, `relances@ibird.dev` pour les relances.
 
-- **Aucune sauvegarde chez Supabase, ni ailleurs pour l'instant.** La seule prévue est l'archive chiffrée de chaque nuit chez Scaleway (1.12 et section 3), prête mais reportée : les comptes sont ouverts sans elle depuis le 9 novembre 2026 (D77). Une fois en service, un échec se traite le jour même.
-- **La pause.** Un projet Free trop peu actif sur 7 jours est mis en pause, après un courriel d'avertissement au propriétaire. Le Studio ne joint plus alors le serveur, et la purge de nuit ne passe plus. *Resume project*, dans le tableau de bord, le rétablit tel quel, jusqu'à 90 jours après la pause. Ouvrir le tableau de bord, ou quelques requêtes par jour, suffit à l'éviter.
-- **Les quotas** : 500 Mo de base par projet ; pour toute l'organisation, 1 Go de fichiers et 5 Go de trafic sortant par mois. L'usage des autres projets de l'organisation compte aussi, et au-delà, après un courriel et un délai de grâce, Supabase restreint l'organisation entière (base en lecture seule, ou réponses 402). Les suivre dans *Organization → Usage*.
-- **Pas de contrôle des mots de passe divulgués** (HaveIBeenPwned) : il est réservé au plan Pro. L'avertissement *Leaked Password Protection Disabled* du *Security Advisor* est donc attendu.
-- **Les journaux de la plateforme ne durent qu'un jour** (la politique de confidentialité le dit, § 5) : une erreur se lit dans les journaux le jour même.
-- **Passer en Pro**, sans migration ni changement d'adresse : transférer le projet vers une organisation au plan Pro (*Project Settings → General*), ou passer l'organisation en Pro. Reviennent les sauvegardes quotidiennes de Supabase, le contrôle des mots de passe et 7 jours de journaux : reprendre alors la politique de confidentialité (§ 5 et 7) et l'accord de sous-traitance, qui ne parlent que de la copie chez Scaleway.
-
-### 1.3 Brevo et le domaine d'envoi
-
-Brevo envoie les e-mails de l'authentification (inscription, réinitialisation) par SMTP, et les relances par son API. Les deux partent de `ibird.dev`, le domaine de l'éditeur, authentifié par DKIM et DMARC **avant le premier envoi** (spec § 15) : `compte@ibird.dev` pour les e-mails de compte, `relances@ibird.dev` pour les relances.
-
-Ce domaine est aussi celui du courrier de l'éditeur (`hello@ibird.dev`, reçu par le serveur de messagerie de Hetzner) : la réputation des relances et celle de ce courrier n'en font qu'une. Les plafonds de `relancer` (une relance par facture tous les 3 jours, 20 par jour) la protègent. Un sous-domaine réservé aux envois les séparerait, au prix d'adresses d'expédition qui ne reçoivent rien.
+Ce domaine est aussi celui du courrier de l'éditeur (`hello@ibird.dev`, reçu par le serveur de messagerie de Hetzner) : la réputation des relances et celle de ce courrier n'en font qu'une. Les plafonds des relances (une relance par facture tous les 3 jours, 20 par jour) la protègent. Un sous-domaine réservé aux envois les séparerait, au prix d'adresses d'expédition qui ne reçoivent rien.
 
 1. Créer le compte sur brevo.com (palier gratuit : 300 e-mails par jour à l'inscription, à vérifier sur la grille du moment ; le plafond est commun aux e-mails de compte et aux relances).
-2. *Senders, Domains & Dedicated IPs → Domains → Add a domain* : `ibird.dev`. Brevo affiche les enregistrements à poser (étape 1.3 bis) ; les copier **exactement**.
+2. *Senders, Domains & Dedicated IPs → Domains → Add a domain* : `ibird.dev`. Brevo affiche les enregistrements à poser (2.1) ; les copier **exactement**.
 3. Une fois les enregistrements posés et propagés, *Authenticate this domain* : toutes les lignes doivent passer au vert.
 4. Chez Hetzner, créer `compte@ibird.dev` et `relances@ibird.dev` comme redirections vers une boîte lue (`hello@ibird.dev`) : elles reçoivent le code si Brevo veut valider une adresse, et la réponse d'un destinataire dont le logiciel ignorerait le `Reply-To`.
 5. *Senders → Add a sender* : `relances@ibird.dev` (nom : `facturx` ; chaque relance le remplace par « *Nom de l'entreprise* via facturx ») et `compte@ibird.dev` (nom : `facturx`).
-6. *SMTP & API → SMTP* : noter le serveur (`smtp-relay.brevo.com`, port `587`) et l'identifiant SMTP, puis *Generate a new SMTP key* : c'est le mot de passe SMTP de l'étape 1.4.
-7. *SMTP & API → API Keys → Generate a new API key*, nommée `facturx-relances` : c'est `BREVO_API_KEY` (étape 1.5). Une clé d'API commence par `xkeysib-` ; la clé SMTP de l'étape 6 (`xsmtpsib-…`) ne vaut pas pour l'API, qui la refuse (401).
-8. Vérifier, dans les réglages des e-mails transactionnels de Brevo, que **le suivi des clics et des ouvertures est désactivé**. Avec lui, Brevo réécrit chaque lien d'un e-mail pour le compter : le lien de confirmation passerait par un serveur de Brevo, et le service de suivi qui l'ouvre (une messagerie, un antivirus) peut consommer ce lien à usage unique avant vous, si bien que la confirmation échoue. Il ajouterait aussi un pixel d'ouverture à des e-mails qui n'en portent aucun (D76). L'étape 1.10 le vérifie : le lien du bouton doit commencer par l'adresse de Supabase.
-9. *Security → Authorised IPs* : **désactiver le blocage des adresses IP inconnues**. Les fonctions de Supabase n'ont pas d'adresse fixe : avec ce blocage, Brevo refuse chaque appel de `relancer` (401), quelle que soit la clé, et en ajouter une à la liste ne suffit pas, la suivante sera une autre. Le 9 novembre 2026, les e-mails du compte, envoyés par SMTP, passaient, et seules les relances échouaient : le Studio disait « Le service d'envoi a refusé l'e-mail », et le journal de la fonction (*Edge Functions → relancer → Logs*) `{"relancer":"refus de Brevo","statut":401}`.
+6. *SMTP & API → API Keys → Generate a new API key*, nommée `facturx-relances` : c'est `BREVO_API_KEY` (5). Une clé d'API commence par `xkeysib-` ; une clé SMTP (`xsmtpsib-…`) ne vaut pas pour l'API, qui la refuse (401). Le serveur n'emploie pas le SMTP de Brevo.
+7. Vérifier, dans les réglages des e-mails transactionnels de Brevo, que **le suivi des clics et des ouvertures est désactivé**. Avec lui, Brevo réécrit chaque lien d'un e-mail pour le compter : le lien de confirmation passerait par un serveur de Brevo, et le service de suivi qui l'ouvre (une messagerie, un antivirus) peut consommer ce lien à usage unique avant vous, si bien que la confirmation échoue. Il ajouterait aussi un pixel d'ouverture à des e-mails qui n'en portent aucun (D76). Les vérifications (6) le contrôlent : le lien du bouton doit commencer par `https://facturx.ibird.dev/studio/#`.
+8. *Security → Authorised IPs* : le blocage des adresses IP inconnues est **désactivé** depuis le 9 novembre 2026 (l'ancienne installation n'avait pas d'adresse de sortie fixe). Le serveur de Coolify en a une : le blocage peut être réactivé, avec cette seule adresse autorisée, mais un changement de serveur ou d'adresse coupera alors tous les e-mails jusqu'à ce qu'on la mette à jour. Avec le blocage et une adresse absente de la liste, Brevo refuse chaque envoi (401), quelle que soit la clé : le Studio dit « Le service d'envoi a refusé l'e-mail », et le journal du conteneur `serveur` porte le statut 401 de Brevo.
 
    Pour savoir, devant un 401, si c'est la clé ou l'adresse : tester la clé depuis sa machine. La commande la lit sans l'afficher et ne montre que le motif de Brevo (« unrecognised IP address » : le blocage est encore actif ; « Key not found » : la clé n'est pas la bonne) :
 
@@ -86,9 +59,9 @@ Ce domaine est aussi celui du courrier de l'éditeur (`hello@ibird.dev`, reçu p
    read -rs K && curl -s -H "api-key: $K" https://api.brevo.com/v3/account | jq -r '.message // "clé valide"'; unset K
    ```
 
-   La clé se colle à l'invite, **jamais dans la ligne de commande** : elle resterait dans l'historique du shell (`~/.zsh_history`). Si c'est arrivé, la tenir pour exposée : en générer une nouvelle, supprimer l'ancienne chez Brevo, reposer `BREVO_API_KEY` (1.5), puis effacer la ligne de l'historique, le terminal fautif fermé : `LC_ALL=C sed -i '' '/xkeysib-/d' ~/.zsh_history`.
+   La clé se colle à l'invite, **jamais dans la ligne de commande** : elle resterait dans l'historique du shell (`~/.zsh_history`). Si c'est arrivé, la tenir pour exposée : en générer une nouvelle, supprimer l'ancienne chez Brevo, reposer `BREVO_API_KEY` (5), puis effacer la ligne de l'historique, le terminal fautif fermé : `LC_ALL=C sed -i '' '/xkeysib-/d' ~/.zsh_history`.
 
-### 1.3 bis Les enregistrements DNS
+### 2.1 Les enregistrements DNS
 
 Dans la zone `ibird.dev`, chez Hetzner. Les noms s'y écrivent sans le domaine (`@` pour `ibird.dev` lui-même, `brevo1._domainkey`, `_dmarc`), et une cible CNAME complète finit par un point, sans quoi la zone y ajoute `.ibird.dev`. Les valeurs exactes sont celles que Brevo affiche ; le tableau en donne la forme.
 
@@ -109,377 +82,7 @@ dig +short CNAME brevo1._domainkey.ibird.dev  # la cible donnée par Brevo
 dig +short TXT _dmarc.ibird.dev               # "v=DMARC1; p=none; …"
 ```
 
-### 1.4 L'authentification
-
-Dans le tableau de bord du projet. **Ne jamais lancer `supabase config push`** avec ce dépôt : `config.toml` porte les réglages de la pile locale (adresses `localhost`, 2 e-mails par heure, Mailpit), qu'il écrirait sur la production.
-
-1. *Authentication → URL Configuration* :
-   - **Site URL** : `https://facturx.ibird.dev/studio/`
-   - **Redirect URLs** : `https://facturx.ibird.dev/studio/` et `https://facturx.ibird.dev/en/studio/`
-
-   C'est le pendant de `site_url` et `additional_redirect_urls` dans `config.toml`. Le Studio demande le retour sur `/studio/` ou `/en/studio/` de son origine : une adresse absente de la liste renverrait sur la Site URL, dans la mauvaise langue.
-2. *Authentication → Emails → SMTP Settings* → *Enable custom SMTP* :
-   - Sender email : `compte@ibird.dev` (l'adresse ajoutée chez Brevo) ; Sender name : `facturx`
-   - Host : `smtp-relay.brevo.com` ; Port : `587`
-   - Username : l'identifiant SMTP de Brevo ; Password : la clé SMTP de Brevo (étape 1.3, 6)
-3. *Authentication → Sign In / Providers → Email* : **Confirm email** activé (`emettre`, `importer` et `relancer` refusent un compte non confirmé) ; **Secure email change** activé (`double_confirm_changes = true` en local).
-4. *Authentication → Rate Limits* : la limite d'envoi d'e-mails par heure, que Supabase règle bas par défaut, sous le plafond quotidien de Brevo (300 par jour : 12 par heure tiennent dans la journée).
-5. Les modèles d'e-mails (confirmation, mot de passe oublié, changement d'adresse, lien de connexion, code de vérification) ne se règlent pas ici : ils viennent du dépôt, `supabase/templates/` (écrits par `pnpm emails:construire` à partir de `site-src/courriels/compte.ts`, en français et en anglais), et le workflow de déploiement les pose en production (1.7, étape « Modèles d'e-mails »). **Une modification faite dans *Authentication → Emails → Templates* est écrasée au déploiement suivant**, sans avertissement : pour changer un e-mail, changer le dépôt, puis déployer. Tant que le workflow ne les a pas posés, le tableau de bord montre les gabarits anglais de Supabase. Le modèle d'invitation, dont facturx ne se sert pas, reste celui de Supabase.
-6. *Authentication → Configuration → Audit Logs* : **Write audit logs to the database** peut rester activé. Le serveur d'authentification y écrit (`auth.audit_log_entries`) l'inscription, chaque connexion et la suppression de chaque utilisateur, avec son adresse e-mail et son identifiant ; `auth.admin.deleteUser` ne les efface pas, et la purge de nuit le fait (`purger`, étape 3), à condition que le rôle `postgres` ait le droit d'effacer dans cette table : la vérification est en 1.8. **S'il ne l'a pas**, désactiver ce réglage : sans lui, le journal d'audit ne va plus que dans les journaux de la plateforme (*Logs → Auth*), conservés un jour sur le plan Free (7 sur le plan Pro), ce que la politique de confidentialité (§ 5) dit déjà ; la passe de `purger` resterait sinon en échec (500) chaque nuit.
-
-Ce qu'on doit voir : à l'étape 1.10, l'e-mail de confirmation arrive, de `compte@ibird.dev`, et ses en-têtes disent `spf=pass`, `dkim=pass` et `dmarc=pass` (Gmail : *Afficher l'original*).
-
-### 1.5 Les secrets des fonctions
-
-Dans un fichier **hors du dépôt**, lisible par vous seul, écrit avec un éditeur (pas par `echo` ni par un `cat <<EOF` : l'historique du shell garderait les valeurs), puis effacé :
-
-```sh
-openssl rand -hex 32 | pbcopy   # PURGE_SECRET, dans le presse-papiers : le coller d'abord dans le gestionnaire de mots de passe
-umask 077 && nano ~/facturx-fonctions.env
-```
-
-Le fichier, quatre lignes :
-
-```sh
-FACTURX_ORIGINES=https://facturx.ibird.dev
-BREVO_API_KEY=<la clé API de Brevo>
-RELANCES_EXPEDITEUR=relances@ibird.dev
-PURGE_SECRET=<la valeur tirée ci-dessus>
-```
-
-Puis :
-
-```sh
-supabase secrets set --env-file ~/facturx-fonctions.env
-rm ~/facturx-fonctions.env
-supabase secrets list
-```
-
-Ce qu'on doit voir : `supabase secrets list` donne les quatre noms (avec une empreinte, jamais la valeur), plus ceux que Supabase fournit (`SUPABASE_URL`…), et **pas** `FACTURX_TESTS`. S'il y est : `supabase secrets unset FACTURX_TESTS`. Le workflow de déploiement fait le même contrôle et s'arrête avant d'écrire quoi que ce soit.
-
-### 1.6 Les secrets du déploiement
-
-Les deux workflows ne se lancent que depuis la branche par défaut (`main`) : GitHub n'offre `workflow_dispatch` et ne planifie un workflow que s'il y est. Ils ne tournent pas dans une copie du dépôt (`if: github.repository == 'Geekles007/facturx'`), et le déploiement refuse en plus toute autre branche que `main` (`github.ref == 'refs/heads/main'`) : lancé depuis une autre, son job est sauté, sans rien déployer. Ses secrets ne sont donnés qu'aux étapes qui parlent au projet (lier, vérifier les secrets, migrer, déployer, déposer les polices, poser les modèles d'e-mails, contrôler), jamais à l'installation des dépendances ni aux constructions.
-
-```sh
-gh secret set SUPABASE_ACCESS_TOKEN     # le jeton de 1.2 ; gh le demande sans l'afficher
-gh secret set SUPABASE_DB_PASSWORD      # le mot de passe de la base
-gh secret set SUPABASE_PROJECT_REF      # <ref>
-```
-
-`SUPABASE_SERVICE_ROLE_KEY` est facultatif : sans lui, le workflow lit la clé de service par `supabase projects api-keys` et la masque avant tout usage. Le poser seulement si cette lecture échoue (le journal le dit : « clé de service introuvable »).
-
-### 1.7 Le premier déploiement
-
-*Actions → Déploiement du compte → Run workflow* (branche `main`), ou `gh workflow run compte-deploy.yml --ref main` puis `gh run watch`. Il rejoue la suite de la section 2 et s'arrête à la première étape en échec.
-
-Ce qu'on doit voir, étape par étape :
-
-- **Secrets des fonctions** : rien, sinon le nom du secret absent ;
-- **Migrations** : les huit migrations `20261104000100` à `20261104000900` appliquées (il n'y a pas de `000500`) ;
-- **Edge Functions** : `Fonctions : emettre importer relancer supprimer-compte purger`, puis le déploiement de chacune ;
-- **Polices du Studio** : `Polices TTF déposées dans le bucket « polices » : 14.` ;
-- **Modèles d'e-mails** : `PATCH config/auth : <code>` et `GET config/auth : <code>` (un code 2xx), puis `modèles identiques`. Rien d'autre n'est affiché, et c'est voulu : la réponse de l'API de gestion est la configuration d'authentification entière, mot de passe SMTP compris, et le journal est public. Un échec dit le code reçu, ou les noms (jamais les valeurs) des clés que la relecture trouve différentes ; le contenu se lit alors dans le tableau de bord, sans y rien modifier ;
-- **Les fonctions répondent** : `emettre : 401 {"code":"SESSION"}` et `purger : 401 {"code":"SESSION"}`.
-
-Le premier `db push` est la première application des migrations sur une base vide hors de la CI : en local, `supabase db reset` n'a pas pu être lancé pendant le développement ; c'est le job `compte` de `ci.yml` qui les applique à chaque fois depuis zéro (`supabase start`). Une erreur ici est à rapporter telle quelle.
-
-### 1.8 Le Vault et la purge de nuit
-
-La migration `20261104000600_purge.sql` a créé la tâche `pg_cron` `purger-chaque-nuit` (`17 3 * * *`, en UTC : 4 h 17 ou 5 h 17 à Paris). Elle lit l'adresse de la fonction et son secret dans le Vault, à chaque passage. Sans eux, elle échoue en le disant dans `cron.job_run_details`.
-
-L'adresse de connexion : *Connect → Session pooler* (`postgresql://postgres.<ref>:<mot de passe>@<hôte du pooler>:5432/postgres`), à laquelle on ajoute `?sslmode=require`. C'est aussi `SAUVEGARDE_DB_URL` (1.12). Le secret passe par l'environnement, que psql lit (`\getenv`, psql 15 ou plus) : il n'apparaît ni dans les arguments d'une commande, que la liste des processus montre, ni dans l'éditeur SQL du tableau de bord, qui garde l'historique de ses requêtes. Le mot de passe de la base passe de même par `PGPASSWORD`, hors de l'adresse :
-
-```sh
-read -rs PGPASSWORD && export PGPASSWORD        # le mot de passe de la base ; rien ne s'affiche
-read -rs PURGE_SECRET && export PURGE_SECRET    # la valeur de PURGE_SECRET (1.5)
-psql 'postgresql://postgres.<ref>@<hôte du pooler>:5432/postgres?sslmode=require' -X -v ON_ERROR_STOP=1 <<'SQL'
-\getenv secret PURGE_SECRET
-select vault.create_secret('https://<ref>.supabase.co/functions/v1/purger', 'purger_url',
-  'Adresse de la fonction purger (purge de nuit)');
-select vault.create_secret(:'secret', 'purger_secret', 'Secret de la purge de nuit (= PURGE_SECRET)');
-SQL
-unset PGPASSWORD PURGE_SECRET
-```
-
-Pour changer plus tard le secret : de la même façon, `\getenv secret PURGE_SECRET` puis `select vault.update_secret((select id from vault.secrets where name = 'purger_secret'), :'secret');`, et `supabase secrets set PURGE_SECRET=…` avec la même valeur (par `--env-file`, comme en 1.5).
-
-Ce qu'on doit voir, dans l'éditeur SQL (aucune de ces requêtes ne lit de secret) :
-
-```sql
-select name from vault.secrets where name in ('purger_url', 'purger_secret');   -- 2 lignes
-select jobname, schedule, active from cron.job;                -- purger-chaque-nuit | 17 3 * * * | t
-select has_table_privilege('postgres', 'storage.objects', 'SELECT');           -- t
-select has_table_privilege('postgres', 'auth.audit_log_entries', 'DELETE');   -- t
-```
-
-Les deux dernières vérifient les droits dont la purge dépend : elle lit `storage.objects` par sa connexion `postgres` (les PDF orphelins, les dossiers d'un compte supprimé), et efface les entrées du journal d'audit d'Auth des utilisateurs supprimés. Un `f` à la dernière : désactiver l'écriture du journal d'audit en base (1.4, 6), sans quoi chaque passe finit en 500 (« traces d'Auth non effacées » dans les journaux de `purger`). Puis lancer la tâche une fois sans attendre la nuit : copier sa commande (`select command from cron.job where jobname = 'purger-chaque-nuit';`), l'exécuter telle quelle dans l'éditeur, et lire la réponse quelques secondes plus tard :
-
-```sql
-select status_code, content::text from net._http_response order by created desc limit 1;
--- 200 | {"orphelins":0,"comptes":0}
-```
-
-Un 401 : `purger_secret` n'est pas `PURGE_SECRET`. Un 500 : les journaux de `purger` (*Edge Functions → purger → Logs*) disent quelle passe a échoué, sans donnée personnelle. Le lendemain : `select status, return_message from cron.job_run_details order by start_time desc limit 3;` doit dire `succeeded`.
-
-### 1.9 Le site
-
-Jusqu'à la bascule (après elle : section 6.5). Dans Coolify, l'application du site : deux **variables de construction** (cocher *Build Variable*), puis redéployer.
-
-- `FACTURX_SUPABASE_URL` = `https://<ref>.supabase.co`
-- `FACTURX_SUPABASE_KEY` = la clé publique du projet (*Project Settings → API Keys* : `anon`, ou `sb_publishable_…`)
-
-`pnpm site:build` refuse une clé de service (`scripts/cle-supabase.mjs`) : le bundle du Studio est public. L'URL entre aussi dans la CSP de l'image (`connect-src`), à la construction.
-
-Ce qu'on doit voir : sur `https://facturx.ibird.dev/studio/`, « Se connecter » et « Créer un compte gratuit » dans l'en-tête ; la console du navigateur ne signale aucune violation de CSP. Les deux variables font aussi publier les pages du compte (`site/README.md`, « Pages avec ou sans compte ») : l'accueil dit « avec ou sans compte » et son bouton « Créer un compte gratuit » ouvre la création (`studio/?compte=creer`) ; `/cgu/` et `/sous-traitance/` répondent 200, alors qu'elles répondaient 404 sur le site sans compte.
-
-### 1.10 Vérifications après le premier déploiement
-
-Avec un **compte d'essai** (une adresse que vous lisez, par exemple un alias `+essai`), pas votre compte réel : une facture émise ne se supprime pas, et ces essais en émettent. Le même compte sert à la confirmation de D74 (1.11) ; on le supprime ensuite.
-
-1. **Inscription réelle** : *Créer un compte gratuit*, CGU acceptées. L'e-mail de confirmation arrive (en-têtes `spf=pass`, `dkim=pass`, `dmarc=pass`) ; le lien ramène sur `/studio/`, connecté.
-2. **Les e-mails du compte** (D76), sur cet e-mail de confirmation, reçu en français :
-   - son objet est « Confirmez votre adresse e-mail » et son bouton « Confirmer mon adresse » ; l'ouvrir dans Gmail **sur le web et sur mobile, en mode clair puis en mode sombre** : le texte reste lisible, le bouton visible, rien n'est à charger ;
-   - le lien du bouton, copié sans être suivi (clic droit → *Copier l'adresse du lien*), **commence par `https://<ref>.supabase.co/auth/v1/verify`** : Brevo ne l'a pas réécrit pour compter les clics (1.3, 8). Une adresse de Brevo à la place : le suivi est encore actif, le désactiver avant d'aller plus loin ;
-   - une seconde inscription, **depuis `/en/studio/`** (un autre alias, par exemple `+essai-en`), reçoit l'e-mail en anglais : objet « Confirm your email address », bouton « Confirm my address ». Cliquer ce bouton : le lien confirme le compte (ce qui prouve le lien de l'e-mail anglais), qui peut alors se connecter ; le supprimer ensuite comme le premier (1.11, 8).
-3. **Émission** : renseigner l'entreprise (avec un SIREN : `relancer` l'exige), puis une facture dont l'acheteur a pour adresse de contact la vôtre, **datée d'il y a quelques jours (de cette année) et échue d'hier** (pour pouvoir la relancer tout de suite). *Émettre* : la facture prend son numéro, son PDF s'ouvre.
-4. **Relance** : sur cette facture, *Relancer*, destinataire votre adresse, *Envoyer*. L'e-mail arrive de « *Nom de l'entreprise* via facturx » `<relances@ibird.dev>`, avec le PDF joint, et y répondre écrit à l'adresse du compte (`Reply-To`). Le Studio dit « envoyée ». Dans l'e-mail, dans l'ordre : le nom de l'entreprise en tête, l'encadré (numéro, reste dû et échéance de la facture), le texte relu, « *numéro*.pdf est joint à cet e-mail. », puis, hors de la carte, « Envoyé par *Entreprise* avec facturx. Pour lui écrire, répondez à cet e-mail. » Si le Studio dit « Le service d'envoi a refusé l'e-mail » : 1.3, 9.
-5. Les contrôles du déploiement déjà vus : migrations appliquées depuis la base vide (1.7) ; `deno.lock` en version 5 accepté au déploiement (l'étape *Edge Functions* a réussi ; sinon, voir la section 5) ; `postgres` lit `storage.objects` et la tâche `purger-chaque-nuit` est là (1.8).
-
-### 1.11 Confirmer D74 sur le projet déployé
-
-D74 (`docs/decisions.md`) a décidé, sur une mesure **locale**, que l'émission rend le PDF dans sa requête (tâche 8) plutôt qu'en différé (tâche 9). Elle est provisoire jusqu'à cette confirmation, **à faire avant d'ouvrir les comptes** : si elle échoue, la tâche 9 s'applique, et l'émission change.
-
-Les outils sont dans `supabase/mesure-rendu/`, sous la licence AGPL de `supabase/`, comme le code des fonctions qu'ils importent ; le CI (job `compte`) en vérifie les types à chaque passage :
-
-- `fonction/index.ts`, la fonction jetable `mesure-rendu` : celle de la mesure locale, plus le logo, le temps de démarrage du worker et d'import des modules (`modules_ms`), et les mêmes modules que `emettre`. Elle vit hors de `supabase/functions/` et n'est pas dans `config.toml` : rien ne la déploie par mégarde. Sa copie temporaire de l'étape 1, `supabase/functions/mesure-rendu/`, est ignorée par git ;
-- `mesurer.ts`, qui l'appelle selon le protocole, garde chaque réponse brute dans un fichier JSONL, en fait le bilan selon la règle de D74, et mène aussi la rafale et l'essai mémoire contre les vraies fonctions.
-
-**Le protocole** (celui de la mesure locale ; pas 20 rendus dans une requête, qui dépassent le budget par construction) :
-
-- **froid, import compris** : trois requêtes d'un seul rendu, chacune sur un worker neuf (`requete: 1`, rang 0). Le chiffre retenu est `modules_ms` + le rendu : le démarrage du worker et l'import des modules comptent dans le budget de la requête qui le réveille. En local, sur une machine chargée (relecture de la tâche 8), l'import des modules a pris environ 277 ms de CPU et le premier rendu 577 ms, soit près de 850 ms, déjà près du seuil ;
-- **chaud** : au moins 20 rendus de rang 1 ou plus, en lots de trois rendus au plus par requête ; p95 = la ⌈0,95·n⌉-ième valeur triée ;
-- **« CPU time exceeded »** (un 546 `WORKER_LIMIT`) ne tranche que sur une requête d'un seul rendu : un lot refusé est réduit, jusqu'à un rendu, avant d'en tirer quoi que ce soit ;
-- **configurations**, chacune avec son froid et ses 20 rendus à chaud, pour la facture de 50 lignes : Geist (126 et 128 Ko, la référence), Inter (342 Ko), puis les **cas extrêmes** : une police importée de près de 2 Mo, un logo PNG de 1 Mo (du bruit, presque incompressible), et un logo PNG de 2 000 × 2 000 pixels, le plus grand qu'acceptent le Studio et `emettre` (quelques Ko de fichier, 16 Mo de pixels à décoder : le poids d'un fichier ne borne pas le coût de son décodage). La facture de 2 lignes, pour mémoire ;
-- **rafale** : cinq émissions simultanées d'une même entreprise par `emettre` (le verrou de numérotation les fait se suivre : CPU et mémoire de chacune, numéros consécutifs) ;
-- **mémoire** : le corps de 10 Mio de la pire forme admise connue (celle de `supabase/functions/tests/decodage-large.ts`, aux quatre limites du pré-examen), envoyé à `importer` et à `emettre`. En local, il a pris environ 290 Mio de mémoire résidente, dont 96 de bibliothèques, pour un tas plafonné à 256 Mo : si la limite hébergée de 256 Mo porte sur la mémoire résidente, il échouera.
-
-**La règle** (D74) : la tâche 9 s'applique si, pour la facture de 50 lignes, dans l'une des configurations, le p95 à chaud dépasse 1 s, ou un rendu seul sur un worker neuf, import des modules compris, atteint 1 s, ou une requête d'un seul rendu est coupée (« CPU time exceeded »). **Si seuls les cas extrêmes échouent** (police de 2 Mo, logos), une autre réponse est possible : plafonner le poids des polices et logos, ou les dimensions des images, plutôt que de passer à la tâche 9. C'est une décision de produit, à prendre au vu des chiffres ; `mesurer.ts bilan` la signale sans la trancher. Un échec de la rafale ou de l'essai mémoire se lit de même : mémoire dépassée à l'essai mémoire → baisser le plafond du corps (`PLAFOND_CORPS`, `supabase/functions/_shared/corps.ts`) ; rafale refusée → lire les journaux de `emettre` avant de conclure.
-
-Un essai natif sur la machine de développement (Deno 2.9, hors du runtime des fonctions, qui y était environ deux fois plus lent), 50 lignes, rendus à chaud : Geist ≈ 110 ms, Inter ≈ 230 ms, logo de bruit ≈ 220 ms, logo de 4 000 × 4 000 ≈ 900 ms et plus de 500 Mo de mémoire résidente. C'est pourquoi **les logos sont plafonnés à 2 000 × 2 000 pixels** (Studio et `emettre`, qui refuse au-delà en 422 `FICHIER`, avant le rendu ; Ruling 62) : en natif, le pic d'un rendu de 50 lignes avec un PNG de cette taille est de 161 à 167 Mio (185 Mio pour deux rendus de suite, mais déjà plus de 200 Mio pour quatre rendus dans un même processus dès 1 500 × 1 500, sur une base de 165 Mio sans logo) ; un JPEG n'est pas décodé (≈ 117 Mio quelle que soit sa taille). Si la mesure en ligne du logo de 2 000 × 2 000 dépasse la mémoire, baisser `PLAFOND_LOGO` (`site-src/shared/image.ts`, par exemple à 1 500 × 1 500) est la première réponse.
-
-**Les étapes**
-
-1. Préparer, depuis la racine du dépôt, le projet lié (1.2, 4) :
-
-   ```sh
-   pnpm build && pnpm site:build && pnpm compte:preparer
-   mkdir -p supabase/functions/mesure-rendu
-   cp supabase/mesure-rendu/fonction/index.ts supabase/functions/mesure-rendu/index.ts
-   supabase functions deploy mesure-rendu --import-map supabase/functions/deno.json --yes
-   ```
-
-   Le CLI confirme le déploiement de `mesure-rendu`. Elle garde la vérification du jeton par la passerelle, mais la clé publique du projet en est un : quiconque la lit dans le site peut l'appeler et dépenser du calcul. Ne pas la laisser déployée au-delà de la mesure (étape 8).
-
-2. L'environnement de `mesurer.ts`, et les fichiers d'essai, hors du dépôt (une fonction `m` abrège la commande, en bash comme en zsh) :
-
-   ```sh
-   export MESURE_URL=https://<ref>.supabase.co
-   export MESURE_CLE_PUBLIQUE=<la clé publique du projet>
-   export MESURE_EMAIL=<l'adresse du compte d'essai>
-   read -rs MESURE_MOT_DE_PASSE && export MESURE_MOT_DE_PASSE
-   m() { deno run -A --no-lock --config supabase/functions/deno.json supabase/mesure-rendu/mesurer.ts "$@"; }
-   D=$HOME/facturx-d74 && mkdir -p $D
-   m logo $D/logo-1mo.png
-   m logo $D/logo-grand.png --grand
-   ```
-
-   Ce qu'on doit voir : `…/logo-1mo.png : 1041293 octets, 510 × 510 RVBA` (à quelques octets près : c'est du bruit) et `…/logo-grand.png : <quelques dizaines de milliers> octets, 2000 × 2000 RVBA`. Il faut aussi une police TTF statique (non variable) de 1,8 à 2 Mo, 2 097 152 octets au plus (`wc -c`), que le Studio accepterait : la copier en `$D/police-2mo.ttf`.
-
-3. Les rendus, configuration par configuration (chacune prend quelques minutes ; chaque ligne affichée est une requête) :
-
-   ```sh
-   P=site/studio/polices && R=$D/releves.jsonl
-   m rendu --config geist --regular $P/geist-regular.ttf --gras $P/geist-semibold.ttf --sortie $R
-   m rendu --config inter --regular $P/inter-regular.ttf --gras $P/inter-semibold.ttf --sortie $R
-   m rendu --config police-2mo --extreme --regular $D/police-2mo.ttf --gras $D/police-2mo.ttf --sortie $R
-   m rendu --config logo-1mo --extreme --regular $P/geist-regular.ttf --gras $P/geist-semibold.ttf --logo $D/logo-1mo.png --sortie $R
-   m rendu --config logo-grand --extreme --regular $P/geist-regular.ttf --gras $P/geist-semibold.ttf --logo $D/logo-grand.png --sortie $R
-   m rendu --config geist --lignes 2 --regular $P/geist-regular.ttf --gras $P/geist-semibold.ttf --sortie $R
-   ```
-
-   La règle ne lit que la facture de 50 lignes ; D74 demande aussi celle de 2 lignes, pour mémoire : chaque commande relancée avec `--lignes 2`, comme la dernière ligne le fait pour Geist.
-
-   Un worker se retire de lui-même après environ 1 s de CPU (mesure locale) : les workers neufs viennent en général seuls. Si une configuration finit par « froid : 1 worker(s) neuf(s) sur 3 ; relancer avec --redeployer », la relancer avec `--redeployer` : chaque essai à froid redéploie alors la fonction, ce qui garantit un worker neuf. Les relevés s'ajoutent au même fichier.
-
-4. Le bilan : `m bilan $R`. Pour chaque configuration : le chaud (n, médiane, p95, max), les trois froids import compris, les refus, puis `→ tenu`, `→ incomplet` ou `→ règle de D74 dépassée` ; enfin une ligne `BILAN :` qui dit, selon la règle, « D74 confirmée », « seul le cas extrême dépasse » ou « la tâche 9 s'applique ».
-5. Les journaux : *Edge Functions → mesure-rendu → Logs* (et *Invocations*). Relever le démarrage des workers (boot) et tout message `CPU time exceeded`, `Memory limit exceeded`, `WorkerAlreadyRetired`. Si `bilan` signale un `modules_ms` incohérent (plus de 10 s : l'horloge du worker ne part pas de sa naissance), le froid se lit dans ces journaux.
-6. La rafale, puis la même avec les fichiers extrêmes (déposés dans `fichiers` sous le compte d'essai) :
-
-   ```sh
-   m rafale
-   m rafale --police $D/police-2mo.ttf --logo $D/logo-1mo.png
-   ```
-
-   Ce qu'on doit voir : cinq `HTTP 201`, puis `RAFALE : tenue — numéros …, consécutifs et sans doublon.` Chaque rafale émet cinq factures sur le compte d'essai. **Après chaque rafale**, lire les journaux d'`emettre` (*Edge Functions → emettre → Logs*), comme à l'étape 5 : aucun `CPU time exceeded`, `Memory limit exceeded` ni 546, même quand les cinq réponses sont des 201 (un worker coupé après sa réponse ne se voit que là).
-7. L'essai mémoire : `m memoire`. Ce qu'on doit voir : `importer : HTTP 422 ANOMALIES`, `emettre : HTTP 422 ANOMALIES`, puis `MÉMOIRE : tenue`. Rien n'est importé ni émis (les deux corps sont refusés après avoir été lus jusqu'au bout).
-8. Ranger :
-
-   ```sh
-   supabase functions delete mesure-rendu --yes
-   rm -r supabase/functions/mesure-rendu
-   ```
-
-   Puis, dans le Studio, supprimer le compte d'essai (*Entreprise → Supprimer le compte*) : la purge l'efface avec ses factures au bout de 30 jours.
-9. Consigner le résultat dans D74 (`docs/decisions.md`) : les chiffres du bilan par configuration, la rafale, la mémoire, les journaux. Si elle est confirmée, retirer « provisoire » du titre ; sinon, écrire la décision prise (tâche 9, ou un plafond sur les cas extrêmes).
-
-### 1.12 Les sauvegardes
-
-Le plan Free n'a pas de sauvegarde chez Supabase : la seule est une archive chiffrée, chaque nuit, chez un autre hébergeur européen (spec § 11, D75). Ce que fait `scripts/sauvegarde.sh` est à la section 3.
-
-**Reportée (D77).** Le 9 novembre 2026, les comptes ont été ouverts sans sauvegarde, pour n'ajouter au projet ni prestataire ni coût. Tout ce qui suit est prêt, et se reprend tel quel le jour où le projet l'exige ; `sauvegarde.yml` ne fait rien tant que la variable `SAUVEGARDE_ACTIVE` n'est pas posée. La paire de clés age (étape 2) est déjà créée sur la machine de l'éditeur. **Reprendre la sauvegarde, c'est aussi reprendre les textes** : Scaleway redevient un sous-traitant ultérieur, ce qui demande un nouveau numéro de version de l'accord de sous-traitance et des CGU (`CGU_VERSION`, `site-src/studio/compte/index.ts`), annoncé par e-mail à chaque compte au moins 30 jours avant le premier dépôt (accord de sous-traitance, article 7 ; D78) ; la politique de confidentialité retrouve Scaleway parmi les prestataires et la ligne « Sauvegardes » de son § 5 (12 semaines par copie, 4 mois au plus), et l'engagement de son § 7. Les textes d'avant D77 sont ceux du commit `830dfef`.
-
-1. **Scaleway** : dans un projet dédié (par exemple `facturx-sauvegardes`), *Object Storage → Create bucket* : région **Paris** (`fr-par`), visibilité **privée**, un nom unique, par exemple `facturx-sauvegardes-<suffixe>`. Puis *IAM → Applications* : une application `facturx-sauvegarde`, une politique qui lui donne `ObjectStorageFullAccess` sur ce seul projet, et une clé d'API pour elle (*Generate API key*, projet Object Storage préféré : celui du bucket). La clé d'accès (`SCW…`) et la clé secrète vont dans les secrets GitHub et le gestionnaire de mots de passe : il faut aussi les avoir pour restaurer.
-
-   **Cette clé peut effacer les sauvegardes** : la rétention (section 3) les efface avec elle. Quiconque la vole (une fuite des secrets GitHub, un workflow modifié) peut donc vider le bucket. Pour s'en garder sans rien changer au script, activer à la création du bucket le **versionnement**, ou mieux le **verrouillage d'objets** (*Object Lock*, qui suppose le versionnement ; il s'active à la création comme sur un bucket existant, mais ne se désactive plus) : un effacement n'y pose qu'un marqueur, et la version effacée reste récupérable (en mode *compliance*, personne ne peut l'effacer avant la fin de sa durée de rétention). Le prix : les versions effacées occupent de la place jusqu'à ce qu'une règle de cycle de vie les expire, sans quoi la facture de stockage grossit chaque jour.
-
-   Ce que la documentation de Scaleway admet (relue le 9 novembre 2026, *Object lock* et *Lifecycle rules*) : une rétention par défaut, posée seulement par l'API S3 (`aws s3api put-object-lock-configuration`, `"DefaultRetention": {"Mode": "COMPLIANCE", "Days": 84}`), et dans le cycle de vie `NoncurrentVersionExpiration` (`"NoncurrentDays": 30`), `"Expiration": {"ExpiredObjectDeleteMarker": true}` et `AbortIncompleteMultipartUpload` (`"DaysAfterInitiation": 1`), qu'on pose par `aws s3api put-bucket-lifecycle-configuration`. Une archive vit alors 115 jours au plus : la rétention l'efface au 85e jour, sa version expire 30 jours après ; la politique de confidentialité d'avant D77 promettait 4 mois au plus. **À vérifier avant le premier dépôt** : qu'un dépôt passe dans un bucket verrouillé avec le réglage du client S3 de `sauvegarde.sh` (`request_checksum_calculation = when_required`). AWS exige un `Content-MD5` ou une somme de contrôle pour un objet déposé sous rétention, et la documentation de Scaleway n'en dit rien : déposer, lire puis effacer un petit fichier d'essai avec ce réglage (sa version reste verrouillée 84 jours, quelques octets).
-2. **La paire de clés age**, sur votre machine :
-
-   ```sh
-   mkdir -p ~/.config/facturx && age-keygen -o ~/.config/facturx/sauvegarde.key
-   ```
-
-   La commande affiche `Public key: age1…` : c'est `AGE_RECIPIENT`. **La clé privée** (le fichier `sauvegarde.key`, qui commence par `AGE-SECRET-KEY-`) ne va ni dans le dépôt, ni dans GitHub, ni chez Scaleway : dans le gestionnaire de mots de passe, plus une copie hors ligne. Sans elle, aucune archive ne se relit. `AGE_RECIPIENT` admet plusieurs clés publiques, séparées par des espaces (une seconde clé gardée ailleurs, par exemple) ; le script refuse une clé privée collée là par erreur.
-3. **Les clés S3 de Supabase** : *Project Settings → Storage → S3 Connection* : noter l'**Endpoint** (`https://<ref>.storage.supabase.co/storage/v1/s3`) et la **Region** (`eu-central-1`), puis *New access key* : l'identifiant et le secret (affiché une seule fois). Ces clés lisent et écrivent tous les buckets, comme la clé de service.
-4. **L'adresse de la base** : celle de 1.8 (*Session pooler*, avec `?sslmode=require`). Les machines de GitHub Actions n'ont pas d'IPv6, et la connexion directe d'un projet Supabase n'est joignable qu'en IPv6 (sans l'option IPv4 payante) : le pooler en mode session, lui, l'est en IPv4 et admet `pg_dump`.
-5. **Les secrets GitHub** :
-
-   ```sh
-   gh secret set SAUVEGARDE_DB_URL
-   gh secret set SUPABASE_S3_ENDPOINT
-   gh secret set SUPABASE_S3_REGION
-   gh secret set SUPABASE_S3_ACCESS_KEY_ID
-   gh secret set SUPABASE_S3_SECRET_ACCESS_KEY
-   gh secret set SCALEWAY_S3_BUCKET
-   gh secret set SCALEWAY_S3_ACCESS_KEY_ID
-   gh secret set SCALEWAY_S3_SECRET_ACCESS_KEY
-   gh secret set AGE_RECIPIENT
-   gh variable set SAUVEGARDE_ACTIVE --body true
-   ```
-
-   La variable `SAUVEGARDE_ACTIVE` (*Settings → Secrets and variables → Actions → Variables*) met le workflow en service : sans elle, ni le passage de la nuit ni un lancement à la main ne font rien (le job est sauté), pour ne pas échouer chaque nuit tant que les secrets manquent. La poser une fois les neuf secrets en place.
-
-6. **Le premier passage, à la main** : *Actions → Sauvegarde → Run workflow* (ou `gh workflow run sauvegarde.yml --ref main`). Ce qu'on doit voir dans le journal : `sauvegarde : base (pg_dump (PostgreSQL) 17.…)` ; un avertissement de `pg_dump` sur des « contraintes de clés étrangères circulaires » de `factures` (un avoir cite sa facture : attendu, la restauration suspend ces contrôles) ; `sauvegarde : bucket factures`, `bucket fichiers` ; `sauvegarde : facturx/facturx-<date>.tar.age (<n> octets) déposée et vérifiée` ; `rétention de 84 jours, 0 archive(s) antérieure(s) … effacée(s)`. Chez Scaleway, l'objet est dans `facturx/`.
-7. **La restauration d'essai**, une fois au moins avant l'ouverture (spec § 11) : section 4, dans la pile locale. On doit y retrouver la facture émise en 1.10 et son PDF.
-
-### 1.13 Avant d'ouvrir les comptes au public
-
-Les pages du site ne parlent du compte que sur une image construite avec `FACTURX_SUPABASE_URL` et `FACTURX_SUPABASE_KEY` (jusqu'à la bascule ; après elle, `FACTURX_COMPTE=1`, section 6.5) (Ruling 66, `site/README.md`, « Pages avec ou sans compte ») : un déploiement de `main` sans elles publie un site sans compte, sans « avec ou sans compte », sans bouton de création, sans CGU ni accord de sous-traitance, quelle que soit la date d'ouverture. À l'inverse, dès que les deux variables sont posées (1.9), l'accueil propose le compte et les CGU sont publiées : les pages légales (ci-dessous) doivent donc être à jour avant 1.9, et non seulement avant d'annoncer l'ouverture.
-
-- D74 confirmée, ou la décision qui la remplace prise et faite (1.11).
-- La restauration d'essai réussie (1.12, 7) : reportée avec la sauvegarde (D77).
-- Les pages légales à jour : `site/cgu/`, `site/confidentialite/`, `site/sous-traitance/` et leurs versions `site/en/…`. Elles nomment l'éditeur (Ibird, particulier, sans SIREN), l'hébergeur du site (Hetzner), la région de Supabase (Francfort), l'absence de sauvegarde (D77), les transferts de Supabase hors de l'UE et les engagements de l'article 28 (D78), et les durées de conservation, pour la version `2026-11`, en vigueur depuis le 8 novembre 2026. À reprendre si l'un de ces points change : une entreprise créée (raison sociale, adresse, SIREN), un autre hébergeur ou une autre région, d'autres durées, le passage au plan Pro (1.2), la mise en service de la sauvegarde (1.12). Un nouveau sous-traitant ultérieur s'annonce par e-mail à chaque compte au moins 30 jours avant de prendre effet (accord de sous-traitance, article 7).
-- Le registre des traitements à jour avec ces textes : [`docs/registre.md`](registre.md). Ses points à vérifier (section 4) : une copie datée de l'accord de traitement des données de Supabase, l'abonnement à ses annonces de sous-traitants, l'accord de Brevo.
-- **Une relecture de ces textes par un juriste.**
-- Le compte d'essai supprimé (1.11, 8).
-
-## 2. Déployer une nouvelle version
-
-Après la fusion dans `main` : *Actions → Déploiement du compte → Run workflow*. La suite, que le workflow rejoue dans cet ordre :
-
-```sh
-pnpm build && pnpm site:build && pnpm compte:preparer
-supabase db push --remote
-supabase functions deploy emettre importer relancer supprimer-compte purger
-pnpm compte:polices
-pnpm emails:deployer
-```
-
-- `pnpm build` construit le SDK, `pnpm site:build` les polices du Studio (`site/studio/polices/`), `pnpm compte:preparer` copie le SDK et les modules partagés dans `supabase/functions/_vendor/`.
-- **`supabase db push --remote`** : avec le CLI 3, `db push` sans `--remote` vise la base **locale**. Le workflow ajoute `--yes`, qui confirme sans question une modification du projet hébergé.
-- Les fonctions déployées sont celles que `config.toml` déclare (`[functions.<nom>]`, avec `verify_jwt = false` et l'import map) : une nouvelle fonction y a son entrée, sans quoi le workflow ne la déploie pas.
-- `pnpm compte:polices` lit `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` ; il remplace les polices du bucket `polices`.
-- `pnpm emails:deployer` lit `SUPABASE_ACCESS_TOKEN` et `SUPABASE_PROJECT_REF` ; il envoie par l'API de gestion de Supabase les objets et les modèles d'e-mails de `supabase/templates/` (les seules clés `mailer_*`), puis les relit et les compare à ce qu'il a envoyé. Ces fichiers sont versionnés : après un changement de `site-src/courriels/compte.ts`, `pnpm emails:construire` les régénère (un test du site vérifie qu'ils sont à jour). Ce n'est pas `supabase config push`, que 1.4 interdit.
-
-À la main, depuis un poste lié au projet (1.2), la même suite : `supabase functions deploy` vise le projet lié ; `pnpm compte:polices` demande `SUPABASE_URL=https://<ref>.supabase.co` et la clé de service dans l'environnement (`read -rs SUPABASE_SERVICE_ROLE_KEY && export SUPABASE_SERVICE_ROLE_KEY`) ; `pnpm emails:deployer` demande `SUPABASE_PROJECT_REF=<ref>` et le jeton d'accès (`read -rs SUPABASE_ACCESS_TOKEN && export SUPABASE_ACCESS_TOKEN`).
-
-Le site se redéploie par Coolify, comme avant. Une version qui change le Studio et le serveur à la fois : le serveur d'abord, puis le site.
-
-## 3. Les sauvegardes
-
-`sauvegarde.yml` lance `scripts/sauvegarde.sh` chaque nuit à 2 h 23 UTC (`23 2 * * *`), et à la main, une fois mis en service (1.12, reportée : D77).
-
-1. **La base** : `pg_dump --data-only` du schéma `public` entier et, dans `auth`, des seules tables `users` et `identities` (les comptes et leurs mots de passe hachés). Le schéma se reconstruit par les migrations, les sessions se rouvrent, et les secrets du Vault ne se déchiffrent que dans leur projet. Le `pg_dump` est celui de la version majeure du serveur (`PG_MAJEURE`), pris au dépôt apt de PostgreSQL.
-2. **Les buckets privés** `factures` et `fichiers`, par l'API S3 de Supabase Storage ; tout objet listé doit être arrivé. Le bucket public `polices` se redépose par `pnpm compte:polices`.
-3. **Une archive `tar`** (`manifeste.txt`, `donnees.sql`, `stockage/`), chiffrée par `age -r $AGE_RECIPIENT`. Le manifeste dit la date, les versions, les migrations appliquées, le nombre de lignes de chaque table et d'objets de chaque bucket : la restauration s'y compare. Le clair ne vit que dans un dossier temporaire privé, effacé dès l'archive chiffrée.
-4. **Le dépôt chez Scaleway** (`fr-par`), sous `facturx/facturx-<date UTC>.tar.age`, vérifié par sa taille ; puis la **rétention** : les archives `facturx/*.tar.age` de plus de 12 semaines (84 jours) sont effacées, et seulement après le dépôt réussi d'une nouvelle. Une nuit en échec n'efface donc rien. La clé qui efface ainsi pourrait tout effacer : d'où le versionnement ou le verrouillage d'objets recommandés en 1.12.
-
-Le script échoue à la première étape qui échoue. Il n'écrit dans le journal, public, ni secret, ni nombre de comptes ou de factures, ni nom de fichier.
-
-**Surveiller.** GitHub envoie un courriel quand un passage planifié échoue (à la personne qui a modifié en dernier la ligne `cron`). Dans un dépôt public, il **suspend un workflow planifié après 60 jours sans activité** sur le dépôt, et l'annonce par courriel : *Actions → Sauvegarde → Enable workflow* le rétablit. Une fois par mois, regarder la liste des archives chez Scaleway (une par nuit, sur 12 semaines). Sur le plan Free, c'est la seule sauvegarde : un échec se traite le jour même.
-
-**Essayer le script en local**, contre la pile locale : `scripts/sauvegarde.sh --dossier <dossier>` écrit l'archive, chiffrée de même, dans ce dossier au lieu de Scaleway (les variables `SCALEWAY_S3_*` ne sont alors pas demandées). L'adresse de la base et les clés S3 sont celles de `supabase status -o env` (`DB_URL`, `STORAGE_S3_URL`, `S3_PROTOCOL_REGION`, `S3_PROTOCOL_ACCESS_KEY_ID`, `S3_PROTOCOL_ACCESS_KEY_SECRET`).
-
-## 4. Restaurer une sauvegarde
-
-`scripts/restaurer.sh` restaure une archive dans une base dont les migrations viennent d'être rejouées, et **vide** : la pile locale après `supabase db reset`, ou un projet neuf après `supabase db push --remote`. Il refuse une cible qui a déjà un compte, une entreprise ou un fichier, ou à laquelle manque une migration de la sauvegarde, sans rien y écrire.
-
-**Pourquoi un script plutôt que `psql < dump`.** Une restauration logique rejoue les déclencheurs, qui refusent alors des lignes valides : un paiement saisi avant l'avoir qui solde sa facture dépasse, relu après lui, le reste dû (`PAIEMENT_EXCESSIF`) ; une ligne antérieure à un déclencheur plus récent est refusée par lui (l'essai local l'a montré avec `AVOIR_DEVISE`) ; et le déclencheur de l'inscription créerait une seconde entreprise pour chaque compte restauré. Les données viennent d'un même instantané : elles sont déjà cohérentes. Le script les rejoue donc en une transaction, déclencheurs suspendus (`set session_replication_role = replica`, que Supabase permet au rôle `postgres` ; `pg_restore --disable-triggers` désactive les déclencheurs table par table, ce qui demande d'en être propriétaire, et celles d'`auth` ne sont pas à `postgres`). Puis il renvoie les fichiers avec leur type : le bucket `fichiers` n'admet que PNG, JPEG et TTF, reconnus à leurs premiers octets. Enfin il recompte lignes et objets contre le manifeste.
-
-**Dans la pile locale** (la restauration d'essai de 1.12) :
-
-1. Récupérer l'archive, avec la clé Scaleway (1.12, 1), hors du dépôt :
-
-   ```sh
-   read -r AWS_ACCESS_KEY_ID && read -rs AWS_SECRET_ACCESS_KEY && export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
-   export AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
-   scw() { aws --endpoint-url https://s3.fr-par.scw.cloud --region fr-par "$@"; }
-   scw s3 ls s3://<bucket>/facturx/
-   mkdir -p ~/facturx-restauration
-   scw s3 cp s3://<bucket>/facturx/facturx-<date>.tar.age ~/facturx-restauration/
-   unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
-   ```
-
-2. Vider la pile locale et rejouer les migrations. **Local seulement : jamais `--remote`**, qui viderait la production.
-
-   ```sh
-   supabase start            # si elle ne tourne pas
-   supabase db reset
-   ```
-
-3. Restaurer :
-
-   ```sh
-   bash scripts/restaurer.sh ~/facturx-restauration/facturx-<date>.tar.age \
-     --cle ~/.config/facturx/sauvegarde.key --pile-locale
-   ```
-
-   Ce qu'on doit voir : `restauration : déchiffrement`, les quatre premières lignes du manifeste (date, versions), `restauration : base`, `restauration : buckets`, puis `restauration : terminée, conforme au manifeste (11 tables, buckets factures et fichiers)`. Un écart avec le manifeste est dit table par table, et le script sort en erreur. Une erreur de `psql` sur `auth.users` ou `auth.identities` (colonne inconnue) veut dire que le serveur d'authentification de la pile locale n'est pas de la même version que celui du projet : rien n'a été écrit (une seule transaction) ; mettre le CLI à jour, ou restaurer dans un projet neuf.
-
-4. Vérifier, dans le Studio de la pile locale (`http://127.0.0.1:55423`) : *Table Editor → factures*, la facture de production (son numéro) ; *Storage → factures → <id de l'entreprise>*, son PDF, qui s'ouvre. Les comptes restaurés se connectent avec leur mot de passe de production (sur un Studio construit contre la pile locale).
-
-5. **Effacer ensuite ces données de production de la machine** : `supabase db reset` (les lignes), puis `supabase stop --no-backup` (les volumes, donc les fichiers des buckets), et `rm -r ~/facturx-restauration`.
-
-**Dans un projet neuf** (perte du projet) : créer le projet (1.2), `supabase link --project-ref <nouveau ref>`, `supabase db push --remote` ; puis `scripts/restaurer.sh <archive> --cle <clé>` sans `--pile-locale`, avec la cible dans `RESTAURATION_DB_URL` (le pooler en mode session du nouveau projet), `RESTAURATION_S3_ENDPOINT`, `RESTAURATION_S3_REGION`, `RESTAURATION_S3_ACCESS_KEY_ID` et `RESTAURATION_S3_SECRET_ACCESS_KEY` (ses clés S3). Ensuite, la mise en service à partir de 1.4 : authentification, secrets des fonctions, déploiement (qui redépose les polices), Vault, site.
-
-## 5. Nuances
-
-- **Les URL signées de 60 secondes ne sont pas une garantie.** Le Studio demande des URL valables 60 s, mais un membre lit les objets de son entreprise dans le bucket `factures` et peut signer lui-même une URL pour la durée qu'il veut, par l'API Storage : la base n'impose pas la durée (`supabase/migrations/20261104000400_stockage.sql`).
-- **Les erreurs de la plateforme n'ont pas d'en-têtes CORS.** Un 546 (`WORKER_LIMIT`, budget de CPU ou de mémoire dépassé) ou une erreur `WorkerAlreadyRetired` viennent du runtime, pas de la fonction : sans `Access-Control-Allow-Origin`, le navigateur les présente au Studio comme une erreur réseau. Leur cause se lit dans les journaux de la fonction.
-- **Le CLI Supabase** de la machine de développement est la version 3.0.0, installée hors Homebrew (1.1) ; les workflows épinglent la même. Avec le CLI 3, `db push`, `db reset` et `migration list` visent la base locale sans `--remote`, et une modification du projet hébergé sans question demande `--yes` (ou `SUPABASE_YES=1` exporté dans le shell).
-- **`deno.lock` est en version 5** (Deno 2.9), alors que le runtime des fonctions se dit compatible Deno 2.1. `supabase functions serve` l'accepte ; le premier déploiement dira si le regroupement des fonctions l'accepte aussi. S'il le refuse : réessayer avec `supabase functions deploy … --use-api` (regroupement par Supabase) ; à défaut, écarter `deno.lock` le temps du déploiement (les versions de `deno.json` restent exactes, seule la vérification d'intégrité des paquets npm manque alors), et le consigner.
-- **Le plafond de Brevo est commun.** Les e-mails de compte et les relances partagent le plafond quotidien de Brevo ; `relancer` en permet 20 par jour et par compte. Une poignée de comptes actifs suffit à l'atteindre : passer à un palier payant avant.
-- **Un worker sert plusieurs requêtes** sur le service hébergé : la rafale (1.11) le mesure ; en local, `config.toml` règle le runtime en `oneshot` (un worker par requête), sans effet sur le service hébergé.
-- **Le jeton `SUPABASE_ACCESS_TOKEN` ouvre tous les projets du compte Supabase**, pas seulement celui-ci : le révoquer (*Account → Access Tokens*) dès qu'il n'est plus utile ou s'il a pu fuir, et en générer un autre.
-
-## 6. Coolify : le serveur, après la bascule
-
-L'installation qui remplace Supabase (spec `docs/superpowers/specs/2026-12-14-sortie-de-supabase-design.md`) : une base Postgres 17 et l'application `serveur` (image `serveur/Dockerfile`) sur le Coolify du site, dans l'UE ; les fichiers chez Scaleway (`fr-par`) ; les courriels chez Brevo, comme avant. Le Studio parle au serveur sous `https://facturx.ibird.dev/serveur/`, sur l'origine du site.
-
-**Aucun secret ne passe par un journal ni par l'historique d'un shell.** Les mots de passe des rôles, le secret des sessions et les clés vont du gestionnaire de mots de passe aux variables de Coolify (cases *Is Secret* / cadenas), ou à une commande par `read -rs` : jamais en argument visible, jamais dans un `echo`, jamais dans le dépôt. Le workflow `serveur.yml` n'en emploie aucun : il ne connaît que les mots de passe de la pile locale.
-
-### 6.1 La base Postgres
+## 3. La base Postgres
 
 1. Coolify, dans le projet et l'environnement du site : *+ New → Databases → PostgreSQL*, version **17**, base initiale `facturx`. **Ne pas cocher *Make it publicly available*** : la base n'a aucun port publié, seul le réseau privé de Coolify la joint. Son adresse interne (*Internal URL*, un hôte comme `<uuid>:5432`) sert ci-dessous ; c'est `<hote-db>`.
 2. Vérifier que Postgres ne journalise pas les commandes de définition, qui contiendraient les mots de passe des rôles : dans le terminal de la base (*Terminal*), `psql -U postgres -d facturx -Atc 'show log_statement'` doit répondre `none` (ni `ddl`, ni `all`).
@@ -501,9 +104,9 @@ L'installation qui remplace Supabase (spec `docs/superpowers/specs/2026-12-14-so
 
    Ce qu'on doit voir : aucune erreur (deux `NOTICE` au plus, quand le fichier est rejoué). Le fichier se rejoue sans dommage et laisse les mots de passe tels qu'ils sont.
 
-### 6.2 Les buckets Scaleway
+## 4. Les buckets Scaleway
 
-1. *Object Storage → Create bucket*, région **Paris** (`fr-par`), **privés** : `facturx-factures` et `facturx-fichiers`, dans un projet distinct de celui des sauvegardes (1.12).
+1. *Object Storage → Create bucket*, région **Paris** (`fr-par`), **privés** : `facturx-factures` et `facturx-fichiers`, dans un projet distinct de celui des sauvegardes (9).
 2. *IAM → Applications* : une application `facturx-serveur`, une politique `ObjectStorageObjectsRead`, `ObjectStorageObjectsWrite`, `ObjectStorageObjectsDelete` et `ObjectStorageBucketsRead` sur ce seul projet, et une clé d'API : `S3_CLE` (`SCW…`) et `S3_SECRET`. Ce n'est pas la clé des sauvegardes.
 3. **Le CORS de `facturx-factures`.** Le Studio lit les PDF émis par des URL que le serveur signe pour 60 s, depuis le navigateur : `https://s3.fr-par.scw.cloud/facturx-factures/<entreprise>/<facture>.pdf?X-Amz-…` (adressage par chemin, `forcePathStyle` de `serveur/src/stockage.ts`). Sans CORS, le navigateur refuse la réponse. Lecture seule, pour l'origine du site :
 
@@ -533,7 +136,7 @@ L'installation qui remplace Supabase (spec `docs/superpowers/specs/2026-12-14-so
    - **L'écriture conditionnelle.** Le serveur dépose un PDF avec `If-None-Match: *` et attend **412** quand le chemin existe déjà (`StockageExiste`, `EXISTE`). `printf x >x.txt`, puis deux fois `scw s3api put-object --bucket facturx-factures --key essai/x.txt --body x.txt --if-none-match '*'` : la seconde doit échouer en `PreconditionFailed` (412). Un **409** (`ConditionalRequestConflict`) ou une seconde écriture acceptée veulent dire que `serveur/src/stockage.ts` ne reconnaît pas le doublon : à corriger avant la bascule. Effacer ensuite `essai/x.txt`.
    - **Les sommes de contrôle.** Le SDK n'envoie que celles que l'opération exige (`requestChecksumCalculation: 'WHEN_REQUIRED'`) ; `DeleteObjects` en exige une. Le même essai, `scw s3api delete-objects --bucket facturx-factures --delete '{"Objects":[{"Key":"essai/x.txt"}]}'`, doit réussir.
 
-### 6.3 L'application `serveur`
+## 5. L'application `serveur` sur Coolify
 
 Une ressource **Docker Compose**, décrite par [`serveur/coolify.compose.yml`](../serveur/coolify.compose.yml) : deux services de la même image (`serveur/Dockerfile`).
 
@@ -555,11 +158,11 @@ Pas de *Pre-deployment command* : Coolify la lance par `docker exec` dans le con
    | `DATABASE_URL` | `serveur` | `postgres://facturx_serveur:<mot de passe>@<hote-db>/facturx` |
    | `FACTURX_ORIGINE` | `serveur` | `https://facturx.ibird.dev` |
    | `FACTURX_SECRET_AUTH` | `serveur` | `openssl rand -hex 32` (64 caractères) ; le changer ferme toutes les sessions |
-   | `S3_ENDPOINT` | `serveur` | `https://s3.fr-par.scw.cloud` (les URL signées sont `<S3_ENDPOINT>/<bucket>/…` : `FACTURX_S3_PUBLIC` du site, 6.5) |
+   | `S3_ENDPOINT` | `serveur` | `https://s3.fr-par.scw.cloud` (les URL signées sont `<S3_ENDPOINT>/<bucket>/…` : `FACTURX_S3_PUBLIC` du site, 7) |
    | `S3_REGION` | `serveur` | `fr-par` |
-   | `S3_CLE`, `S3_SECRET` | `serveur` | la clé de 6.2 |
+   | `S3_CLE`, `S3_SECRET` | `serveur` | la clé de 4 |
    | `S3_BUCKET_FACTURES`, `S3_BUCKET_FICHIERS` | `serveur` | `facturx-factures`, `facturx-fichiers` |
-   | `BREVO_API_KEY` | `serveur` | la clé de l'API Brevo ; **jamais `simule`** |
+   | `BREVO_API_KEY` | `serveur` | la clé de l'API Brevo (2, 6) ; **jamais `simule`** |
    | `COMPTE_EXPEDITEUR` | `serveur` | `compte@ibird.dev` |
    | `RELANCES_EXPEDITEUR` | `serveur` | `relances@ibird.dev` |
 
@@ -569,66 +172,102 @@ Pas de *Pre-deployment command* : Coolify la lance par `docker exec` dans le con
 
    **Après toute restauration de la base, suspendre la tâche `purge` jusqu'à ce que la restauration soit vérifiée.** La purge efface les PDF du bucket qu'aucune facture ne cite, entre 1 et 7 jours d'âge : une base restaurée d'une sauvegarde de la veille ne cite pas les factures émises depuis, et la nuit suivante effacerait leurs PDF.
 
-### 6.4 Vérifications du serveur
+## 6. Vérifications du serveur
 
 - `curl -s https://facturx.ibird.dev/serveur/sante` → `{"base":"ok"}` (200).
 - `curl -s https://facturx.ibird.dev/serveur/nimporte` → `{"code":"INTROUVABLE",…}` en JSON : c'est le serveur qui répond, pas le nginx du site.
 - `curl -s -o /dev/null -w '%{http_code}\n' 'https://facturx.ibird.dev/serveur/auth/verify-email?token=x'` → `404` : aucune route ne prend de jeton dans l'adresse (les liens des courriels le portent dans le fragment, que le Studio poste à `/serveur/auth/verifier`).
-- **Traefik écrase `X-Real-Ip`** : quatre connexions refusées avec un en-tête forgé, `for i in 1 2 3 4; do curl -s -o /dev/null -w '%{http_code} ' -H 'Origin: https://facturx.ibird.dev' -H 'Content-Type: application/json' -H 'X-Real-Ip: 203.0.113.77' -d '{"email":"personne@exemple.fr","password":"mauvais-mdp"}' https://facturx.ibird.dev/serveur/auth/sign-in/email; done` (la quatrième répond 429), puis, dans le terminal de la base, `psql -U postgres -d facturx -Atc "select count(*) from limites_debit where cle like '203.0.113.77|%'"` → `0`. Un `1` veut dire que Traefik laisse passer l'en-tête du client (4) : à corriger avant d'ouvrir.
+- **Traefik écrase `X-Real-Ip`** : quatre connexions refusées avec un en-tête forgé, `for i in 1 2 3 4; do curl -s -o /dev/null -w '%{http_code} ' -H 'Origin: https://facturx.ibird.dev' -H 'Content-Type: application/json' -H 'X-Real-Ip: 203.0.113.77' -d '{"email":"personne@exemple.fr","password":"mauvais-mdp"}' https://facturx.ibird.dev/serveur/auth/sign-in/email; done` (la quatrième répond 429), puis, dans le terminal de la base, `psql -U postgres -d facturx -Atc "select count(*) from limites_debit where cle like '203.0.113.77|%'"` → `0`. Un `1` veut dire que Traefik laisse passer l'en-tête du client (5, 4) : à corriger avant d'ouvrir.
 - Le lendemain : l'exécution de `purge` dans *Scheduled Tasks*, au statut réussi.
+- **Les e-mails du compte (D76)**, avec un **compte d'essai** (une adresse que vous lisez, par exemple un alias `+essai`), à supprimer ensuite (ci-dessous) :
+  - *Créer un compte gratuit*, CGU acceptées : l'e-mail de confirmation arrive de `compte@ibird.dev`, ses en-têtes disent `spf=pass`, `dkim=pass` et `dmarc=pass` (Gmail : *Afficher l'original*) ; son objet est « Confirmez votre adresse e-mail » et son bouton « Confirmer mon adresse ». L'ouvrir dans Gmail sur le web et sur mobile, en mode clair puis sombre : le texte reste lisible, rien n'est à charger ;
+  - le lien du bouton, copié sans être suivi, **commence par `https://facturx.ibird.dev/studio/#`** : le jeton est dans le fragment, et Brevo n'a pas réécrit le lien (2, 7). Le suivre : le Studio confirme l'adresse et ouvre la session ;
+  - une seconde inscription depuis `/en/studio/` (un autre alias) reçoit l'e-mail en anglais (« Confirm your email address »). Le mot de passe oublié part dans la langue enregistrée du compte, pas dans celle de la page qui le demande (D79).
+- **Émission et relance**, avec le même compte : renseigner l'entreprise (avec un SIREN : la relance l'exige), puis une facture dont l'acheteur a pour adresse de contact la vôtre, **datée d'il y a quelques jours (de cette année) et échue d'hier**. *Émettre* : la facture prend son numéro, son PDF s'ouvre (URL signée chez Scaleway, sans violation de CSP ni erreur CORS dans la console). *Relancer*, destinataire votre adresse : l'e-mail arrive de « *Nom de l'entreprise* via facturx » `<relances@ibird.dev>`, avec le PDF joint ; y répondre écrit à l'adresse du compte (`Reply-To`). Dans l'e-mail, dans l'ordre : le nom de l'entreprise en tête, l'encadré (numéro, reste dû, échéance), le texte relu, « *numéro*.pdf est joint à cet e-mail. », puis, hors de la carte, « Envoyé par *Entreprise* avec facturx. Pour lui écrire, répondez à cet e-mail. »
+- **Supprimer le compte d'essai** : dans le Studio, *Entreprise → Supprimer le compte*. Pour ne pas attendre 30 jours, comme pour les comptes d'essai du 9 novembre 2026 : dans le terminal de la base, avancer la demande de 31 jours, puis lancer la purge (*Scheduled Tasks → purge → Execute Now*) :
 
-### 6.5 Le site
+  ```sh
+  psql -X -U postgres -d facturx -v ON_ERROR_STOP=1 -v adresse='<adresse du compte d essai>' <<'SQL'
+  update public.entreprises set suppression_demandee_le = now() - interval '31 days'
+   where suppression_demandee_le is not null
+     and id in (select m.entreprise_id from public.membres m
+                  join public.utilisateurs u on u.id = m.user_id where u.email = lower(:'adresse'));
+  SQL
+  ```
 
-À la bascule seulement, l'application du site reçoit ses nouvelles **variables de construction** (*Build Variable*), et perd `FACTURX_SUPABASE_URL` et `FACTURX_SUPABASE_KEY` :
+  Ce qu'on doit voir : `UPDATE 1`, puis le bilan de la purge, `"comptes":1`. Ne jamais lancer cette requête sans la condition sur l'adresse.
+
+## 7. Le site
+
+L'application du site a deux **variables de construction** (*Build Variable*) pour le compte. À la bascule, elles remplacent celles de l'ancienne installation (12.4) :
 
 - `FACTURX_COMPTE` = `1` : le Studio offre le compte et parle au serveur sous `/serveur/` ; les pages du compte (CGU, sous-traitance) sont publiées.
 - `FACTURX_S3_PUBLIC` = `https://s3.fr-par.scw.cloud/facturx-factures/` : le bucket des URL signées des PDF, seule adresse extérieure de `connect-src` (`docker/ecrire-csp.sh` ; la barre finale en fait un préfixe, ajoutée si elle manque). Ni l'autre bucket ni un autre service S3 ne sont joignables depuis le Studio. Une image avec `FACTURX_COMPTE=1` et sans elle ne se construit pas.
 
 Le serveur se déploie avant le site. Ce qu'on doit voir : sur le Studio, la connexion, puis un PDF émis qui s'ouvre, sans violation de CSP ni erreur CORS dans la console du navigateur.
 
-### 6.6 La CI
+Ces variables font aussi publier les pages du compte (`site/README.md`, « Pages avec ou sans compte ») : l'accueil dit « avec ou sans compte », `/cgu/` et `/sous-traitance/` répondent 200. Les pages légales doivent donc être à jour **avant** de construire le site avec `FACTURX_COMPTE=1` : `site/cgu/`, `site/confidentialite/`, `site/sous-traitance/`, leurs versions `site/en/…`, le pied du Studio (`site-src/studio/i18n.ts`, `footPrivacyCompte`) et le registre (`docs/registre.md`). Ils nomment l'éditeur (Ibird, particulier, sans SIREN), l'hébergeur du site (Hetzner), l'hébergeur du serveur ([[HÉBERGEUR, PAYS]]), Scaleway, Brevo, l'absence de sauvegarde (D77) et les durées de conservation. À reprendre si l'un de ces points change ; un nouveau sous-traitant ultérieur s'annonce par e-mail à chaque compte au moins 30 jours avant de prendre effet (accord de sous-traitance, article 7 ; D78), sous un nouveau numéro de version (le même dans les pages et dans `CGU_VERSION`, `site-src/studio/compte/index.ts`, au format `AAAA-MM` que la base exige). **Une relecture de ces textes par un juriste** reste à faire (D78).
 
-`.github/workflows/serveur.yml`, à chaque push : la pile `docker-compose.yml` (Postgres 17 et pgTAP, MinIO, Mailpit), `pnpm compte:test` (pgTAP du serveur, Vitest du serveur, tests du Studio contre le serveur avec `FACTURX_SERVEUR_TESTS=1`, PDF émis passés à veraPDF), puis le fichier Compose de Coolify vérifié (valeurs factices), la sauvegarde et la restauration (`pnpm sauvegarde:test`, 6.7), et l'image du serveur construite, migrant une base neuve et répondant sur `/serveur/sante`. En local, la même chose : `docker compose up -d --wait`, `pnpm build`, `pnpm compte:test`. Le job `compte` de `ci.yml` garde les tests de Supabase (`pnpm compte:test:supabase`) jusqu'à la bascule.
+## 8. Déployer une nouvelle version, et la CI
 
-### 6.7 La sauvegarde de nuit
+Coolify construit et déploie l'application `serveur` et le site à chaque push sur `main`. Le service `migrer` applique d'abord les nouvelles migrations (5, 7) ; une migration en échec arrête le déploiement et laisse l'ancien conteneur en service. Une version qui change le Studio et le serveur à la fois : le serveur d'abord, puis le site. Une migration publiée ne se modifie plus (`MIGRATION_MODIFIEE`) : elle se corrige par une nouvelle.
 
-`scripts/sauvegarde-coolify.sh` sauvegarde la base et les deux buckets en une archive chiffrée par `age`, chaque nuit à **2 h 23** (Europe/Paris), **avant** la purge de 3 h 17. Elle remplace `scripts/sauvegarde.sh` (Supabase) à la bascule. Ce qu'elle fait :
+`.github/workflows/serveur.yml`, à chaque push : la pile `docker-compose.yml` (Postgres 17 et pgTAP, MinIO, Mailpit), `pnpm compte:test` (pgTAP du serveur, Vitest du serveur, tests du Studio contre le serveur avec `FACTURX_SERVEUR_TESTS=1`, PDF émis passés à veraPDF), puis le fichier Compose de Coolify vérifié (valeurs factices), la sauvegarde et la restauration (`pnpm sauvegarde:test`, 9), et l'image du serveur construite, migrant une base neuve et répondant sur `/serveur/sante`. En local, la même chose : `docker compose up -d --wait`, `pnpm build`, `pnpm compte:test`.
+
+## 9. La sauvegarde de nuit
+
+**Prête, non planifiée (D77, D79).** Les textes en vigueur disent que le Service ne fait pas de copie de sauvegarde. Tant que c'est le cas, l'application de sauvegarde peut être installée et essayée sur des données d'essai, mais la tâche planifiée `sauvegarde` **n'est pas posée** sur la production. La reprendre, c'est d'abord reprendre les textes : Scaleway reçoit alors un traitement de plus (les sauvegardes), à annoncer par e-mail à chaque compte au moins 30 jours avant le premier dépôt, sous un nouveau numéro de version ; la politique de confidentialité retrouve une ligne « Sauvegardes » avec sa durée (§ 5) et l'engagement de son § 7. Les textes d'avant D77, qui la décrivaient, sont ceux du commit `830dfef`.
+
+`scripts/sauvegarde-coolify.sh` sauvegarde la base et les deux buckets en une archive chiffrée par `age`, chaque nuit à **2 h 23** (Europe/Paris), **avant** la purge de 3 h 17. Ce qu'elle fait :
 
 1. `pg_dump --format=custom --no-owner` de la base entière (schéma, données, droits). Elle se connecte en **`facturx_proprietaire`** : il possède toutes les tables et aucune n'est en `force row level security`, donc il lit toutes les lignes sans être superutilisateur. Aucun autre rôle ne convient (`facturx_systeme` n'a aucun droit sur le schéma ; `facturx_serveur` ne lit rien seul). Le conteneur de sauvegarde porte donc l'URL du propriétaire, comme `migrer` : il n'écoute sur aucun port.
 2. La copie des buckets `facturx-factures` et `facturx-fichiers` ; tout objet compté avant la copie doit être arrivé.
 3. Le **manifeste** (`manifeste.json`, dans l'archive) : date, version de `pg_dump`, migrations de `public.migrations`, nombre de lignes de **chaque** table (relu dans le dump), et objets et octets de chaque bucket. Ses chiffres ne sont jamais écrits dans le journal.
 4. Une archive `tar` (`manifeste.json`, `base.dump`, `stockage/`), chiffrée pour `AGE_RECIPIENT`, déposée dans le bucket de sauvegarde sous **`coolify/facturx-coolify-<date UTC>.tar.age`**, puis vérifiée par sa taille (non nulle, égale à celle envoyée) et son en-tête `age`. Le script ne peut pas la relire : la clé privée n'est pas sur le serveur.
-5. La **rétention** : les archives `coolify/` de plus de 12 semaines sont effacées, seulement après ce dépôt vérifié. Une nuit en échec (base injoignable, dépôt refusé) sort avant, et n'efface rien. Trois garde-fous contre une horloge détraquée du conteneur : les **14 archives les plus récentes** (par leur nom, qui porte la date) ne sont jamais effacées, quel que soit leur âge ; si le nom de ce soir précède celui d'une archive déjà présente, la rétention n'a pas lieu (avertissement dans le journal) ; `SAUVEGARDE_RETENTION_JOURS` ne descend pas sous 7. Un effacement qui échoue n'est qu'un **avertissement** (le dépôt du jour a réussi, la tâche reste verte) : c'est ce qui arrive avec le **verrouillage d'objets** si sa durée dépasse 84 jours. Avec le **versionnement**, un effacement ne pose qu'un marqueur et les versions effacées restent facturées : poser une règle de cycle de vie qui expire les versions non courantes (30 jours au plus, 1.12).
+5. La **rétention** : les archives `coolify/` de plus de 12 semaines sont effacées, seulement après ce dépôt vérifié. Une nuit en échec (base injoignable, dépôt refusé) sort avant, et n'efface rien. Trois garde-fous contre une horloge détraquée du conteneur : les **14 archives les plus récentes** (par leur nom, qui porte la date) ne sont jamais effacées, quel que soit leur âge ; si le nom de ce soir précède celui d'une archive déjà présente, la rétention n'a pas lieu (avertissement dans le journal) ; `SAUVEGARDE_RETENTION_JOURS` ne descend pas sous 7. Un effacement qui échoue n'est qu'un **avertissement** (le dépôt du jour a réussi, la tâche reste verte) : c'est ce qui arrive avec le **verrouillage d'objets** si sa durée dépasse 84 jours. Avec le **versionnement**, un effacement ne pose qu'un marqueur et les versions effacées restent facturées : poser une règle de cycle de vie qui expire les versions non courantes (30 jours au plus, ci-dessous).
 
 **Client S3 : `rclone`.** Un binaire Go d'une quinzaine de Mio, contre une centaine pour l'AWS CLI (Python) ; il parle à Scaleway et à MinIO en adresses « chemin », se règle par variables d'environnement seules (aucun fichier de clés ne s'écrit), et donne le nombre d'objets et d'octets d'un bucket en une commande, ce que le manifeste consigne. L'image est `serveur/sauvegarde.Dockerfile` (Alpine, `postgresql17-client`, `age`, `rclone`, `jq`) ; elle reste en veille, la tâche planifiée y lance le script.
 
 **Installation, une fois.**
 
-1. **Le bucket des sauvegardes** chez Scaleway, comme en 1.12 (privé, `fr-par`, versionnement ou verrouillage d'objets recommandés, clé d'API propre) ; **la paire de clés age** aussi, en 1.12 (2) : la clé privée reste hors du serveur, dans le gestionnaire de mots de passe et en copie hors ligne. Pour les clés S3 de lecture des deux buckets, une clé distincte de celle du serveur, en lecture seule, si Scaleway le permet.
+1. **Le bucket des sauvegardes** chez Scaleway et **la paire de clés age**, ci-dessous (« Le bucket et la clé ») : la clé privée reste hors du serveur, dans le gestionnaire de mots de passe et en copie hors ligne. Pour les clés S3 de lecture des deux buckets, une clé distincte de celle du serveur, en lecture seule, si Scaleway le permet.
 2. **L'application Coolify** : *+ New → Application → Dockerfile* (ou *Public/Private Repository* avec le mode de construction *Dockerfile*), même dépôt, **Dockerfile location** `/serveur/sauvegarde.Dockerfile`, **base directory** `/` (le contexte est la racine du dépôt), aucun port, aucun domaine, sur le même réseau que la base. Variables, les secrets en « secret » :
 
    | Variable | Valeur |
    | --- | --- |
    | `SAUVEGARDE_DB_URL` | `postgres://facturx_proprietaire:<mot de passe>@<hote-db>:5432/facturx` (la même que `DATABASE_URL_PROPRIETAIRE`) |
-   | `S3_ENDPOINT`, `S3_REGION`, `S3_CLE`, `S3_SECRET`, `S3_BUCKET_FACTURES`, `S3_BUCKET_FICHIERS` | ceux du serveur (6.3) |
+   | `S3_ENDPOINT`, `S3_REGION`, `S3_CLE`, `S3_SECRET`, `S3_BUCKET_FACTURES`, `S3_BUCKET_FICHIERS` | ceux du serveur (5) |
    | `SAUVEGARDE_S3_BUCKET`, `SAUVEGARDE_S3_CLE`, `SAUVEGARDE_S3_SECRET` | le bucket des sauvegardes et sa clé |
    | `SAUVEGARDE_S3_ENDPOINT`, `SAUVEGARDE_S3_REGION` | facultatifs : `https://s3.fr-par.scw.cloud` et `fr-par` par défaut |
    | `AGE_RECIPIENT` | la clé **publique** (`age1…`) ; le script refuse une clé privée |
 
-3. **La tâche planifiée** : dans cette application, *Scheduled Tasks → + Add*, nom `sauvegarde`, commande `sauvegarde-coolify.sh`, fréquence `23 2 * * *`, conteneur de l'application. Elle suit le fuseau du serveur Coolify (réglé à `Europe/Paris` en 6.3) : elle passe donc à 2 h 23 heure de Paris, 54 minutes avant la purge (`17 3 * * *`), jamais en même temps.
-4. **Le premier passage, à la main** : *Scheduled Tasks → sauvegarde → Execute Now*. On doit lire `sauvegarde : base (pg_dump (PostgreSQL) 17.…)`, `bucket factures`, `bucket fichiers`, `déposée et vérifiée`, `rétention de 84 jours, 0 archive(s)…`. Chez Scaleway, l'objet est dans `coolify/`. Puis **la restauration d'essai** (6.8) avant l'ouverture.
+3. **La tâche planifiée**, seulement une fois la sauvegarde annoncée par les textes (ci-dessus) : dans cette application, *Scheduled Tasks → + Add*, nom `sauvegarde`, commande `sauvegarde-coolify.sh`, fréquence `23 2 * * *`, conteneur de l'application. Elle suit le fuseau du serveur Coolify (réglé à `Europe/Paris` en 5) : elle passe donc à 2 h 23 heure de Paris, 54 minutes avant la purge (`17 3 * * *`), jamais en même temps.
+4. **Le premier passage, à la main** (sur la production, seulement alors aussi ; avant, contre une base et des buckets d'essai) : *Scheduled Tasks → sauvegarde → Execute Now*. On doit lire `sauvegarde : base (pg_dump (PostgreSQL) 17.…)`, `bucket factures`, `bucket fichiers`, `déposée et vérifiée`, `rétention de 84 jours, 0 archive(s)…`. Chez Scaleway, l'objet est dans `coolify/`. Puis **la restauration d'essai** (10).
 
 **Surveiller.** Coolify marque l'exécution en échec et notifie : un échec se traite le jour même. Une fois par mois, regarder la liste du bucket (une archive par nuit, sur 12 semaines).
 
 **Essayer en local.** `pnpm sauvegarde:test` (la pile `docker compose up -d --wait` allumée) construit l'image, remplit une base et trois buckets jetables, sauvegarde avec une clé age jetable, vérifie la rétention (une nuit en échec n'efface rien), vide tout, restaure, puis compare l'empreinte de chaque table et le SHA-256 de chaque fichier ; il vérifie aussi les refus (bucket ou base non vide) et qu'un manifeste qui ment fait échouer la restauration. Il tourne dans `serveur.yml`, sans aucun secret.
 
-### 6.8 Restaurer une sauvegarde de Coolify
+### Le bucket et la clé
+
+1. **Scaleway** : dans un projet distinct de celui des buckets du serveur (par exemple `facturx-sauvegardes`), *Object Storage → Create bucket* : région **Paris** (`fr-par`), visibilité **privée**, un nom unique, par exemple `facturx-sauvegardes-<suffixe>`. Puis *IAM → Applications* : une application `facturx-sauvegarde`, une politique qui lui donne `ObjectStorageFullAccess` sur ce seul projet, et une clé d'API pour elle. La clé d'accès (`SCW…`) et la clé secrète vont dans les variables de l'application de sauvegarde et dans le gestionnaire de mots de passe : il faut aussi les avoir pour restaurer.
+
+   **Cette clé peut effacer les sauvegardes** : la rétention les efface avec elle. Pour s'en garder sans rien changer au script, activer le **versionnement**, ou mieux le **verrouillage d'objets** (*Object Lock*, qui suppose le versionnement ; il s'active à la création comme sur un bucket existant, mais ne se désactive plus). Ce que la documentation de Scaleway admet (relue le 9 novembre 2026, *Object lock* et *Lifecycle rules*) : une rétention par défaut, posée seulement par l'API S3 (`put-object-lock-configuration`, `"DefaultRetention": {"Mode": "COMPLIANCE", "Days": 84}`), et dans le cycle de vie `NoncurrentVersionExpiration` (`"NoncurrentDays": 30`), `"Expiration": {"ExpiredObjectDeleteMarker": true}` et `AbortIncompleteMultipartUpload` (`"DaysAfterInitiation": 1`). Une archive vit alors 115 jours au plus. Une rétention de plus de 84 jours ferait échouer l'effacement de la rétention : ce n'est qu'un avertissement (ci-dessus). **À vérifier avant le premier dépôt** : qu'un dépôt de `rclone` passe dans un bucket verrouillé.
+2. **La paire de clés age**, sur votre machine (déjà créée sur celle de l'éditeur) :
+
+   ```sh
+   mkdir -p ~/.config/facturx && age-keygen -o ~/.config/facturx/sauvegarde.key
+   ```
+
+   La commande affiche `Public key: age1…` : c'est `AGE_RECIPIENT`. **La clé privée** (le fichier `sauvegarde.key`, qui commence par `AGE-SECRET-KEY-`) ne va ni dans le dépôt, ni dans Coolify, ni chez Scaleway : dans le gestionnaire de mots de passe, plus une copie hors ligne. Sans elle, aucune archive ne se relit. `AGE_RECIPIENT` admet plusieurs clés publiques, séparées par des espaces.
+
+## 10. Restaurer une sauvegarde de Coolify
 
 `scripts/restaurer-coolify.sh <archive.tar.age> --cle <clé privée>` restaure dans une base et des buckets **vides**. Il refuse toute cible qui ne l'est pas, sans rien y écrire, et il n'a volontairement **aucune option pour écraser** : on vide (ou on recrée) la cible soi-même, en le décidant.
 
 1. **Récupérer l'archive** chez Scaleway (`coolify/facturx-coolify-<date>.tar.age`, la dernière en général), avec la clé du bucket, sur une machine de confiance : `rclone` (ou la console Scaleway).
 2. **Préparer la cible.**
-   - *Base perdue* : une base `facturx` neuve (6.1, étapes 1 à 3), les **rôles joués** (`serveur/sql/roles.sql`, mots de passe posés) et **aucune migration** : l'archive porte le schéma, `public.migrations` comprise. Le serveur et `migrer` restent arrêtés.
+   - *Base perdue* : une base `facturx` neuve (3, étapes 1 à 3), les **rôles joués** (`serveur/sql/roles.sql`, mots de passe posés) et **aucune migration** : l'archive porte le schéma, `public.migrations` comprise. Le serveur et `migrer` restent arrêtés.
    - *Buckets perdus* : les deux buckets, vides, avec leur clé.
 3. **Lancer la restauration** dans un conteneur de l'image de sauvegarde (le terminal de l'application de sauvegarde, dans Coolify), la clé privée posée un instant dans un fichier à lire seulement, supprimé ensuite (`shred -u`). Les secrets se saisissent sans écho, jamais en clair dans la commande :
 
@@ -650,9 +289,160 @@ Le serveur se déploie avant le site. Ce qu'on doit voir : sur le Studio, la con
 
 **Une restauration d'essai** (avant l'ouverture, puis une fois par trimestre) se fait ainsi dans une base et des buckets jetables, sans suspendre la purge de la production (elle ne les concerne pas) ; ce que `pnpm sauvegarde:test` éprouve chaque fois que le code change.
 
-### 6.9 Migration depuis Supabase
+## 11. Sécurité et nuances
 
-L'outil de la bascule, `node dist/migration-cli.js` (`serveur/src/migration/`), dans l'image du serveur. Le guide de bascule dit **quand** le lancer (Supabase fermé aux écritures, le site encore sur Supabase) ; ici, **comment**.
+- **Les jetons des e-mails ne passent jamais par une adresse.** Les liens de confirmation, de réinitialisation et de changement d'adresse portent leur jeton dans le fragment (`/studio/#action=…&jeton=…`), que le navigateur n'envoie pas ; le Studio le poste au serveur (`/serveur/auth/verifier`, `reset-password`). Les routes de Better Auth qui prennent un jeton dans l'adresse (`GET /serveur/auth/verify-email`, `GET /serveur/auth/reset-password/…`) répondent **404** (`serveur/src/app.ts`, `ROUTES_A_JETON`) ; et le nginx du site, qui ne devrait jamais voir `/serveur/`, n'en journalise rien (`access_log off`, `docker/nginx.conf`) : une adresse égarée qui porterait un jeton ne laisse pas de trace. 6 le vérifie.
+- **L'adresse du client vient de Traefik, et de lui seul** (`X-Real-Ip`, 5, 4) : tout réglage qui ferait confiance aux en-têtes du client (`forwardedHeaders.insecure`, `trustedIPs`) rouvrirait les limites de débit. Un CDN placé devant le site imposerait de revoir l'en-tête et les `trustedIPs`.
+- **Les URL signées des PDF valent 60 secondes**, et seul le serveur en signe : le navigateur n'a aucune clé de Scaleway. La CSP du site n'ouvre que le bucket des factures (`FACTURX_S3_PUBLIC`, 7).
+- **Une requête qui modifie quelque chose** sans en-tête `Origin` égal à `FACTURX_ORIGINE` reçoit 403 `ORIGINE`, en plus du cookie `SameSite=Strict`.
+- **Les journaux du conteneur `serveur`** : une ligne JSON par erreur, jamais de corps de requête, de cookie, de mot de passe, de jeton ni d'en-tête `Authorization`. Ils vivent avec le conteneur : un déploiement les remplace (politique de confidentialité, § 5). Vérifier que le proxy de Coolify ne tient pas de journal d'accès (*Servers → Proxy*) : s'il en tenait un, les adresses IP des requêtes `/serveur/` y seraient, et la politique ne le dit pas.
+- **`FACTURX_SECRET_AUTH`** signe les sessions et les jetons des e-mails : le changer ferme toutes les sessions et rend morts les liens en cours.
+- **Le plafond de Brevo est commun.** Les e-mails du compte et les relances partagent le plafond quotidien de Brevo ; les relances en permettent 20 par jour et par compte. Une poignée de comptes actifs suffit à l'atteindre : passer à un palier payant avant.
+- **Un seul serveur, une seule base** (spec § 2) : pas de haute disponibilité. Une panne du serveur de Coolify arrête le compte ; le Studio sans compte et le validateur, servis par le site, aussi s'ils sont sur la même machine.
+
+## 12. La bascule
+
+*Le passage de Supabase au serveur de Coolify (D79), daté : le guide a été écrit le 14 décembre 2026, la bascule a eu lieu le [[DATE]]. Il suit le § 12 de la spec pas à pas, amendé par l'accord de sous-traitance (D78) : l'annonce part à J-30 au moins. Les commandes de l'outil de migration sont en 12.5.*
+
+### 12.1 La liste, dans l'ordre
+
+**D'abord, la contrainte des 30 jours.** L'hébergeur du serveur et Scaleway sont de nouveaux sous-traitants ultérieurs : l'accord de sous-traitance (article 7, D78) engage à les annoncer par e-mail à chaque compte **au moins 30 jours avant** qu'ils prennent effet. `[[DATE]]`, la date annoncée, est le premier jour où ils reçoivent des données de production : la répétition générale (12.3, étape 2) ne la précède pas, et le jour J la suit de près (le même jour, ou dans la semaine ; au-delà, un court e-mail le dit).
+
+- [ ] **Avant l'annonce** : le nom et le pays de l'hébergeur connus, et `[[HÉBERGEUR, PAYS]]` remplacé partout (`grep -rn '\[\[' site site-src docs/compte.md docs/registre.md docs/decisions.md`) ; `[[VERSION]]` choisie, au format `AAAA-MM` (la base refuse un autre format), et `[[DATE]]` fixée ; les accords de traitement des données de l'hébergeur et de Scaleway lus, et gardés en copie datée (`docs/registre.md`, section 4).
+- [ ] **J-30 au moins** : l'annonce envoyée (12.2).
+- [ ] **Avant `[[DATE]]`, sans donnée de production** : l'installation faite et vérifiée, sections 2 à 7. Dont, chez Scaleway, l'écriture conditionnelle qui répond **412** (`PreconditionFailed`, ni 409 ni une seconde écriture acceptée) et `DeleteObjects` (4, 4), et les noms des politiques IAM de la clé `facturx-serveur` (4, 2) ; Traefik qui écrase `X-Real-Ip` de bout en bout (6) ; les routes à jeton en 404 (6) ; `pnpm sauvegarde:test` vert, et l'application de sauvegarde essayée sur des données d'essai (9, 10), sans tâche planifiée (D77).
+- [ ] **Avant `[[DATE]]`** : la répétition locale, sur une copie des données de production chargée dans la pile locale de la machine de l'éditeur (12.3, étape 1).
+- [ ] **À partir de `[[DATE]]`** : la répétition générale sur la base de Coolify (12.3, étape 2), puis base et buckets vidés.
+- [ ] **Jour J** : 12.4. Au moindre écart avant la réouverture : 12.6.
+- [ ] **Après la réouverture** : 12.7 ; 30 jours plus tard, la suppression du projet Supabase.
+
+### 12.2 L'annonce
+
+À chaque compte, à son adresse, **au moins 30 jours avant `[[DATE]]`**, dans sa langue (l'anglais si `langue` vaut `en`, le français sinon). À l'échelle d'aujourd'hui, l'e-mail part à la main (D78), de `hello@ibird.dev`, chaque adresse en copie cachée. La liste se lit dans l'éditeur SQL de Supabase, en lecture seule ; elle ne s'enregistre ni dans le dépôt ni dans un fichier partagé :
+
+```sql
+select email, raw_user_meta_data ->> 'langue' as langue
+  from auth.users where deleted_at is null and email is not null order by 2, 1;
+```
+
+Remplacer `[[DATE]]`, `[[VERSION]]` et `[[HÉBERGEUR, PAYS]]` avant l'envoi. Une réponse qui s'oppose au changement se traite dans le délai (accord de sous-traitance, article 7). **Ne rien envoyer** avant que l'éditeur l'ait décidé.
+
+**En français**
+
+> **Objet :** facturx : votre compte change d'hébergeur le [[DATE]]
+>
+> Bonjour,
+>
+> Vous avez un compte facturx. Le [[DATE]], le compte quitte son hébergeur actuel, Supabase, pour notre propre serveur. Vos factures, clients, catalogue, paiements et relances sont repris tels quels.
+>
+> Ce qui change pour vous :
+>
+> - Le [[DATE]], le compte sera indisponible pendant une heure au plus. Le Studio sans compte et le validateur restent accessibles.
+> - Vous devrez vous reconnecter une fois. Votre mot de passe ne change pas.
+> - Pour changer de mot de passe, le formulaire demandera votre mot de passe actuel.
+> - Les liens des e-mails du compte (confirmation, mot de passe oublié, changement d'adresse) auront une autre forme. Un lien reçu avant le [[DATE]] ne fonctionnera plus : demandez-en un nouveau.
+> - Un changement d'adresse e-mail en cours ce jour-là sera abandonné : votre adresse actuelle reste. Refaites la demande ensuite.
+>
+> À partir du [[DATE]], vos données seront hébergées chez [[HÉBERGEUR, PAYS]] (le serveur et la base de données) et chez Scaleway SAS, à Paris (France), pour les PDF, logos et polices. Supabase ne les hébergera plus. Brevo continue d'envoyer les e-mails. La politique de confidentialité, l'accord de sous-traitance et les CGU passent ce jour-là à la version [[VERSION]], publiée sur le site.
+>
+> Si vous vous opposez à ce changement de sous-traitants, répondez à cet e-mail avant le [[DATE]]. Vous pouvez aussi exporter vos données (« Exporter mes données ») et supprimer votre compte.
+>
+> Ibird, éditeur de facturx
+> hello@ibird.dev
+
+**In English**
+
+> **Subject:** facturx: your account moves to a new host on [[DATE]]
+>
+> Hello,
+>
+> You have a facturx account. On [[DATE]], the account leaves its current host, Supabase, for our own server. Your invoices, customers, catalogue, payments and reminders are carried over as they are.
+>
+> What changes for you:
+>
+> - On [[DATE]], the account will be unavailable for one hour at most. The Studio without an account and the validator stay available.
+> - You will need to sign in again once. Your password does not change.
+> - To change your password, the form will ask for your current password.
+> - Links in the account's e-mails (confirmation, forgotten password, change of address) will look different. A link received before [[DATE]] will no longer work: ask for a new one.
+> - A change of e-mail address still pending that day will be dropped: your current address stays. Ask again afterwards.
+>
+> From [[DATE]], your data will be hosted by [[HÉBERGEUR, PAYS]] (the server and the database) and by Scaleway SAS, in Paris (France), for PDFs, logos and fonts. Supabase will no longer host it. Brevo keeps sending the e-mails. The privacy policy, the data processing agreement and the terms of use move to version [[VERSION]] that day, published on the site.
+>
+> If you object to this change of sub-processors, reply to this e-mail before [[DATE]]. You can also export your data (“Export my data”) and delete your account.
+>
+> Ibird, publisher of facturx
+> hello@ibird.dev
+
+### 12.3 Les répétitions
+
+**Étape 1 : la répétition locale** (spec § 12, 1), avant `[[DATE]]`, sur la machine de l'éditeur. La source est la production Supabase, **lue seulement** ; la cible, la pile locale. Elle éprouve l'outil sur les vraies données sans les confier à un nouveau sous-traitant.
+
+```sh
+docker compose down -v && docker compose up -d --wait   # une pile locale vide
+docker compose exec -T postgres psql -U postgres -d facturx -v ON_ERROR_STOP=1 \
+  -v mot_de_passe_proprietaire=facturx -v mot_de_passe_serveur=facturx -f - <serveur/sql/roles.sql
+pnpm build && pnpm serveur:build
+cd serveur
+node --env-file=.env.example dist/migrer-cli.js   # les migrations
+read -rs MIGRATION_SOURCE_URL      # la connexion directe de Supabase (12.5)
+read -r SOURCE_S3_CLE && read -rs SOURCE_S3_SECRET
+export MIGRATION_SOURCE_URL SOURCE_S3_CLE SOURCE_S3_SECRET
+export MIGRATION_CIBLE_URL=postgres://facturx_proprietaire:facturx@localhost:54329/facturx
+export SOURCE_S3_ENDPOINT=https://<ref>.supabase.co/storage/v1/s3 SOURCE_S3_REGION=<région>
+node --env-file=.env.example dist/migration-cli.js transferer
+node --env-file=.env.example dist/migration-cli.js controler; echo "code $?"
+```
+
+`--env-file` ne donne que les variables absentes de l'environnement : ici, les `S3_*` de MinIO. Ce qu'on doit voir : comme en 12.5. **Le contrôle passe juste après le transfert, avant toute connexion** : une session ouverte est un écart. Puis, avec le serveur local (`node --env-file=.env.example dist/index.js`, dans un autre terminal ouvert dans `serveur/`), votre propre compte se connecte avec son mot de passe de production :
+
+```sh
+read -r EMAIL && read -rs MDP
+jq -n --arg e "$EMAIL" --arg p "$MDP" '{email: $e, password: $p}' | curl -s -o /dev/null -w '%{http_code}\n' \
+  -H 'Origin: http://localhost:3000' -H 'Content-Type: application/json' -d @- \
+  http://localhost:3000/serveur/auth/sign-in/email   # 200
+unset MDP
+```
+
+Enfin, **effacer ces données de production de la machine** : `docker compose down -v` (la base et les buckets de MinIO), `unset MIGRATION_SOURCE_URL SOURCE_S3_SECRET`.
+
+**Étape 2 : la répétition générale** (spec § 12, 2), à partir de `[[DATE]]`, sur la base de Coolify, à une heure creuse. Supabase reste ouvert : une écriture pendant le transfert donnerait un écart au contrôle, ce que la répétition doit savoir.
+
+1. Le serveur déployé, sa base migrée et vide, les deux buckets vides (sections 3 à 5).
+2. `transferer`, puis `controler` aussitôt, sans écart (12.5). Avant toute connexion.
+3. Votre propre compte se connecte, par `curl` comme à l'étape 1 (`https://facturx.ibird.dev/serveur/auth/sign-in/email`, avec `Origin: https://facturx.ibird.dev`). Les vérifications complètes de 6 (e-mails, émission, PDF, relance) attendent le jour J : le site en service parle encore à Supabase. Un contrôle relancé après cette connexion compterait la session comme un écart : c'est attendu.
+4. Relever la durée du transfert : c'est elle qui fixe la coupure annoncée (une heure au plus).
+5. **Vider la base et les buckets.** Dans le terminal de la base :
+
+   ```sh
+   psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'drop database facturx with (force)' -c 'create database facturx'
+   ```
+
+   puis rejouer `serveur/sql/roles.sql` dans la nouvelle base (3, étape 3, sans `\password` : les mots de passe des rôles restent) et redéployer l'application `serveur` (`migrer` rejoue les migrations). Les deux buckets se vident dans la console de Scaleway (*Empty bucket*) ou par `scw s3 rm s3://facturx-factures --recursive` et de même pour `facturx-fichiers` (4). Ce qu'on doit voir ensuite : `{"base":"ok"}` sur `/serveur/sante`, et `scw s3 ls s3://facturx-factures --recursive` vide.
+
+La spec demande aussi une restauration complète de la sauvegarde avant la bascule (§ 9). Tant que D77 tient, la sauvegarde ne s'essaie que sur des données d'essai (avant `[[DATE]]`, 9 et 10) : une archive de la répétition générale déposerait des données de production dans le bucket des sauvegardes, un traitement que les textes n'annoncent pas.
+
+### 12.4 Le jour J
+
+Dans l'ordre, à l'heure annoncée, en notant l'heure de chaque étape :
+
+1. **Le compte en maintenance.** Dans Coolify, l'application du site : retirer les variables de construction `FACTURX_SUPABASE_URL` et `FACTURX_SUPABASE_KEY`, puis redéployer `main` (encore l'ancien code) : le Studio n'offre plus le compte ; le Studio sans compte et le validateur restent. Puis **fermer Supabase aux écritures** d'un onglet resté ouvert : les fonctions, en posant `FACTURX_ORIGINES=https://maintenance.invalid` (`supabase secrets set --env-file <fichier hors du dépôt>`, comme tous les secrets des fonctions) : un navigateur ne peut plus les appeler (CORS) ; PostgREST, en désactivant l'API de données dans le tableau de bord du projet (*Project Settings → Data API*). Ces deux gestes sont à éprouver avant (sur un projet d'essai, ou à la répétition générale, quelques minutes) : s'ils ne tiennent pas, le contrôle le verra, mais la coupure s'allongera. Éviter la passe de nuit de Supabase (`17 3 * * *` UTC).
+2. **L'export final de Supabase** (spec § 12, 4), archivé chiffré, hors du dépôt, gardé jusqu'à la suppression du projet (12.7) :
+
+   ```sh
+   read -rs MIGRATION_SOURCE_URL && export MIGRATION_SOURCE_URL
+   pg_dump --data-only --schema=public --table=auth.users "$MIGRATION_SOURCE_URL" \
+     | age -r <age1… : la clé publique de 9> > ~/facturx-supabase-<date>.sql.age
+   ```
+
+   `pg_dump` doit être de la version 17 au moins (`postgresql@18` sur la machine de l'éditeur convient).
+3. **Le transfert puis le contrôle**, dans le terminal du conteneur `serveur` (12.5) : `transferer`, puis **aussitôt** `controler`, **avant que quiconque se connecte au nouveau serveur** (une session dans la cible est un écart). `code 0` et `"nombreEcarts":0`, sinon 12.6.
+4. **Le site pointé vers le serveur** : fusionner la branche dans `main` (les pages légales à la version `[[VERSION]]`, `CGU_VERSION` comprise), puis, dans l'application du site, les variables `FACTURX_COMPTE=1` et `FACTURX_S3_PUBLIC` (7), et redéployer : le serveur d'abord, le site ensuite.
+5. **Le compte de test** (spec § 13, dernier point) : les vérifications de 6, avec un compte d'essai neuf : il se connecte, lit une facture, ouvre son PDF, en émet une avec le numéro suivant ; puis il est supprimé (6, « Supprimer le compte d'essai »). Se connecter aussi avec votre propre compte repris : ses factures et leurs PDF sont là. Pendant ces minutes, le site offre déjà le compte : si un retour arrière s'impose, compter d'abord les sessions des autres comptes (`select count(*) from public.sessions`, dans le terminal de la base) ; leurs écritures seraient perdues.
+6. **La réouverture** : la tâche `purge` de l'application `serveur` active (5, 8) ; rien n'est plus écrit dans Supabase. Le retour arrière n'est plus possible : un problème se corrige sur le nouveau serveur.
+
+### 12.5 Migration depuis Supabase
+
+L'outil de la bascule, `node dist/migration-cli.js` (`serveur/src/migration/`), dans l'image du serveur. La bascule (12.3 et 12.4) dit **quand** le lancer (Supabase fermé aux écritures, le site encore sur Supabase) ; ici, **comment**.
 
 - **`transferer`** copie, dans cet ordre : les fichiers des buckets `factures` et `fichiers` de Supabase vers `facturx-factures` et `facturx-fichiers` (avec leur type ; un objet déjà là et identique, par SHA-256, est compté `deja`, un objet différent arrête tout), puis la base **en une seule transaction** : `auth.users` vers `utilisateurs` et `comptes_auth` (empreintes bcrypt reprises telles quelles, converties en scrypt à la première connexion), puis les tables métier avec leurs identifiants. Un échec ne laisse **rien** dans la base cible ; on corrige et on relance la même commande (les fichiers déjà copiés sont reconnus). Il refuse, sans rien écrire, une cible qui a déjà des comptes ou des entreprises, une source dont les tables ne sont pas celles qu'il connaît, et des comptes intransférables : deux adresses identiques à la casse près, un compte sans adresse, supprimé, anonyme ou sans version de CGU. Il les cite par identifiant ; on règle le cas dans Supabase, puis on relance.
 - **`controler`** compare la source et la cible (spec § 13) : lignes de chaque table et chaque ligne champ par champ, une clé en double, chaque utilisateur avec son empreinte et sa confirmation, `sessions`, `verifications` et `entreprises_purgees` vides, par entreprise le nombre de factures, la somme des TTC et le dernier numéro, la numérotation, et chaque objet des deux buckets par SHA-256 et type. **Code 1 au premier écart : la bascule s'arrête.** Un écart cite la table, la clé, le champ et les deux valeurs ; les adresses, noms, empreintes et contenus sont masqués. À lancer juste après `transferer`, **avant toute connexion** au nouveau serveur : une session ouverte ou une facture émise sont des écarts. Seule une empreinte bcrypt devenue une empreinte scrypt de Better Auth, au format exact, est admise (comptée dans `empreintesConverties`).
@@ -662,9 +452,9 @@ Les deux écrivent **une ligne JSON** : le rapport (`utilisateurs`, `nonConfirme
 Ce qu'il faut :
 
 - **La source** : la connexion **directe** de Supabase (*Project Settings → Database → Connection string → Direct connection*, port 5432, rôle `postgres`), pas le pooler ;
-- **la cible** : `postgres://facturx_proprietaire:<mot de passe>@<hote-db>:5432/facturx`, migrations appliquées (6.3, `migrer`) ;
+- **la cible** : `postgres://facturx_proprietaire:<mot de passe>@<hote-db>:5432/facturx`, migrations appliquées (5, `migrer`) ;
 - **les clés S3 de Supabase Storage** : *Project Settings → Storage → S3 Connection* : l'adresse (`https://<ref>.supabase.co/storage/v1/s3`), la région du projet, et une clé d'accès créée pour l'occasion (à révoquer ensuite) ;
-- les buckets Scaleway : les variables `S3_*` du serveur (6.3), déjà posées dans son conteneur.
+- les buckets Scaleway : les variables `S3_*` du serveur (5), déjà posées dans son conteneur.
 
 Dans le terminal du conteneur `serveur` (Coolify, *Terminal*), les secrets saisis sans écho :
 
@@ -684,6 +474,21 @@ node dist/migration-cli.js controler; echo "code $?"
 Ce qu'on doit voir : `{"transfert":"fait",…}` avec `lignes` et `fichiers` aux chiffres attendus, puis `{"controle":"aucun écart","nombreEcarts":0,…}` et `code 0`. Tout autre résultat arrête la bascule.
 
 **Essayer en local** : `FACTURX_MIGRATION_TESTS=1 pnpm --filter facturx-serveur exec vitest run test/migration.test.ts`, la pile Supabase (`pnpm compte:start`) et la pile Compose allumées. La source y est une base jetable au schéma exact de Supabase, sur son Postgres, et les fichiers passent par son point S3.
+
+### 12.6 Le retour arrière
+
+Possible jusqu'à la réouverture (12.4, 6), et seulement jusque-là : Supabase n'a pas été touché, sinon fermé.
+
+1. Rouvrir Supabase : `FACTURX_ORIGINES=https://facturx.ibird.dev` (par `--env-file`), l'API de données réactivée.
+2. Redéployer l'ancien site : `main` d'avant la fusion (annuler la fusion, ou déployer son commit dans Coolify), avec `FACTURX_SUPABASE_URL` et `FACTURX_SUPABASE_KEY`, sans `FACTURX_COMPTE` ni `FACTURX_S3_PUBLIC`.
+3. Vider la base et les buckets de Coolify (12.3, étape 2, 5) avant de réessayer.
+4. Si l'annonce donnait une date, un court e-mail aux comptes dit la nouvelle.
+
+### 12.7 Après la réouverture
+
+- **Le jour même** : révoquer la clé S3 de Supabase Storage créée pour le transfert ; effacer de la machine `~/facturx-supabase-<date>.sql.age` seulement après l'avoir copié hors ligne. Vérifier le lendemain l'exécution de `purge` (réussie). La tâche `sauvegarde` reste non planifiée tant que D77 tient (9).
+- **Le dépôt** (tâche 18 du plan) : retirer `supabase/`, `.github/workflows/compte-deploy.yml`, `sauvegarde.yml`, `scripts/sauvegarde.sh`, `scripts/restaurer.sh`, `compte-polices.mjs`, `compte-preparer.mjs` et leurs tests, les scripts `compte:*` de Supabase, le job `compte` de `ci.yml` (`pnpm compte:test:supabase`, gardé jusque-là), et l'outil de migration (`serveur/src/migration/`), qui dépend de la pile Supabase ; le `LICENSE` racine dit alors que `serveur/` est sous AGPL. Puis, dans GitHub, les secrets `SUPABASE_*`, `SCALEWAY_*`, `SAUVEGARDE_DB_URL` et `AGE_RECIPIENT`, et la variable `SAUVEGARDE_ACTIVE`.
+- **30 jours plus tard**, sans incident : un dernier export archivé (comme en 12.4, 2), puis la suppression du projet Supabase par l'éditeur (*Project Settings → General → Delete project*), et la révocation du jeton `SUPABASE_ACCESS_TOKEN` (*Account → Access Tokens*). Le registre (`docs/registre.md`, section 4) ne garde alors Supabase que comme historique.
 
 ## Annexe : la mesure locale de D74 (tâche 2, 6 novembre 2026)
 

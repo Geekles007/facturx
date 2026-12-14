@@ -486,6 +486,8 @@ Cette mesure laisse aussi de côté, et la confirmation doit le regarder :
 - le reste de la requête d'émission (lecture du corps, validation, appels à la base et au stockage), dont seules les parties calculées comptent dans le budget ;
 - le CPU lui-même : `performance.now()` donne du temps écoulé, et le runtime local a franchi sa limite douce de 1 s sur des requêtes de 0,9 s environ, signe que le démarrage du worker et le chargement des modules comptent aussi.
 
+*La confirmation n'a plus d'objet depuis D79 (14 décembre 2026) : le rendu passe sur un serveur Node, sans le budget des Edge Functions.*
+
 ## 2026-11-08 — Session 28 : le compte en production
 
 ### D75. Supabase au plan Free, à Francfort : une seule sauvegarde, chaque nuit, chez Scaleway
@@ -501,6 +503,8 @@ La spec prévoyait un projet au plan Pro, en région Paris (`eu-west-3`) (§ 4, 
 **Les textes sont repris sans changer de version.** La politique de confidentialité, l'accord de sous-traitance, les CGU et le Studio disent Francfort, la copie chiffrée de chaque nuit comme seule sauvegarde, et un jour pour les journaux de l'hébergeur. La version reste `2026-11` : les passages qui parlent du compte ne sont publiés qu'avec les variables de Supabase (`docs/compte.md`, 1.9), que le site n'a pas encore (`/cgu/` répond 404 le 8 novembre 2026). Personne ne les a donc acceptés dans leur forme précédente.
 
 **Le passage au plan Pro reste ouvert**, sans migration : transférer le projet vers une organisation Pro. Il rendrait les sauvegardes de Supabase, le contrôle des mots de passe et 7 jours de journaux ; la politique de confidentialité (§ 5 et 7) et l'accord de sous-traitance seraient alors à reprendre. La sauvegarde de chaque nuit chez Scaleway resterait.
+
+*Remplacée par D79 (14 décembre 2026) : le compte quitte Supabase pour Postgres et un serveur Node sur Coolify.*
 
 ## 2026-11-09 — Session 29 : les e-mails
 
@@ -554,3 +558,22 @@ Le 9 novembre 2026, l'éditeur a demandé si la relecture des textes par un juri
 **Hors de l'accord.** Le registre des traitements (article 30), que facturx doit tenir comme responsable et comme sous-traitant, est écrit : `docs/registre.md`. Il note ce qui reste à vérifier : une copie datée de l'accord de Supabase et l'abonnement à ses annonces de sous-traitants, et l'accord de Brevo, que cette relecture n'a pas pu lire. Reste aussi la sauvegarde : l'article 32 demande de pouvoir rétablir les données après un incident, ce que D77 reporte. C'est la question à poser en premier à un juriste.
 
 **La version reste `2026-11`**, comme en D75, D76 et D77 : au 9 novembre 2026, seuls des comptes d'essai de l'éditeur l'ont acceptée. Désormais, la reprise de la sauvegarde (Scaleway, nouveau sous-traitant ultérieur) demande d'annoncer la nouvelle version 30 jours avant le premier dépôt.
+
+## 2026-12-14 — Session 31 : la sortie de Supabase
+
+### D79. Sortie de Supabase : Postgres et un serveur Node sur Coolify, les fichiers chez Scaleway
+**Remplace D75.** Le compte du Studio quitte le projet Supabase (plan Free, `eu-central-1`, D75). Il passe sur une base Postgres 17 et un serveur Node à nous (`serveur/`, Hono, Better Auth, sous AGPL-3.0-or-later comme `supabase/`, D73), tous deux sur le Coolify de l'éditeur, chez [[HÉBERGEUR, PAYS]], dans l'Union européenne. Les fichiers vont chez Scaleway (`fr-par`, Paris), dans deux buckets privés, `facturx-factures` et `facturx-fichiers`. Les e-mails restent chez Brevo. La spec est `docs/superpowers/specs/2026-12-14-sortie-de-supabase-design.md`, validée par l'éditeur le 14 décembre 2026 ; le guide d'exploitation et la bascule sont dans `docs/compte.md`.
+
+**Pourquoi.** Sans le plan Pro (25 $ par mois), un projet Free trop peu actif est mis en pause. Le service tient ainsi au même endroit que le site. L'API payante de la spec suivante (`2026-12-14-api-et-abonnements-design.md`) sera servie par un serveur, sans le budget de CPU des Edge Functions. La RLS, les déclencheurs et leurs tests pgTAP sont repris. Le navigateur ne parle plus à la base : il passe par des routes du serveur sous `/serveur/`, sur l'origine du site, par le rôle `facturx_utilisateur`, sous RLS.
+
+**Ce qui change pour les comptes.** Chacun se reconnecte une fois : les sessions ne se reprennent pas. Les mots de passe se reprennent : une empreinte bcrypt de Supabase est vérifiée, puis remplacée par une empreinte scrypt à la première connexion. Un mot de passe de 6 caractères, l'ancien minimum, se connecte toujours ; 8 sont demandés à l'inscription et au changement. Le changement de mot de passe demande le mot de passe actuel. Les liens des e-mails portent leur jeton dans le fragment de l'adresse (`/studio/#action=…&jeton=…`), que le Studio poste au serveur : il ne passe ni dans une adresse demandée au serveur, ni dans un journal.
+
+**D76 sur le serveur.** Le cadre et les textes des e-mails du compte restent ceux de D76 (`site-src/courriels/compte.ts`), composés par le serveur et envoyés par l'API de Brevo, et non plus par des modèles posés chez Supabase. La langue vit dans une colonne, `utilisateurs.langue` (migration `0003_langue.sql`, `fr`, `en` ou absente). Deux écarts avec la tâche 5 du plan, qui faisait suivre la langue de la page :
+- la réinitialisation et le renvoi de la confirmation partent dans la langue **enregistrée du compte**, pas dans celle de la page qui les demande. C'était déjà le comportement de Supabase avec D76. Un compte repris sans langue reçoit le français jusqu'à sa première ouverture du Studio, qui pose la sienne ;
+- une langue autre que `fr` ou `en` est refusée en 400 `LANGUE`, à l'inscription comme au changement. Supabase gardait toute valeur et écrivait alors en français. L'outil de migration reprend une langue invalide comme absente et cite ces comptes (`languesIgnorees`).
+
+**D74 n'est plus à confirmer.** Sa confirmation sur le projet déployé (budget de 2 s de CPU et 256 Mo d'une Edge Function) n'a pas été faite, et elle n'a plus d'objet : le serveur Node n'a pas ce budget. L'émission rend toujours le PDF dans sa requête, et le plafond de 2 000 × 2 000 pixels des logos reste.
+
+**Les textes changent de version.** L'hébergeur du serveur et Scaleway sont de nouveaux sous-traitants ultérieurs ; Supabase en sort. D78 engage à annoncer un tel changement par e-mail à chaque compte au moins 30 jours avant qu'il prenne effet. La politique de confidentialité, l'accord de sous-traitance, les CGU, le Studio et le registre (`docs/registre.md`) passent à une nouvelle version (`[[VERSION]]`, en vigueur le `[[DATE]]`). Le numéro est à reporter dans `CGU_VERSION` (`site-src/studio/compte/index.ts`) à la bascule. Ces textes ne disent plus « chiffrées au repos par l'hébergeur » : c'était vrai de Supabase, il reste à le vérifier chez l'hébergeur du serveur. La sauvegarde de Coolify existe (`scripts/sauvegarde-coolify.sh`), mais **D77 tient** : les textes ne promettent pas de sauvegarde, et la tâche planifiée n'est pas posée tant que l'éditeur ne l'a pas annoncée.
+
+**Supabase, ensuite.** Rien n'est plus écrit dans Supabase après la réouverture. Le projet est supprimé 30 jours après la bascule, sans incident, après un dernier export archivé. La spec demandait aussi qu'une sauvegarde du nouveau serveur ait été restaurée avec succès : tant que D77 tient, c'est la restauration d'essai de la CI (`pnpm sauvegarde:test`) et celle de la répétition générale. `supabase/`, `compte-deploy.yml`, `sauvegarde.yml` et l'outil de migration sont retirés du dépôt après la réouverture ; l'historique git les garde.

@@ -2,7 +2,7 @@
 
 Le registre des activités de traitement de facturx (RGPD, article 30). facturx traite des données personnelles à deux titres : comme **responsable** pour les comptes et les journaux du site (article 30, paragraphe 1), et comme **sous-traitant** de chaque utilisateur pour les données de ses clients (article 30, paragraphe 2). L'exemption des structures de moins de 250 personnes ne s'applique pas : ces traitements ne sont pas occasionnels.
 
-Il décrit les textes de la version `2026-11` (CGU, [politique de confidentialité](../site/confidentialite/index.html), [accord de sous-traitance](../site/sous-traitance/index.html)), état au 9 novembre 2026. Il se reprend avec eux : nouvelle version, nouveau sous-traitant, nouvelle donnée, autre durée, reprise de la sauvegarde (D77).
+Il décrit les textes de la version `[[VERSION]]` (CGU, [politique de confidentialité](../site/confidentialite/index.html), [accord de sous-traitance](../site/sous-traitance/index.html)), en vigueur le [[DATE]], à la sortie de Supabase (D79). La version `2026-11`, du 9 novembre 2026 à cette date, nommait Supabase et ses transferts : elle se lit dans l'historique du dépôt (commit `5f83ed7`). Il se reprend avec les textes : nouvelle version, nouveau sous-traitant, nouvelle donnée, autre durée, reprise de la sauvegarde (D77).
 
 **Qui tient le registre.** Ibird, particulier, éditeur du site et du service à titre non professionnel et gratuit. Contact : `hello@ibird.dev`. Aucun délégué à la protection des données n'est désigné : l'article 37 ne l'impose pas ici (ni autorité publique, ni suivi régulier et systématique à grande échelle, ni données sensibles à grande échelle).
 
@@ -15,10 +15,10 @@ Il décrit les textes de la version `2026-11` (CGU, [politique de confidentialit
 | Finalités | Créer et gérer le compte, connecter l'utilisateur, confirmer son adresse, réinitialiser son mot de passe, lui écrire dans sa langue ; garder la preuve de son acceptation des CGU ; établir ses factures à l'image de son entreprise ; compter, en totaux, les comptes créés et actifs, les factures émises et les relances envoyées |
 | Bases légales | Exécution du contrat (article 6.1.b) ; intérêt légitime pour les totaux d'usage (article 6.1.f) |
 | Personnes concernées | Les utilisateurs titulaires d'un compte |
-| Données | Adresse e-mail, mot de passe (haché par Supabase Auth), langue de l'interface, version des CGU acceptée et date ; entreprise de l'utilisateur : nom, SIREN, adresse, numéro de TVA, coordonnées de paiement, apparence, logo et police déposés ; traces du serveur d'authentification (inscription, connexions, et pour certains évènements l'adresse IP) |
-| Destinataires | Supabase (hébergement, authentification, stockage) ; Brevo (e-mails du compte : confirmation, mot de passe oublié, changement d'adresse) |
-| Transferts hors de l'UE | Singapour (Supabase Pte. Ltd., la société avec laquelle facturx contracte) et États-Unis (Supabase Inc., support et exploitation), quand ces tâches l'exigent ; encadrés par les clauses contractuelles types de la décision 2021/914, reprises dans l'accord de traitement des données de Supabase |
-| Durées | Tant que le compte existe ; à sa suppression, 30 jours de délai de grâce, puis effacement à la première passe de nuit qui suit ; journaux techniques de l'hébergeur : un jour ; aucune sauvegarde (D77) |
+| Données | Adresse e-mail, mot de passe (haché par le serveur du Service), langue de l'interface, version des CGU acceptée et date ; entreprise de l'utilisateur : nom, SIREN, adresse, numéro de TVA, coordonnées de paiement, apparence, logo et police déposés ; sessions du serveur (adresse IP et navigateur de chaque connexion) |
+| Destinataires | [[HÉBERGEUR, PAYS]] (hébergement du serveur du Service et de sa base) ; Scaleway (stockage des PDF, logos et polices, région `fr-par`, Paris) ; Brevo (e-mails du compte : confirmation, mot de passe oublié, changement d'adresse) |
+| Transferts hors de l'UE | Aucun prévu : hébergement dans l'UE ([[HÉBERGEUR, PAYS]] ; Scaleway, Paris). À confirmer à la lecture de leurs accords de traitement (section 4) |
+| Durées | Tant que le compte existe ; à sa suppression, 30 jours de délai de grâce, puis effacement à la première passe de nuit qui suit ; journaux techniques du serveur du Service : effacés à chaque mise à jour du serveur ; aucune sauvegarde (D77) |
 | Sécurité | Section 3 |
 
 ### 1.2 Le journal des statistiques du site
@@ -53,8 +53,8 @@ Il décrit les textes de la version `2026-11` (CGU, [politique de confidentialit
 | Catégories de traitements | Héberger et conserver ; émettre les factures (numérotation, contrôle, production du PDF) ; calculer les statuts de paiement et le tableau de bord ; envoyer les relances que l'utilisateur demande ; exporter et supprimer |
 | Personnes concernées | Les clients de l'utilisateur quand ce sont des particuliers ou des entrepreneurs individuels, et les interlocuteurs qu'il désigne chez ses clients |
 | Données | Nom ou raison sociale, nom de l'interlocuteur, adresse postale, SIREN, SIRET et numéro de TVA, adresse e-mail et téléphone de contact ; contenu des factures (lignes et montants) ; paiements saisis ; relances envoyées (destinataire, objet, texte) |
-| Sous-traitants ultérieurs | Supabase (hébergement, authentification, stockage, fonctions du Service ; région `eu-central-1`, Francfort) ; Brevo (envoi des relances ; hébergement dans l'UE) |
-| Transferts hors de l'UE | Ceux de Supabase, comme en 1.1 |
+| Sous-traitants ultérieurs | [[HÉBERGEUR, PAYS]] (hébergement du serveur du Service et de sa base) ; Scaleway (stockage des PDF, logos et polices ; région `fr-par`, Paris) ; Brevo (envoi des relances ; hébergement dans l'UE) |
+| Transferts hors de l'UE | Comme en 1.1 |
 | Durée | Celle du compte, jusqu'à l'effacement qui suit sa suppression (accord de sous-traitance, article 10) |
 | Sécurité | Section 3 |
 
@@ -64,18 +64,19 @@ Description générale (article 32, paragraphe 1), détaillée dans la politique
 
 - des règles d'accès sur chaque table, qui refusent par défaut : un compte ne lit ni n'écrit les données d'un autre ;
 - les écritures qui engagent juridiquement (émission, relance) faites uniquement par des fonctions du serveur ; aucune facture émise ne se modifie ni ne se supprime depuis le navigateur ;
-- des espaces de stockage privés, ouverts par des liens signés valables 60 secondes ;
-- la clé de service de la base, gardée dans les secrets des fonctions du serveur, jamais envoyée au navigateur ;
-- un chiffrement au repos par l'hébergeur (pas de chiffrement de bout en bout : le Service lit les factures pour les émettre et les relancer) ;
-- **aucune sauvegarde à ce jour** (D77) : l'export est le moyen, pour l'utilisateur, d'en garder une copie. La capacité de rétablir les données après un incident (article 32, paragraphe 1, c) manque donc ; la sauvegarde prévue est décrite dans `docs/compte.md`, 1.12.
+- des espaces de stockage privés : les PDF s'ouvrent par des liens signés valables 60 secondes, les logos et les polices par le serveur seul ;
+- les accès à la base et au stockage, gardés dans la configuration du serveur, jamais envoyés au navigateur ;
+- pas de chiffrement de bout en bout : le Service lit les factures pour les émettre et les relancer. Le chiffrement au repos dépend des hébergeurs ; les textes n'en promettent plus depuis la sortie de Supabase (D79) ;
+- **aucune sauvegarde à ce jour** (D77) : l'export est le moyen, pour l'utilisateur, d'en garder une copie. La capacité de rétablir les données après un incident (article 32, paragraphe 1, c) manque donc ; la sauvegarde prévue est décrite dans `docs/compte.md`, 9 (prête, non planifiée).
 
 ## 4. Les accords avec les sous-traitants ultérieurs
 
-- **Supabase.** Son accord de traitement des données (*Data Processing Addendum*) fait partie de ses conditions d'utilisation et prend effet avec elles ; leur acceptation vaut signature des clauses contractuelles types (décision 2021/914 ; module 2 pour les données dont facturx est responsable, module 3, de sous-traitant à sous-traitant, pour celles des clients des utilisateurs). Le sous-traitant est Supabase Pte. Ltd. (Singapour). Supabase annonce ses propres changements de sous-traitants au moins 30 jours à l'avance, à qui s'est abonné à ces annonces (liste : `supabase.com/legal/customer-resources/subprocessor-list`) : s'y abonner, pour suivre qui traite les données en aval. Lu le 9 novembre 2026 sur `supabase.com/legal/customer-resources/data-processing-addendum` : en garder une copie datée.
+- **[[HÉBERGEUR, PAYS]]** et **Scaleway** (depuis la sortie de Supabase, D79). À lire et à garder en copie datée : l'accord de traitement des données de chacun (en principe avec leurs conditions), où leurs propres sous-traitants traitent les données, et s'ils peuvent y accéder hors de l'UE (support, exploitation).
+- **Supabase**, jusqu'à la suppression du projet (30 jours après la bascule, D79). Son accord de traitement des données (*Data Processing Addendum*) fait partie de ses conditions d'utilisation et prend effet avec elles ; leur acceptation vaut signature des clauses contractuelles types (décision 2021/914 ; module 2 pour les données dont facturx est responsable, module 3, de sous-traitant à sous-traitant, pour celles des clients des utilisateurs). Le sous-traitant est Supabase Pte. Ltd. (Singapour). Supabase annonce ses propres changements de sous-traitants au moins 30 jours à l'avance, à qui s'est abonné à ces annonces (liste : `supabase.com/legal/customer-resources/subprocessor-list`) : s'y abonner, pour suivre qui traite les données en aval. Lu le 9 novembre 2026 sur `supabase.com/legal/customer-resources/data-processing-addendum` : en garder une copie datée.
 - **Brevo.** À vérifier : que son accord de traitement des données s'applique au compte (en principe avec ses conditions d'utilisation), et où ses propres sous-traitants traitent les données.
 
 ## 5. Ce que les textes engagent à faire
 
-- Annoncer par e-mail, à l'adresse de chaque compte, tout ajout ou remplacement d'un sous-traitant ultérieur au moins 30 jours avant qu'il prenne effet (accord de sous-traitance, article 7). La reprise de la sauvegarde chez Scaleway en est un.
+- Annoncer par e-mail, à l'adresse de chaque compte, tout ajout ou remplacement d'un sous-traitant ultérieur au moins 30 jours avant qu'il prenne effet (accord de sous-traitance, article 7). La sortie de Supabase (D79) en est un : [[HÉBERGEUR, PAYS]] et Scaleway, annoncés au moins 30 jours avant la bascule (`docs/compte.md`, « La bascule »). La reprise de la sauvegarde (D77) en serait un autre si elle n'est pas annoncée avec eux.
 - Prévenir l'utilisateur, par e-mail, d'une violation de données qui touche les données de ses clients au plus tard 48 heures après en avoir pris connaissance (accord de sous-traitance, article 9) ; pour les données dont facturx est responsable, notifier la CNIL dans les 72 heures si la violation présente un risque (article 33).
 - Répondre aux demandes d'exercice des droits envoyées à `hello@ibird.dev` dans le mois (article 12, paragraphe 3) ; renvoyer vers l'utilisateur celles qui portent sur les données de ses clients.

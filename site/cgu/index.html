@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Conditions générales d'utilisation — facturx</title>
-<meta name="description" content="Conditions d'utilisation du compte facturx : factures conservées sur un serveur, suivi des paiements, relances, suppression du compte. Version 2026-11.">
+<meta name="description" content="Conditions d'utilisation du compte facturx : factures conservées sur un serveur, suivi des paiements, relances, suppression du compte. Version [[VERSION]].">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <meta property="og:title" content="Conditions générales d'utilisation">
-<meta property="og:description" content="Conditions d'utilisation du compte facturx : factures conservées sur un serveur, suivi des paiements, relances, suppression du compte. Version 2026-11.">
+<meta property="og:description" content="Conditions d'utilisation du compte facturx : factures conservées sur un serveur, suivi des paiements, relances, suppression du compte. Version [[VERSION]].">
 <meta property="og:url" content="https://facturx.ibird.dev/cgu/">
 <link rel="canonical" href="https://facturx.ibird.dev/cgu/">
 <link rel="alternate" hreflang="fr" href="https://facturx.ibird.dev/cgu/">
@@ -47,7 +47,7 @@
 
 <main id="contenu" class="legal">
   <div class="wrap">
-    <p class="chip"><span class="dot"></span>Version 2026-11</p>
+    <p class="chip"><span class="dot"></span>Version [[VERSION]]</p>
     <h1>Conditions générales d'utilisation</h1>
     <p class="lede">Ces conditions encadrent l'usage d'un compte facturx&nbsp;: vos factures conservées sur un serveur, le suivi des paiements et les relances. Le Studio sans compte et le validateur en ligne ne les requièrent pas&nbsp;: ils s'exécutent dans votre navigateur.</p>
     <nav class="legal-nav" aria-label="Textes juridiques">
@@ -59,9 +59,9 @@
     <h2>1. Éditeur et version</h2>
     <p>Le service facturx (le «&nbsp;Service&nbsp;») est édité par la personne ou la société désignée ci-dessous. «&nbsp;Nous&nbsp;» et «&nbsp;facturx&nbsp;» la désignent.</p>
     <p>Éditeur et directeur de la publication&nbsp;: <b>Ibird</b>, particulier, à titre non professionnel et gratuit. Contact&nbsp;: <a href="mailto:hello@ibird.dev">hello@ibird.dev</a>.</p>
-    <p>Hébergeur du site&nbsp;: Hetzner Online GmbH, Industriestr.&nbsp;25, 91710 Gunzenhausen, Allemagne, +49&nbsp;9831&nbsp;505-0. Les données des comptes sont hébergées par Supabase, décrit dans la <a href="../confidentialite/#destinataires">politique de confidentialité</a>.</p>
-    <p>Ces conditions portent le numéro de version <b>2026-11</b> et s'appliquent depuis le 8&nbsp;novembre&nbsp;2026. En créant un compte, vous acceptez cette version&nbsp;: son numéro est enregistré avec votre compte, avec la date de votre acceptation.</p>
-    <p>Le code du Service est public, dans le <a href="https://github.com/Geekles007/facturx">dépôt GitHub</a> de facturx. Le dossier <code>supabase/</code> (schéma, règles d'accès, fonctions d'émission et de relance) est publié sous licence AGPL-3.0-or-later, le reste du dépôt sous licence MIT.</p>
+    <p>Hébergeur du site&nbsp;: Hetzner Online GmbH, Industriestr.&nbsp;25, 91710 Gunzenhausen, Allemagne, +49&nbsp;9831&nbsp;505-0. Les données des comptes sont hébergées par [[HÉBERGEUR, PAYS]] et Scaleway, décrits dans la <a href="../confidentialite/#destinataires">politique de confidentialité</a>.</p>
+    <p>Ces conditions portent le numéro de version <b>[[VERSION]]</b> et s'appliquent depuis le [[DATE]]. En créant un compte, vous acceptez cette version&nbsp;: son numéro est enregistré avec votre compte, avec la date de votre acceptation.</p>
+    <p>Le code du Service est public, dans le <a href="https://github.com/Geekles007/facturx">dépôt GitHub</a> de facturx. Le dossier <code>serveur/</code> (schéma, règles d'accès, serveur du Service&nbsp;: émission, relances) est publié sous licence AGPL-3.0-or-later, le reste du dépôt sous licence MIT.</p>
     </section>
 
     <section id="perimetre">
@@ -138,14 +138,14 @@
     <ol>
     <li><b>Vous exportez d'abord.</b> Le Studio vous fait passer par «&nbsp;Exporter mes données&nbsp;» et vous rappelle que conserver vos factures dix ans est une obligation légale qui vous incombe.</li>
     <li><b>Vous demandez la suppression.</b> À partir de là, le Service refuse d'émettre une facture et d'envoyer une relance. À chaque connexion, le Studio ne propose plus que l'export, «&nbsp;Annuler la suppression&nbsp;» et «&nbsp;Se déconnecter&nbsp;».</li>
-    <li><b>Après 30 jours, à la première passe de nuit qui suit, tout est effacé</b>, dans cet ordre&nbsp;: les PDF et les fichiers, votre identifiant de connexion, les données de votre entreprise (factures, clients, catalogue, paiements, relances), puis les traces de vos connexions que garde le serveur d'authentification. C'est irréversible.</li>
+    <li><b>Après 30 jours, à la première passe de nuit qui suit, tout est effacé</b>, dans cet ordre&nbsp;: les données de votre entreprise (factures, clients, catalogue, paiements, relances), votre identifiant de connexion avec les traces de vos connexions que garde le serveur, puis les PDF et les fichiers. C'est irréversible.</li>
     </ol>
-    <p>Pendant ces 30 jours, vous pouvez annuler la suppression et retrouver votre compte tel quel. Le sort des journaux techniques de l'hébergeur est décrit dans la <a href="../confidentialite/#conservation">politique de confidentialité</a>.</p>
+    <p>Pendant ces 30 jours, vous pouvez annuler la suppression et retrouver votre compte tel quel. Le sort des journaux techniques du serveur du Service est décrit dans la <a href="../confidentialite/#conservation">politique de confidentialité</a>.</p>
     </section>
 
     <section id="donnees">
     <h2>10. Données personnelles</h2>
-    <p>La <a href="../confidentialite/">politique de confidentialité</a> dit quelles données nous traitons, pourquoi, chez qui elles sont hébergées et combien de temps elles restent. Elles sont hébergées chez Supabase, une société américaine, dans la région eu-central-1 (Francfort, Allemagne)&nbsp;: la politique explique ce que cela change.</p>
+    <p>La <a href="../confidentialite/">politique de confidentialité</a> dit quelles données nous traitons, pourquoi, chez qui elles sont hébergées et combien de temps elles restent. Elles sont hébergées dans l'Union européenne, chez [[HÉBERGEUR, PAYS]] et chez Scaleway (Paris, France).</p>
     <p>L'<a href="../sous-traitance/">accord de sous-traitance</a> fait partie de ces conditions. Pour les données de vos clients, vous êtes responsable du traitement et facturx est votre sous-traitant (article 28 du RGPD). En acceptant ces conditions, vous acceptez cet accord.</p>
     </section>
 
