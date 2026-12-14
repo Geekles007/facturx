@@ -193,7 +193,7 @@ Client (curl, ERP, site)          Studio (statique, Coolify)
    ▼                                 ▼
 api.facturx.ibird.dev ──► serveur Node (Hono), conteneur Coolify
                             ├─ /v1/…        API publique : clé, offre, quota, contrat → Invoice
-                            ├─ /compte/…    routes privées du Studio : connexion, émission, clés, abonnement
+                            ├─ /serveur/…   routes privées du Studio : connexion, émission, clés, abonnement
                             ├─ /webhooks/paiements  signature vérifiée
                             └─ cœur d'émission (transaction, numéro, validation, PDF)
                                    ├──► Postgres (Coolify, réseau privé)
@@ -218,16 +218,16 @@ Ces points ne sont pas du code, mais l'API payante n'ouvre pas sans eux :
 
 ## 12. Préalable : quitter Supabase pour Postgres sur Coolify
 
-L'éditeur crée la base Postgres sur Coolify. Tout ce que Supabase fournissait autour d'elle est à remplacer. **Ce chantier mérite sa propre spec, à écrire et à construire avant celle-ci** ; voici ce qu'elle couvrira et les choix proposés :
+L'éditeur crée la base Postgres sur Coolify. Tout ce que Supabase fournissait autour d'elle est à remplacer. **Ce chantier a sa propre spec, `2026-12-14-sortie-de-supabase-design.md`, qui fait foi sur ce tableau** ; à construire avant celle-ci :
 
 | Ce que Supabase fournit aujourd'hui | Remplacé par (proposé) |
 |---|---|
 | Auth : inscription, confirmation, réinitialisation, session ; `auth.users` | Une bibliothèque d'authentification dans le serveur (Better Auth, **à valider**), sessions par cookie, e-mails par Brevo. Les comptes existants gardent leur mot de passe : on reprend les empreintes bcrypt de `auth.users`. |
-| RLS fondée sur `auth.uid()` | RLS conservée, sur `current_setting('app.user_id')` posé par le serveur à chaque transaction : les tests pgTAP d'isolation restent valables. |
-| PostgREST : lectures et écritures libres depuis le navigateur (clients, brouillons, paiements…) | Routes `/compte/…` du serveur ; le Studio remplace `supabase-js` par un client `fetch`. |
+| RLS fondée sur `auth.uid()` | RLS conservée, sur `current_setting('facturx.utilisateur')` posé par le serveur à chaque transaction : les tests pgTAP d'isolation restent valables. |
+| PostgREST : lectures et écritures libres depuis le navigateur (clients, brouillons, paiements…) | Routes `/serveur/…` du serveur ; le Studio remplace `supabase-js` par un client `fetch`. |
 | Storage : buckets `factures`, `fichiers`, `polices` | Scaleway Object Storage (`fr-par`, déjà employé pour les sauvegardes), URL présignées. |
 | Edge Functions `emettre`, `importer`, `relancer`, `supprimer-compte`, `purger` | Routes du serveur, en Node au lieu de Deno ; le SDK s'importe directement. |
-| `pg_cron` + `pg_net` (purge de nuit) | Tâche planifiée de Coolify qui appelle le serveur. |
+| `pg_cron` + `pg_net` (purge de nuit) | Tâche planifiée de Coolify qui lance la purge dans le conteneur du serveur. |
 | Sauvegarde de nuit (workflow GitHub vers Scaleway) | Sauvegarde planifiée de Coolify vers Scaleway. |
 
 Migration des données : un `pg_dump` des schémas `public` et `auth` du projet Supabase, réimporté, puis la copie des objets des buckets ; une fenêtre de maintenance annoncée aux comptes ouverts.
