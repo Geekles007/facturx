@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Sauvegarde chiffrée du compte sur Coolify (spec de sortie de Supabase, § 11) : la base Postgres 17 et
-# les deux buckets Scaleway, en une archive chiffrée par `age`, déposée dans un bucket de sauvegarde.
+# les deux buckets R2, en une archive chiffrée par `age`, déposée dans un bucket de sauvegarde.
 # Lancée chaque nuit à 2 h 23 par une tâche planifiée de Coolify, dans le conteneur de
 # serveur/sauvegarde.Dockerfile (docs/compte.md, § 9). Remplace scripts/sauvegarde.sh, qui sauvegarde
 # encore Supabase jusqu'à la bascule.
 #
-#   sauvegarde-coolify.sh                  dépose l'archive chez Scaleway et applique la rétention
+#   sauvegarde-coolify.sh                  dépose l'archive chez Cloudflare R2 et applique la rétention
 #   sauvegarde-coolify.sh --dossier <d>    écrit l'archive, chiffrée de même, dans le dossier <d> (essai)
 #
 # 1. La base : `pg_dump --format=custom` entière (schéma, données, droits), sans les propriétaires :
@@ -31,10 +31,12 @@
 #   SAUVEGARDE_DB_URL     URL Postgres du rôle facturx_proprietaire (le même que DATABASE_URL_PROPRIETAIRE)
 #   S3_ENDPOINT, S3_REGION, S3_CLE, S3_SECRET, S3_BUCKET_FACTURES, S3_BUCKET_FICHIERS
 #                         ceux du serveur (de préférence une clé en lecture seule de ces deux buckets)
-#   SAUVEGARDE_S3_BUCKET, SAUVEGARDE_S3_CLE, SAUVEGARDE_S3_SECRET    le bucket des sauvegardes (sans --dossier)
+#   SAUVEGARDE_S3_ENDPOINT, SAUVEGARDE_S3_BUCKET, SAUVEGARDE_S3_CLE, SAUVEGARDE_S3_SECRET
+#                         le bucket des sauvegardes (sans --dossier) ; le point d'accès n'a pas de valeur
+#                         par défaut : chez R2, il contient l'ID du compte
+#                         (https://<id-compte>.eu.r2.cloudflarestorage.com, juridiction UE)
 #   AGE_RECIPIENT         la ou les clés publiques age (age1…), séparées par des espaces
-# Facultatives : SAUVEGARDE_S3_ENDPOINT et SAUVEGARDE_S3_REGION (https://s3.fr-par.scw.cloud et fr-par),
-# SAUVEGARDE_RETENTION_JOURS (84, 7 au moins), PG_DUMP, PSQL, PG_RESTORE (chemins des outils).
+# Facultatives : SAUVEGARDE_S3_REGION (auto, la région de R2), SAUVEGARDE_RETENTION_JOURS (84, 7 au moins), PG_DUMP, PSQL, PG_RESTORE (chemins des outils).
 # SAUVEGARDE_SANS_PLANCHER=1 (essais seulement) lève le plancher de 7 jours.
 # L'URL de la base est décomposée en variables PG* : le mot de passe n'est dans aucune ligne de commande.
 #
@@ -45,8 +47,7 @@
 set -euo pipefail
 umask 077
 
-readonly SAUVEGARDE_S3_ENDPOINT="${SAUVEGARDE_S3_ENDPOINT:-https://s3.fr-par.scw.cloud}"
-readonly SAUVEGARDE_S3_REGION="${SAUVEGARDE_S3_REGION:-fr-par}"
+readonly SAUVEGARDE_S3_REGION="${SAUVEGARDE_S3_REGION:-auto}"
 # Le dossier des archives dans le bucket (distinct de `facturx/`, celui de scripts/sauvegarde.sh), et
 # leur durée de vie : 12 semaines.
 readonly PREFIXE='coolify/'
@@ -87,7 +88,8 @@ done
 
 requises=(SAUVEGARDE_DB_URL S3_ENDPOINT S3_REGION S3_CLE S3_SECRET S3_BUCKET_FACTURES
   S3_BUCKET_FICHIERS AGE_RECIPIENT)
-[[ -n "$dossier" ]] || requises+=(SAUVEGARDE_S3_BUCKET SAUVEGARDE_S3_CLE SAUVEGARDE_S3_SECRET)
+[[ -n "$dossier" ]] || requises+=(SAUVEGARDE_S3_ENDPOINT SAUVEGARDE_S3_BUCKET SAUVEGARDE_S3_CLE
+  SAUVEGARDE_S3_SECRET)
 manquants=()
 for nom in "${requises[@]}"; do
   [[ -n "${!nom:-}" ]] || manquants+=("$nom")
@@ -127,7 +129,7 @@ clair="$travail/clair"
 mkdir -p "$clair/stockage"
 
 # --- rclone, réglé par l'environnement seul : deux « remotes » S3 en adresses de chemin (MinIO, et
-# Scaleway aussi bien), les clés de chacun, aucun fichier de configuration, aucun contrôle ni création de
+# Cloudflare R2 aussi bien), les clés de chacun, aucun fichier de configuration, aucun contrôle ni création de
 # bucket (une clé restreinte à un bucket ne peut ni l'un ni l'autre).
 : >"$travail/rclone.conf"
 export RCLONE_CONFIG="$travail/rclone.conf"
@@ -169,7 +171,7 @@ migrations=$("$PSQL" -X -A -t -v ON_ERROR_STOP=1 \
 # entre les deux peut s'ajouter, jamais en manquer). Le manifeste donne ce qui est dans l'archive.
 objets='{}'
 # Le manifeste et l'archive nomment les buckets par leur rôle (`factures`, `fichiers`), non par leur nom
-# chez Scaleway : on peut restaurer vers d'autres buckets.
+# chez R2 : on peut restaurer vers d'autres buckets.
 for role in factures fichiers; do
   variable="S3_BUCKET_${role^^}"
   bucket="${!variable}"

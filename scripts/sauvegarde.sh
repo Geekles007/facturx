@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Sauvegarde chiffrée du compte (spec § 11, D75 : le plan Free de Supabase n'en fait pas, c'est donc
-# la seule ; un dump chiffré, déposé chez un autre hébergeur européen). Lancée chaque nuit par
+# la seule ; un dump chiffré, déposé chez un autre hébergeur, dans l'UE). Lancée chaque nuit par
 # .github/workflows/sauvegarde.yml ; on peut la lancer à la main, ou en local (docs/compte.md).
 #
-#   scripts/sauvegarde.sh                  dépose l'archive chez Scaleway (fr-par) et applique la rétention
+#   scripts/sauvegarde.sh                  dépose l'archive chez Cloudflare R2 (UE) et applique la rétention
 #   scripts/sauvegarde.sh --dossier <d>    écrit l'archive, chiffrée de même, dans le dossier <d> (essai)
 #
 # 1. Les données de la base (`pg_dump --data-only`) : le schéma `public` entier, et dans `auth` les seules
@@ -14,7 +14,7 @@
 #    `polices` se redépose par `pnpm compte:polices`.
 # 3. Une seule archive tar, chiffrée par `age` pour la clé publique `AGE_RECIPIENT` : la clé privée
 #    n'est ni dans le dépôt ni dans GitHub, et ce script ne peut pas relire ce qu'il écrit.
-# 4. Le dépôt chez Scaleway Object Storage, vérifié par sa taille, puis la rétention : les archives de
+# 4. Le dépôt chez Cloudflare R2 (bucket en juridiction UE), vérifié par sa taille, puis la rétention : les archives de
 #    plus de 12 semaines sont effacées, et seulement après le dépôt réussi d'une nouvelle.
 #
 # Variables (secrets du dépôt GitHub, voir docs/compte.md) :
@@ -22,11 +22,13 @@
 #   SUPABASE_S3_ENDPOINT             https://<ref>.storage.supabase.co/storage/v1/s3
 #   SUPABASE_S3_REGION               la région du projet (eu-central-1)
 #   SUPABASE_S3_ACCESS_KEY_ID, SUPABASE_S3_SECRET_ACCESS_KEY    clés S3 du stockage Supabase
-#   SCALEWAY_S3_BUCKET               le bucket des sauvegardes (sans --dossier)
-#   SCALEWAY_S3_ACCESS_KEY_ID, SCALEWAY_S3_SECRET_ACCESS_KEY    clés Scaleway (sans --dossier)
+#   SAUVEGARDE_S3_ENDPOINT           https://<id-compte>.eu.r2.cloudflarestorage.com (sans --dossier ;
+#                                    pas de valeur par défaut : il contient l'ID du compte R2)
+#   SAUVEGARDE_S3_BUCKET             le bucket des sauvegardes (sans --dossier)
+#   SAUVEGARDE_S3_CLE, SAUVEGARDE_S3_SECRET    la clé du jeton R2 des sauvegardes (sans --dossier)
 #   AGE_RECIPIENT                    la ou les clés publiques age (age1…), séparées par des espaces
 # Facultatives : PG_DUMP et PSQL (chemins des outils, de la version majeure du serveur ou plus),
-# SCALEWAY_S3_ENDPOINT et SCALEWAY_S3_REGION (fr-par par défaut).
+# SAUVEGARDE_S3_REGION (auto, la région de R2, par défaut).
 #
 # Échoue bruyamment à la première étape qui échoue. Ce qui est en clair (le dump, les fichiers) ne vit
 # que dans un dossier temporaire privé, effacé dès l'archive chiffrée et en toute sortie. Le journal ne
@@ -34,8 +36,7 @@
 set -euo pipefail
 umask 077
 
-readonly SCALEWAY_S3_ENDPOINT="${SCALEWAY_S3_ENDPOINT:-https://s3.fr-par.scw.cloud}"
-readonly SCALEWAY_S3_REGION="${SCALEWAY_S3_REGION:-fr-par}"
+readonly SAUVEGARDE_S3_REGION="${SAUVEGARDE_S3_REGION:-auto}"
 # Le dossier des archives dans le bucket, et leur durée de vie : 12 semaines.
 readonly PREFIXE='facturx/'
 readonly RETENTION_JOURS=84
@@ -69,8 +70,8 @@ done
 
 requises=(SAUVEGARDE_DB_URL SUPABASE_S3_ENDPOINT SUPABASE_S3_REGION SUPABASE_S3_ACCESS_KEY_ID
   SUPABASE_S3_SECRET_ACCESS_KEY AGE_RECIPIENT)
-[[ -n "$dossier" ]] || requises+=(SCALEWAY_S3_BUCKET SCALEWAY_S3_ACCESS_KEY_ID
-  SCALEWAY_S3_SECRET_ACCESS_KEY)
+[[ -n "$dossier" ]] || requises+=(SAUVEGARDE_S3_ENDPOINT SAUVEGARDE_S3_BUCKET SAUVEGARDE_S3_CLE
+  SAUVEGARDE_S3_SECRET)
 manquants=()
 for nom in "${requises[@]}"; do
   [[ -n "${!nom:-}" ]] || manquants+=("$nom")
@@ -118,9 +119,9 @@ supabase_s3() {
   AWS_ACCESS_KEY_ID="$SUPABASE_S3_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$SUPABASE_S3_SECRET_ACCESS_KEY" \
     aws --endpoint-url "$SUPABASE_S3_ENDPOINT" --region "$SUPABASE_S3_REGION" "$@"
 }
-scaleway_s3() {
-  AWS_ACCESS_KEY_ID="$SCALEWAY_S3_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$SCALEWAY_S3_SECRET_ACCESS_KEY" \
-    aws --endpoint-url "$SCALEWAY_S3_ENDPOINT" --region "$SCALEWAY_S3_REGION" "$@"
+depot_s3() {
+  AWS_ACCESS_KEY_ID="$SAUVEGARDE_S3_CLE" AWS_SECRET_ACCESS_KEY="$SAUVEGARDE_S3_SECRET" \
+    aws --endpoint-url "$SAUVEGARDE_S3_ENDPOINT" --region "$SAUVEGARDE_S3_REGION" "$@"
 }
 
 # --- 1. La base. Le rôle `postgres` est propriétaire des tables de `public` : la RLS ne filtre rien.
@@ -197,8 +198,8 @@ if [[ -n "$dossier" ]]; then
 fi
 
 cle="$PREFIXE$nom"
-scaleway_s3 s3 cp "$archive" "s3://$SCALEWAY_S3_BUCKET/$cle" --only-show-errors --no-progress
-depose=$(scaleway_s3 s3api head-object --bucket "$SCALEWAY_S3_BUCKET" --key "$cle" \
+depot_s3 s3 cp "$archive" "s3://$SAUVEGARDE_S3_BUCKET/$cle" --only-show-errors --no-progress
+depose=$(depot_s3 s3api head-object --bucket "$SAUVEGARDE_S3_BUCKET" --key "$cle" \
   --query ContentLength --output text)
 [[ "$depose" == "$taille" ]] ||
   echec "dépôt : $taille octets envoyés, $depose dans le bucket. Rétention non appliquée."
@@ -208,14 +209,14 @@ echo "sauvegarde : $cle ($taille octets) déposée et vérifiée"
 # l'est jamais : il en reste toujours au moins une.
 s=$(($(date -u +%s) - RETENTION_JOURS * 86400))
 limite=$(date -u -d "@$s" +%F 2>/dev/null || date -u -r "$s" +%F)
-anciennes=$(scaleway_s3 s3api list-objects-v2 --bucket "$SCALEWAY_S3_BUCKET" --prefix "$PREFIXE" \
+anciennes=$(depot_s3 s3api list-objects-v2 --bucket "$SAUVEGARDE_S3_BUCKET" --prefix "$PREFIXE" \
   --output json |
   jq -rs --arg limite "$limite" '(.[0].Contents // [])[]
     | select((.Key | endswith(".tar.age")) and .LastModified[0:10] < $limite) | .Key')
 effacees=0
 while IFS= read -r ancienne; do
   [[ -n "$ancienne" && "$ancienne" != "$cle" ]] || continue
-  scaleway_s3 s3 rm "s3://$SCALEWAY_S3_BUCKET/$ancienne" --only-show-errors
+  depot_s3 s3 rm "s3://$SAUVEGARDE_S3_BUCKET/$ancienne" --only-show-errors
   effacees=$((effacees + 1))
 done <<<"$anciennes"
 echo "sauvegarde : rétention de $RETENTION_JOURS jours, $effacees archive(s) antérieure(s) au $limite effacée(s)"

@@ -83,14 +83,14 @@ rc() {
 URL_PROPRIETAIRE="postgres://facturx_proprietaire:$MDP@postgres:5432/$BASE"
 env_sauvegarde=(
   -e "SAUVEGARDE_DB_URL=$URL_PROPRIETAIRE"
-  -e S3_ENDPOINT=http://minio:9000 -e S3_REGION=fr-par -e "S3_CLE=$S3_CLE" -e "S3_SECRET=$S3_SECRET"
+  -e S3_ENDPOINT=http://minio:9000 -e S3_REGION=auto -e "S3_CLE=$S3_CLE" -e "S3_SECRET=$S3_SECRET"
   -e "S3_BUCKET_FACTURES=$BF" -e "S3_BUCKET_FICHIERS=$BI"
   -e SAUVEGARDE_S3_ENDPOINT=http://minio:9000 -e "SAUVEGARDE_S3_BUCKET=$BA"
   -e "SAUVEGARDE_S3_CLE=$S3_CLE" -e "SAUVEGARDE_S3_SECRET=$S3_SECRET"
 )
 env_restauration=(
   -e "RESTAURATION_DB_URL=$URL_PROPRIETAIRE"
-  -e RESTAURATION_S3_ENDPOINT=http://minio:9000 -e RESTAURATION_S3_REGION=fr-par
+  -e RESTAURATION_S3_ENDPOINT=http://minio:9000 -e RESTAURATION_S3_REGION=auto
   -e "RESTAURATION_S3_CLE=$S3_CLE" -e "RESTAURATION_S3_SECRET=$S3_SECRET"
   -e "RESTAURATION_BUCKET_FACTURES=$BF" -e "RESTAURATION_BUCKET_FICHIERS=$BI"
 )
@@ -206,6 +206,15 @@ if sortie=$(dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$CLE_PRIVEE" -- 
 fi
 ! grep -qF -- "$CLE_PRIVEE" <<<"$sortie" || echec 'la clé privée est répétée dans le journal.'
 ok 'clé privée refusée comme destinataire'
+
+# Sans point d'accès du bucket des sauvegardes, rien ne part : aucune valeur par défaut (chez R2, il
+# contient l'ID du compte).
+if sortie=$(dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" -e SAUVEGARDE_S3_ENDPOINT= \
+  -- sauvegarde-coolify.sh 2>&1); then
+  echec 'une sauvegarde sans SAUVEGARDE_S3_ENDPOINT a réussi.'
+fi
+grep -q 'SAUVEGARDE_S3_ENDPOINT' <<<"$sortie" || echec "SAUVEGARDE_S3_ENDPOINT absent non nommé : $sortie"
+ok 'point d accès des sauvegardes requis'
 
 # --- 3. La rétention : `SAUVEGARDE_RETENTION_JOURS=-1` avec `SAUVEGARDE_SANS_PLANCHER=1` rend « ancienne »
 # toute archive d'aujourd'hui ; ce sont les garde-fous qui l'empêchent de tout effacer.
@@ -367,14 +376,14 @@ ok 'fichier inconnu dans l archive : échec nommé avant toute écriture'
 # --- Reprise : la base est restaurée, les buckets vides ; --buckets-seuls ne demande ni ne touche la base.
 dans_image -e "RESTAURATION_DB_URL=$URL_PROPRIETAIRE" -- restaurer-coolify.sh /essai/archive.tar.age \
   --cle /essai/cle.txt --base-seule >/dev/null
-sortie=$(dans_image -e RESTAURATION_S3_ENDPOINT=http://minio:9000 -e RESTAURATION_S3_REGION=fr-par \
+sortie=$(dans_image -e RESTAURATION_S3_ENDPOINT=http://minio:9000 -e RESTAURATION_S3_REGION=auto \
   -e "RESTAURATION_S3_CLE=$S3_CLE" -e "RESTAURATION_S3_SECRET=$S3_SECRET" \
   -e "RESTAURATION_BUCKET_FACTURES=$BF" -e "RESTAURATION_BUCKET_FICHIERS=$BI" \
   -- restaurer-coolify.sh /essai/archive.tar.age --cle /essai/cle.txt --buckets-seuls 2>&1) ||
   { echo "$sortie"; echec '--buckets-seuls a échoué.'; }
 [[ "$(empreintes_fichiers)" == "$avant_fichiers" ]] || echec '--buckets-seuls : fichiers différents.'
 [[ "$(empreintes_base)" == "$attendu_base" ]] || echec '--buckets-seuls a touché à la base.'
-if dans_image -e RESTAURATION_S3_ENDPOINT=http://minio:9000 -e RESTAURATION_S3_REGION=fr-par \
+if dans_image -e RESTAURATION_S3_ENDPOINT=http://minio:9000 -e RESTAURATION_S3_REGION=auto \
   -e "RESTAURATION_S3_CLE=$S3_CLE" -e "RESTAURATION_S3_SECRET=$S3_SECRET" \
   -e "RESTAURATION_BUCKET_FACTURES=$BF" -e "RESTAURATION_BUCKET_FICHIERS=$BI" \
   -- restaurer-coolify.sh /essai/archive.tar.age --cle /essai/cle.txt --buckets-seuls >/dev/null 2>&1; then

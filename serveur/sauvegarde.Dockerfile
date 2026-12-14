@@ -14,7 +14,7 @@
 #     `pg_dump` plus ancien que le serveur refuse de s'y connecter ;
 #   - `age` : le chiffrement de l'archive, pour une clé publique ;
 #   - `rclone` : le client S3, un binaire Go sans interpréteur (une quinzaine de Mio, contre ~100 Mio
-#     pour l'AWS CLI et son Python). Il parle à Scaleway et à MinIO en adresses « chemin », se règle
+#     pour l'AWS CLI et son Python). Il parle à Cloudflare R2 et à MinIO en adresses « chemin », se règle
 #     entièrement par variables d'environnement (aucun fichier de clés), et donne en une commande le
 #     nombre d'objets et d'octets d'un bucket (`size --json`), ce que le manifeste consigne ;
 #   - `bash`, `jq`, `tar`, `coreutils` : les scripts.
