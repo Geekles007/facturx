@@ -95,6 +95,12 @@ export interface UiState {
   /** Volet du dialogue de connexion ouvert, ou rien. */
   connexion: VoletConnexion | undefined;
   /**
+   * Ce que le volet de connexion dit en tête : `session-expiree` quand le démarrage a trouvé une
+   * session d'avant (le témoin, ou la clé de supabase-js) que le serveur ne reconnaît plus. Effacé à
+   * la fermeture du dialogue ; le Studio reste alors en mode local.
+   */
+  avisConnexion: 'session-expiree' | undefined;
+  /**
    * Les anomalies que le serveur a relevées à l'émission (422), avec le formulaire et l'apparence
    * envoyés : l'onglet Contrôle les montre tant que l'écran montre ces objets-là, pas au-delà.
    */
@@ -198,6 +204,7 @@ const initialUi = (): UiState => ({
   conflit: false,
   brouillonRefuse: undefined,
   connexion: undefined,
+  avisConnexion: undefined,
   refusServeur: undefined,
   emissionEnCours: false,
   relance: undefined,

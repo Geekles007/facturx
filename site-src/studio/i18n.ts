@@ -628,6 +628,9 @@ const fr = {
       'Avec un compte, vos factures, clients et réglages sont conservés sur un serveur en Europe, et vous les retrouvez sur tous vos appareils. Sans compte, rien ne change : tout reste dans ce navigateur.',
     forgotIntro:
       'Indiquez votre adresse : nous vous envoyons un lien pour choisir un nouveau mot de passe.',
+    /** Au démarrage, une session ouverte avant (témoin, ou clé de supabase-js) n'est plus reconnue. */
+    sessionExpireeAuDemarrage:
+      'Votre session a expiré : reconnectez-vous pour retrouver votre compte.',
     email: 'Adresse e-mail',
     password: 'Mot de passe',
     forgot: 'Mot de passe oublié ?',
@@ -1948,6 +1951,7 @@ const en: Strings = {
     signUpIntro:
       'With an account, your invoices, customers and settings are kept on a server in Europe, and you find them on all your devices. Without one, nothing changes: everything stays in this browser.',
     forgotIntro: 'Enter your address: we will email you a link to choose a new password.',
+    sessionExpireeAuDemarrage: 'Your session has expired: sign in again to get your account back.',
     email: 'Email address',
     password: 'Password',
     forgot: 'Forgot your password?',

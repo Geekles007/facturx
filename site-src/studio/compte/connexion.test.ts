@@ -69,3 +69,17 @@ describe('l’inscription', () => {
     expect(caseCgu.props['aria-required']).toBe('true');
   });
 });
+
+describe('la session expirée au démarrage', () => {
+  test('le volet de connexion dit que la session a expiré', () => {
+    ui({ connexion: 'connexion', avisConnexion: 'session-expiree' });
+    const rendu = texte([...parcourir(Connexion())].map((v) => v));
+    expect(rendu).toContain(t.compte.sessionExpireeAuDemarrage);
+  });
+
+  test('sans avis, rien n’en est dit', () => {
+    ui({ connexion: 'connexion', avisConnexion: undefined });
+    const noeuds = [...parcourir(Connexion())];
+    expect(noeuds.some((v) => texte(v).includes(t.compte.sessionExpireeAuDemarrage))).toBe(false);
+  });
+});

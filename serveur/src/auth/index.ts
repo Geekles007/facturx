@@ -39,8 +39,13 @@ import { estBcrypt, hacher, verifier } from './mots-de-passe.js';
 
 export type { Envoyeur } from './courriels.js';
 
-/** Sept jours, la durée par défaut de Better Auth ; prolongée à l'usage. */
-const DUREE_SESSION = 7 * 24 * 60 * 60;
+/**
+ * Soixante jours, prolongés à l'usage (au plus une fois par jour, `MAJ_SESSION`). Supabase
+ * n'expirait jamais une session : soixante jours gardent connecté un usage mensuel du Studio.
+ */
+const DUREE_SESSION = 60 * 24 * 60 * 60;
+/** Un jour : une session plus vieille est prolongée de `DUREE_SESSION` à la requête suivante. */
+const MAJ_SESSION = 24 * 60 * 60;
 
 /** Le cookie témoin, lisible du Studio : une session est ouverte, le code du compte peut se charger. */
 export const TEMOIN = 'facturx_connecte';
@@ -201,6 +206,7 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
         updatedAt: 'modifie_le',
       },
       expiresIn: DUREE_SESSION,
+      updateAge: MAJ_SESSION,
     },
     account: {
       modelName: 'comptes_auth',

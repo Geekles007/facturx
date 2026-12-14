@@ -34,6 +34,26 @@ export function sessionProbable(): boolean {
 }
 
 /**
+ * Vrai si `supabase-js` a laissé sa session dans `localStorage` (`sb-<projet>-auth-token`) : ce
+ * navigateur était connecté avant la sortie de Supabase. Cette session ne vaut rien auprès du serveur
+ * (ruling R33) : le Studio le dit une fois, puis la clé est retirée (`oublierSession`). Faux quand le
+ * stockage manque ou refuse l'accès.
+ */
+export function sessionSupabaseLaissee(): boolean {
+  try {
+    const stockage = globalThis.localStorage;
+    if (!stockage) return false;
+    for (let i = 0; i < stockage.length; i++) {
+      const cle = stockage.key(i);
+      if (cle && estCleDeSession(cle)) return true;
+    }
+  } catch {
+    // Stockage bloqué : rien à lire.
+  }
+  return false;
+}
+
+/**
  * Efface le cookie témoin, et la session que `supabase-js` a pu laisser dans `localStorage` (d'avant la
  * sortie de Supabase) : la déconnexion ne dépend pas du serveur. Le cookie de la session est
  * `HttpOnly` : seul le serveur l'efface (`deconnecter`).

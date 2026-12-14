@@ -529,7 +529,7 @@ function ConnexionALaDemande() {
       () => {
         // Rouvrir la boîte réimporterait la même adresse, en vain : recharger la page.
         fragmentNonCharge(t.compte.errors.loadFailed);
-        ui({ connexion: undefined });
+        ui({ connexion: undefined, avisConnexion: undefined });
       },
     );
   }, [volet, Dialogue]);

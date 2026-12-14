@@ -32,6 +32,7 @@ import {
   type RetourDeLien,
   retourDeLien,
   sessionProbable,
+  sessionSupabaseLaissee,
 } from './session.js';
 
 /** Version des CGU que l'utilisateur accepte en s'inscrivant ; le serveur refuse l'inscription sans elle. */
@@ -75,24 +76,38 @@ function alignerLangue(langueDuCompte: 'fr' | 'en' | null | undefined): void {
     .catch(() => {});
 }
 
-/** Ce que le démarrage a appris en route : la session existe-t-elle, a-t-il renoncé à attendre ? */
+/**
+ * Ce que le démarrage a appris en route : la session existe-t-elle, a-t-il renoncé à attendre, une
+ * session d'avant (témoin ou clé de supabase-js) est-elle perdue ?
+ */
 interface Etat {
   session: boolean;
   expire: boolean;
+  perdue: boolean;
 }
 
 /**
  * Le compte de la session en cours, ou rien. Le cookie témoin présent mais la session refusée
- * (401) : le témoin est périmé, il est effacé et le Studio démarre sans compte. Une panne du serveur
- * ne dit rien de la session : le témoin reste.
+ * (401), ou la session que supabase-js a laissée (d'avant la sortie de Supabase, que le serveur ne
+ * connaît pas) : la session est perdue. Témoin et clé sont effacés, et `etat.perdue` le retient pour
+ * que `demarrer` le dise. Une panne du serveur ne dit rien de la session : le témoin reste.
  */
 async function lire(etat: Etat): Promise<CompteUi | undefined> {
-  if (!sessionProbable()) return undefined;
+  if (!sessionProbable()) {
+    if (sessionSupabaseLaissee()) {
+      etat.perdue = true;
+      oublierSession();
+    }
+    return undefined;
+  }
   let compte: Awaited<ReturnType<Serveur['lireCompte']>>;
   try {
     compte = await serveur().lireCompte();
   } catch (e) {
-    if (e instanceof ErreurServeur && e.status === 401) oublierSession();
+    if (e instanceof ErreurServeur && e.status === 401) {
+      etat.perdue = true;
+      oublierSession();
+    }
     return undefined;
   }
   etat.session = true;
@@ -150,12 +165,14 @@ async function suivreLien(retour: RetourDeLien): Promise<void> {
 /**
  * Relève la session, l'entreprise du compte, met la conservation du serveur derrière `storage` et
  * renseigne `ui.compte`. Sans session, ou si le serveur ne répond pas, ne renvoie rien : le Studio
- * démarre alors en mode local. Un lien de courriel est traité d'abord, puis effacé de l'adresse. Ne
- * lève jamais.
+ * démarre alors en mode local. Une session d'avant que le serveur ne reconnaît plus (le témoin et un
+ * 401, ou la clé de supabase-js) n'y passe pas en silence : la connexion s'ouvre et dit que la
+ * session a expiré ; la fermer laisse le Studio en mode local. Un lien de courriel est traité
+ * d'abord, puis effacé de l'adresse. Ne lève jamais.
  */
 export async function demarrer(): Promise<CompteUi | undefined> {
   const retour = retourDeLien();
-  const etat: Etat = { session: false, expire: false };
+  const etat: Etat = { session: false, expire: false, perdue: false };
   let minuterie: ReturnType<typeof setTimeout> | undefined;
   const delai = new Promise<undefined>((resolve) => {
     minuterie = setTimeout(() => {
@@ -179,6 +196,8 @@ export async function demarrer(): Promise<CompteUi | undefined> {
         }),
       );
       ui({ compte });
+    } else if (etat.perdue) {
+      ui({ connexion: 'connexion', avisConnexion: 'session-expiree' });
     }
     return compte;
   } catch {

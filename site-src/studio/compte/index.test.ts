@@ -85,7 +85,13 @@ beforeEach(() => {
   poserCookie(true);
   vi.stubGlobal('history', { state: null, replaceState });
   store.set((s) => ({
-    ui: { ...s.ui, compte: undefined, toast: undefined, connexion: undefined },
+    ui: {
+      ...s.ui,
+      compte: undefined,
+      toast: undefined,
+      connexion: undefined,
+      avisConnexion: undefined,
+    },
   }));
 });
 
@@ -112,6 +118,57 @@ describe('demarrer', () => {
     expect(await demarrer()).toBeUndefined();
     expect(ecrits).toEqual(['facturx_connecte=; Max-Age=0; Path=/; SameSite=Strict; Secure']);
     expect(store.get().ui.compte).toBeUndefined();
+  });
+
+  it('sans témoin ni clé de supabase-js : mode local, en silence', async () => {
+    poserCookie(false);
+    vi.stubGlobal('localStorage', { length: 1, key: () => 'draft', removeItem: vi.fn() });
+    expect(await demarrer()).toBeUndefined();
+    expect(serveur.lireCompte).not.toHaveBeenCalled();
+    expect(store.get().ui.connexion).toBeUndefined();
+    expect(store.get().ui.avisConnexion).toBeUndefined();
+  });
+
+  it('témoin présent et session refusée (401) : la connexion s’ouvre et dit que la session a expiré', async () => {
+    poserCookie(true);
+    serveur.lireCompte.mockRejectedValue(refus(401, 'SESSION'));
+    expect(await demarrer()).toBeUndefined();
+    expect(store.get().ui.compte).toBeUndefined();
+    expect(store.get().ui.connexion).toBe('connexion');
+    expect(store.get().ui.avisConnexion).toBe('session-expiree');
+    // Le Studio reste local : la conservation n'est pas celle du serveur.
+    expect(storage).toBe(indexedDbPersistence);
+  });
+
+  it('la clé de session que supabase-js a laissée : la connexion s’ouvre avec le message, puis la clé part', async () => {
+    poserCookie(false);
+    const contenu = new Map([
+      ['draft', '{}'],
+      ['sb-abc-auth-token', '{"access_token":"x"}'],
+    ]);
+    vi.stubGlobal('localStorage', {
+      get length() {
+        return contenu.size;
+      },
+      key: (i: number) => [...contenu.keys()][i] ?? null,
+      removeItem: (cle: string) => contenu.delete(cle),
+    });
+    expect(await demarrer()).toBeUndefined();
+    // Sans témoin, le serveur n'a aucune session à lire.
+    expect(serveur.lireCompte).not.toHaveBeenCalled();
+    expect(store.get().ui.connexion).toBe('connexion');
+    expect(store.get().ui.avisConnexion).toBe('session-expiree');
+    // Vu une fois : la clé est retirée, le message ne revient pas au démarrage suivant.
+    expect([...contenu.keys()]).toEqual(['draft']);
+    store.set((s) => ({ ui: { ...s.ui, connexion: undefined, avisConnexion: undefined } }));
+    expect(await demarrer()).toBeUndefined();
+    expect(store.get().ui.connexion).toBeUndefined();
+  });
+
+  it('le message de la session expirée (l’anglais suit, par le type `Strings`)', () => {
+    expect(t.compte.sessionExpireeAuDemarrage).toBe(
+      'Votre session a expiré : reconnectez-vous pour retrouver votre compte.',
+    );
   });
 
   it('un serveur en panne ne dit rien de la session : le témoin reste', async () => {

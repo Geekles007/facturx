@@ -12,12 +12,14 @@ import { toast, ui, useStudio, type VoletConnexion } from '../store.js';
 import { Button, Dialog, Field, Input, Segmented } from '../ui.js';
 import { CGU_VERSION, connecter, inscrire, reinitialiser, reinitialiserAvecLien } from './index.js';
 
-const fermer = (): void => ui({ connexion: undefined });
+const fermer = (): void => ui({ connexion: undefined, avisConnexion: undefined });
 
 export function Connexion() {
   const volet = useStudio((s) => s.ui.connexion);
   // Session expirée : on se reconnecte au compte affiché, dont l'adresse est déjà connue.
   const expiree = useStudio((s) => s.ui.compte?.session === 'expiree');
+  // Au démarrage, une session d'avant n'est plus reconnue : on le dit avant de demander la connexion.
+  const avis = useStudio((s) => s.ui.avisConnexion);
   const adresseDuCompte = useStudio((s) => s.ui.compte?.email);
   const [email, setEmail] = useState('');
   const [motDePasse, setMotDePasse] = useState('');
@@ -140,6 +142,11 @@ export function Connexion() {
           )}
           {volet === 'connexion' && expiree && (
             <p class="field-hint">{t.compte.conservation.reprise}</p>
+          )}
+          {volet === 'connexion' && !expiree && avis === 'session-expiree' && (
+            <p class="field-hint" role="status">
+              {t.compte.sessionExpireeAuDemarrage}
+            </p>
           )}
           {volet === 'inscription' && <p class="field-hint">{t.compte.signUpIntro}</p>}
           {volet === 'oubli' && <p class="field-hint">{t.compte.forgotIntro}</p>}

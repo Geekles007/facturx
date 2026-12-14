@@ -19,6 +19,7 @@ import {
   effacerRetourDeLien,
   retourDeLien,
   sessionProbable,
+  sessionSupabaseLaissee,
 } from './compte/session.js';
 import { t } from './i18n.js';
 import {
@@ -43,7 +44,12 @@ async function boot(): Promise<void> {
   // compte, qui traite le lien puis retire le fragment. Si le fragment de code ne se charge pas
   // (hors ligne), le Studio démarre en mode local et le fragment est retiré d'ici : le jeton ne
   // reste pas dans la barre d'adresse.
-  if (compteActif() && (sessionProbable() || retourDeLien() !== undefined)) {
+  // Une session que supabase-js a laissée (d'avant la sortie de Supabase) charge aussi le compte : il
+  // dit qu'elle a expiré et ouvre la connexion, plutôt qu'un mode local muet.
+  if (
+    compteActif() &&
+    (sessionProbable() || sessionSupabaseLaissee() || retourDeLien() !== undefined)
+  ) {
     await import('./compte/index.js').then((m) => m.demarrer()).catch(() => effacerRetourDeLien());
   }
   if (store.get().ui.compte?.suppressionDemandeeLe) {

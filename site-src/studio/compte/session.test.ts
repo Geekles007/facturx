@@ -6,6 +6,7 @@ import {
   oublierSession,
   retourDeLien,
   sessionProbable,
+  sessionSupabaseLaissee,
 } from './session.js';
 
 /** Un `document` réduit à son cookie : lu comme `a=1; b=2`, écrit comme un `Set-Cookie`. */
@@ -251,6 +252,30 @@ describe('oublierSession', () => {
       },
     });
     expect(() => oublierSession()).not.toThrow();
+  });
+});
+
+describe('sessionSupabaseLaissee', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('est vrai quand supabase-js a laissé sa session (sb-<projet>-auth-token)', () => {
+    const cles = ['draft', 'sb-abc-auth-token'];
+    vi.stubGlobal('localStorage', { length: cles.length, key: (i: number) => cles[i] ?? null });
+    expect(sessionSupabaseLaissee()).toBe(true);
+  });
+
+  it('est faux sans elle, pour une autre clé sb-, et sans lever quand le stockage refuse', () => {
+    const cles = ['draft', 'sb-abc-code-verifier'];
+    vi.stubGlobal('localStorage', { length: cles.length, key: (i: number) => cles[i] ?? null });
+    expect(sessionSupabaseLaissee()).toBe(false);
+    vi.stubGlobal('localStorage', {
+      get length(): number {
+        throw new Error('accès refusé');
+      },
+    });
+    expect(sessionSupabaseLaissee()).toBe(false);
+    vi.stubGlobal('localStorage', undefined);
+    expect(sessionSupabaseLaissee()).toBe(false);
   });
 });
 

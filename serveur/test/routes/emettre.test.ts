@@ -1130,10 +1130,10 @@ it('session expirée : 401 SESSION, et la réponse efface le cookie témoin', as
 
 it('session ancienne : la réponse de la route porte le cookie prolongé par Better Auth', async () => {
   const compte = await creerCompte();
-  // Une session de plus d'un jour (la durée de 7 jours en a 5 devant elle) est prolongée à l'usage.
+  // Une session de plus d'un jour (la durée de 60 jours en a 58 devant elle) est prolongée à l'usage.
   await base(
     (sql) =>
-      sql`update sessions set expire_le = now() + interval '5 days'
+      sql`update sessions set expire_le = now() + interval '58 days'
            where utilisateur_id = ${compte.userId}`,
   );
   const reponse = await appeler('emettre', compte.cookie, {});

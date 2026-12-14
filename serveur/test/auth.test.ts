@@ -546,6 +546,52 @@ describe('changement d’adresse', () => {
 });
 
 describe('sessions', () => {
+  it('une session dure 60 jours, le témoin aussi, et se prolonge au plus une fois par jour', async () => {
+    const SOIXANTE_JOURS = 60 * 24 * 60 * 60;
+    const ip = nouvelleIp();
+    const email = adresse('duree');
+    expect((await inscrire(email, ip)).status).toBe(200);
+    const [c] = await courriels(email);
+    const jeton = lien(c?.texte ?? '').param('jeton');
+    expect((await appeler('/serveur/auth/verifier', { ip, corps: { jeton } })).status).toBe(200);
+    const rep = await connecter(email, 'motdepasse-1', ip);
+    expect(rep.status).toBe(200);
+    const poses = setCookies(rep);
+    expect(poses.get(COOKIE_SESSION)).toMatch(new RegExp(`; Max-Age=${SOIXANTE_JOURS}(;|$)`));
+    expect(poses.get('facturx_connecte')).toMatch(new RegExp(`; Max-Age=${SOIXANTE_JOURS}(;|$)`));
+
+    const id = (await utilisateur(email))?.id;
+    const [s] = await systeme(
+      sql,
+      (q) => q`select extract(epoch from expire_le - now())::int as reste
+               from sessions where utilisateur_id = ${id}`,
+    );
+    expect(Math.abs(Number(s?.reste) - SOIXANTE_JOURS)).toBeLessThan(120);
+
+    // Moins d'un jour d'âge : la session n'est pas prolongée (updateAge, un jour).
+    const cookie = enTeteCookie(rep);
+    await systeme(
+      sql,
+      (q) => q`update sessions set expire_le = now() + interval '59 days 12 hours'
+               where utilisateur_id = ${id}`,
+    );
+    const jeune = await appeler('/serveur/essai/moi', { methode: 'GET', ip, cookie });
+    expect(jeune.status).toBe(200);
+    expect(setCookies(jeune).has(COOKIE_SESSION)).toBe(false);
+
+    // Plus d'un jour d'âge : prolongée à 60 jours.
+    await systeme(
+      sql,
+      (q) => q`update sessions set expire_le = now() + interval '58 days'
+               where utilisateur_id = ${id}`,
+    );
+    const vieille = await appeler('/serveur/essai/moi', { methode: 'GET', ip, cookie });
+    expect(vieille.status).toBe(200);
+    expect(setCookies(vieille).get(COOKIE_SESSION)).toMatch(
+      new RegExp(`; Max-Age=${SOIXANTE_JOURS}(;|$)`),
+    );
+  });
+
   it('déconnexion efface les deux cookies', async () => {
     const ip = nouvelleIp();
     const cookie = await compteConnecte(adresse('sortie'), ip);
