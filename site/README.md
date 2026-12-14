@@ -28,7 +28,7 @@ chargé, prévoir du swap ou un serveur de build dédié dans Coolify.
 Le conteneur ne sert que des fichiers statiques : aucune donnée du visiteur n'y transite. Le
 validateur et le Studio sans compte s'exécutent chez lui ; avec un compte, le Studio parle
 au serveur du compte, sous `/serveur/`, que le proxy de Coolify envoie à un autre conteneur sans
-passer par celui-ci (`docs/compte.md`, § 5), et lit les PDF émis chez Scaleway.
+passer par celui-ci (`docs/compte.md`, § 5), et lit les PDF émis chez Cloudflare R2.
 
 Vérifier localement avant de pousser :
 
@@ -46,7 +46,7 @@ les décomptes décrits plus bas — un contrôle du validateur, un PDF du Studi
 journalisées comme une page vue ; le fichier déposé dans le validateur, lui, ne quitte jamais la
 machine du visiteur. Un visiteur qui s'est connecté au Studio émet en plus les requêtes de son
 compte, vers le serveur du compte (`/serveur/`, un autre conteneur, dont nginx ne journalise rien)
-et vers le bucket des PDF chez Scaleway (voir « Le Studio »).
+et vers le bucket des PDF chez Cloudflare R2 (voir « Le Studio »).
 
 Le rapport est servi sur `/stats/`, protégé par mot de passe, et régénéré toutes les cinq minutes.
 À côté, `/stats/compteurs.html` détaille ces décomptes jour par jour.
@@ -179,7 +179,7 @@ le JavaScript : le décompte ne voit que des contrôles humains.
 
 **Sans compte, rien n'est transmis.** Le Studio n'envoie rien à un serveur, hors le décompte décrit plus bas : brouillon, entreprise, clients, catalogue, historique des factures émises (PDF compris) et numérotation vivent dans IndexedDB, dans le navigateur du visiteur, et nulle part ailleurs. L'onglet « Bibliothèque › Sauvegarde » télécharge l'ensemble dans un fichier que le visiteur garde où il veut, et le restaure. Si le stockage est indisponible (navigation privée stricte), le Studio travaille en mémoire et le dit dans un bandeau. Tant que le navigateur ne garde pas de session, et qu'on n'arrive pas par un lien reçu par e-mail, le Studio ne télécharge pas le code du compte (`site-src/studio/compte/`, chargé par `import()`, à la première connexion).
 
-**Avec un compte, les données sont sur notre serveur.** Brouillons, entreprise, clients, catalogue, numérotation, factures émises, paiements et relances sont dans la base Postgres du serveur du compte (`serveur/`, sur Coolify, chez Hetzner, en Allemagne) ; les PDF, logos et polices chez Scaleway, à Paris. Le service les lit : l'émission, la numérotation, le calcul du reste dû et les relances se font sur le serveur. Le navigateur garde la session (un cookie `HttpOnly`, plus le témoin `facturx_connecte`) et une copie du brouillon ouvert (IndexedDB), pour ne rien perdre de la saisie si le réseau ou la session lâche. Le pied de l'éditeur dit l'un ou l'autre mode (`app.footPrivacy`, `app.footPrivacyCompte`, `site-src/studio/i18n.ts`). Un site construit sans `FACTURX_COMPTE=1` n'a aucun bouton de compte : c'est le Studio sans compte seul, et ses pages ne parlent pas du compte (voir « Pages avec ou sans compte »). Le lien « Créer un compte gratuit » de l'accueil ouvre `studio/?compte=creer` : le Studio ouvre alors le dialogue de connexion sur la création d'un compte, et retire le paramètre de l'adresse. Mise en service : [`docs/compte.md`](../docs/compte.md).
+**Avec un compte, les données sont sur notre serveur.** Brouillons, entreprise, clients, catalogue, numérotation, factures émises, paiements et relances sont dans la base Postgres du serveur du compte (`serveur/`, sur Coolify, chez Hetzner, en Allemagne) ; les PDF, logos et polices chez Cloudflare R2, dans l'Union européenne (juridiction UE ; Cloudflare, Inc. est une société américaine, D80). Le service les lit : l'émission, la numérotation, le calcul du reste dû et les relances se font sur le serveur. Le navigateur garde la session (un cookie `HttpOnly`, plus le témoin `facturx_connecte`) et une copie du brouillon ouvert (IndexedDB), pour ne rien perdre de la saisie si le réseau ou la session lâche. Le pied de l'éditeur dit l'un ou l'autre mode (`app.footPrivacy`, `app.footPrivacyCompte`, `site-src/studio/i18n.ts`). Un site construit sans `FACTURX_COMPTE=1` n'a aucun bouton de compte : c'est le Studio sans compte seul, et ses pages ne parlent pas du compte (voir « Pages avec ou sans compte »). Le lien « Créer un compte gratuit » de l'accueil ouvre `studio/?compte=creer` : le Studio ouvre alors le dialogue de connexion sur la création d'un compte, et retire le paramètre de l'adresse. Mise en service : [`docs/compte.md`](../docs/compte.md).
 
 **Ce qu'il emprunte.** Le runtime XSLT, les trois schematrons et le code du validateur servent aussi aux « Validateurs officiels » de l'onglet Contrôle : la page les désigne par `data-assets="../validateur/"`, sans copie. La page anglaise déclare en plus `data-studio="../../studio/"` pour les polices et le bundle.
 
@@ -206,7 +206,7 @@ leurs versions anglaises) ne sont pas publiées, et la publication échoue si un
 encore. La marque qui reste est retirée ; `README.md` n'est jamais publié. Le
 [`Dockerfile`](../Dockerfile) publie dans `/app/publie`, que nginx sert. Une phrase qui ne vaut que
 pour le compte, ajoutée sans marque, est ce que `scripts/publier-site.test.mjs` cherche (Supabase,
-Scaleway, Brevo, « Créer un compte », « avec ou sans compte »…) : le test échoue.
+Cloudflare, Brevo, « Créer un compte », « avec ou sans compte »…) : le test échoue.
 
 ## Déployer sans Coolify (rsync)
 

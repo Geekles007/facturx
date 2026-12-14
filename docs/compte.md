@@ -5,7 +5,7 @@ Le guide d'exploitation du compte du Studio : installer, vérifier, déployer, s
 Depuis la bascule du [[DATE]] (D79, spec `docs/superpowers/specs/2026-12-14-sortie-de-supabase-design.md`), le compte tourne sur :
 
 - **Coolify**, chez Hetzner, en Allemagne, dans l'UE : une base **Postgres 17** (3), jamais exposée sur Internet, et l'application **`serveur`** (Node 22, Hono, Better Auth ; 5), que le proxy de Coolify (Traefik) sert sous `https://facturx.ibird.dev/serveur/`, sur l'origine du site. Le site lui-même est une autre application du même Coolify (`site/README.md`) ;
-- **Scaleway Object Storage** (`fr-par`, Paris) : les buckets privés `facturx-factures` et `facturx-fichiers` (4), et celui des sauvegardes (9) ;
+- **Cloudflare R2**, en juridiction UE (D80) : les buckets privés `facturx-factures` et `facturx-fichiers` (4), et celui des sauvegardes (9) ;
 - **Brevo** : les e-mails du compte et les relances (2).
 
 *Historique.* Du 8 novembre 2026 à la bascule, le compte tournait sur un projet Supabase (D75). Ce guide le décrivait alors : sa version d'avant la bascule se lit dans l'historique du dépôt (commit `f1725be`). La section 12 et l'annexe sont datées : elles disent ce qui a été fait, et comment.
@@ -24,7 +24,7 @@ Conventions : le site est `https://facturx.ibird.dev` ; le domaine d'envoi des e
 | Application `serveur`, tâche planifiée | `purge`, `node dist/purger-cli.js`, `17 3 * * *` | 5 |
 | Application de sauvegarde | `SAUVEGARDE_DB_URL`, `S3_*`, `SAUVEGARDE_S3_*`, `AGE_RECIPIENT` ; tâche `sauvegarde`, non planifiée tant que D77 tient | 9 |
 | Application du site (variables de construction) | `FACTURX_COMPTE=1`, `FACTURX_S3_PUBLIC` | 7 |
-| Scaleway | la clé `facturx-serveur` (deux buckets) et celle des sauvegardes ; le CORS de `facturx-factures` | 4, 9 |
+| Cloudflare R2 | le jeton `facturx-serveur` (deux buckets) et celui des sauvegardes ; le CORS de `facturx-factures` | 4, 9 |
 | Brevo | la clé d'API ; le suivi des clics désactivé | 2 |
 | Hors de tout serveur | la clé privée age, dans le gestionnaire de mots de passe et en copie hors ligne | 9 |
 
@@ -33,7 +33,7 @@ Aucun secret GitHub n'est nécessaire au compte : Coolify construit les images d
 ## 1. Les outils de la machine
 
 - **Docker**, pour la pile locale (`docker compose up -d --wait` : Postgres 17 et pgTAP, MinIO, Mailpit) et les essais de sauvegarde (`pnpm sauvegarde:test`).
-- **age** (`brew install age`), pour la paire de clés des sauvegardes (9) ; **rclone** ou l'**AWS CLI** pour lire un bucket de Scaleway depuis la machine ; **psql** et **jq**.
+- **age** (`brew install age`), pour la paire de clés des sauvegardes (9) ; **rclone** ou l'**AWS CLI** pour lire un bucket R2 depuis la machine ; **psql** et **jq**.
 - **gh**, connecté au dépôt (`gh auth status`).
 
 Le reste se fait dans les terminaux de Coolify (la base, le conteneur `serveur`, l'application de sauvegarde), où les outils sont dans les images.
@@ -104,37 +104,37 @@ dig +short TXT _dmarc.ibird.dev               # "v=DMARC1; p=none; …"
 
    Ce qu'on doit voir : aucune erreur (deux `NOTICE` au plus, quand le fichier est rejoué). Le fichier se rejoue sans dommage et laisse les mots de passe tels qu'ils sont.
 
-## 4. Les buckets Scaleway
+## 4. Les buckets Cloudflare R2
 
-1. *Object Storage → Create bucket*, région **Paris** (`fr-par`), **privés** : `facturx-factures` et `facturx-fichiers`, dans un projet distinct de celui des sauvegardes (9).
-2. *IAM → Applications* : une application `facturx-serveur`, une politique `ObjectStorageObjectsRead`, `ObjectStorageObjectsWrite`, `ObjectStorageObjectsDelete` et `ObjectStorageBucketsRead` sur ce seul projet, et une clé d'API : `S3_CLE` (`SCW…`) et `S3_SECRET`. Ce n'est pas la clé des sauvegardes.
-3. **Le CORS de `facturx-factures`.** Le Studio lit les PDF émis par des URL que le serveur signe pour 60 s, depuis le navigateur : `https://s3.fr-par.scw.cloud/facturx-factures/<entreprise>/<facture>.pdf?X-Amz-…` (adressage par chemin, `forcePathStyle` de `serveur/src/stockage.ts`). Sans CORS, le navigateur refuse la réponse. Lecture seule, pour l'origine du site :
+*Depuis le 14 décembre 2026 (D80), les fichiers sont chez Cloudflare R2, en juridiction UE, et non plus chez Scaleway (D79). Les étapes ci-dessous ont été faites et vérifiées ce jour-là ; elles restent ici pour les refaire.*
+
+1. *R2 Object Storage → Create bucket* : `facturx-factures`, puis `facturx-fichiers`. Pour chacun, *Location* → **Specify jurisdiction → European Union** (le choix ne se modifie plus ensuite : un bucket hors juridiction se recrée), classe de stockage **Standard**. Dans *Settings* : accès public désactivé, **pas d'URL `r2.dev`**, **aucun domaine**. Les buckets en juridiction UE ne répondent **que** sur l'adresse `https://<id-compte>.eu.r2.cloudflarestorage.com` (avec `.eu.`), où `<id-compte>` est l'ID du compte Cloudflare (*R2 → Overview*, ou la page du bucket) ; l'adresse sans `.eu.` ne les connaît pas. Le bucket des sauvegardes est à part, avec son propre jeton (9).
+2. **Le jeton** : *R2 → Manage R2 API Tokens → Create Account API token*, nom `facturx-serveur`, permission **Object Read & Write**, portée *Apply to specific buckets only* : `facturx-factures` et `facturx-fichiers` (la portée d'un jeton n'a pas de réglage de juridiction : on coche les deux buckets marqués EU). Cloudflare n'affiche qu'une fois l'**Access Key ID** (32 caractères) et le **Secret Access Key** (64) : ce sont `S3_CLE` et `S3_SECRET` (5), à mettre aussitôt dans le gestionnaire de mots de passe. Ce n'est pas le jeton des sauvegardes. Ce jeton ne règle ni le CORS ni rien d'autre du bucket : il ne lit et n'écrit que des objets.
+3. **Le CORS de `facturx-factures`.** Le Studio lit les PDF émis par des URL que le serveur signe pour 60 s, depuis le navigateur : `https://<id-compte>.eu.r2.cloudflarestorage.com/facturx-factures/<entreprise>/<facture>.pdf?X-Amz-…` (adressage par chemin, `forcePathStyle` de `serveur/src/stockage.ts`, que R2 accepte). Sans CORS, le navigateur refuse la réponse. Le jeton de 2 ne peut pas le poser (il faudrait un jeton *Admin Read & Write*) : il se pose dans le tableau de bord, *facturx-factures → Settings → CORS Policy → Add CORS policy*, en JSON :
+
+   ```json
+   [
+     {
+       "AllowedOrigins": ["https://facturx.ibird.dev"],
+       "AllowedMethods": ["GET"],
+       "ExposeHeaders": ["Content-Length", "Content-Type", "ETag"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
+   ```
+
+   Lecture seule, pour l'origine du site seule. `facturx-fichiers` n'a pas de CORS : le Studio n'y accède que par le serveur. En local, MinIO n'applique pas de règle par bucket (`PutBucketCors` n'existe pas dans sa version libre) : il répond à toute origine (`MINIO_API_CORS_ALLOW_ORIGIN`, `*` par défaut) ; les tests de Node n'ont de toute façon ni CORS ni CSP.
+4. **Les comportements dont le serveur dépend, vérifiés chez R2 le 14 décembre 2026** avec le module `serveur/src/stockage.ts` lui-même, sur les deux buckets : dépôt, doublon refusé, remplacement, relecture, liste, `DeleteObjects`, URL signée (200, puis 403 au-delà de 60 s) et CORS. À refaire si le jeton, les buckets ou le SDK changent, avec la clé du jeton de 2 :
 
    ```sh
    read -r AWS_ACCESS_KEY_ID && read -rs AWS_SECRET_ACCESS_KEY && export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
    export AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
-   scw() { aws --endpoint-url https://s3.fr-par.scw.cloud --region fr-par "$@"; }
-   cat >cors.json <<'EOF'
-   {
-     "CORSRules": [
-       {
-         "AllowedOrigins": ["https://facturx.ibird.dev"],
-         "AllowedMethods": ["GET"],
-         "AllowedHeaders": [],
-         "ExposeHeaders": ["Content-Length", "Content-Type", "ETag"],
-         "MaxAgeSeconds": 3600
-       }
-     ]
-   }
-   EOF
-   scw s3api put-bucket-cors --bucket facturx-factures --cors-configuration file://cors.json
-   scw s3api get-bucket-cors --bucket facturx-factures
+   r2() { aws --endpoint-url https://<id-compte>.eu.r2.cloudflarestorage.com --region auto "$@"; }
    ```
 
-   `facturx-fichiers` n'a pas de CORS : le Studio n'y accède que par le serveur. En local, MinIO n'applique pas de règle par bucket (`PutBucketCors` n'existe pas dans sa version libre) : il répond à toute origine (`MINIO_API_CORS_ALLOW_ORIGIN`, `*` par défaut) ; les tests de Node n'ont de toute façon ni CORS ni CSP.
-4. **Avant la bascule, deux comportements à vérifier chez Scaleway**, avec la même clé (`scw` ci-dessus) :
-   - **L'écriture conditionnelle.** Le serveur dépose un PDF avec `If-None-Match: *` et attend **412** quand le chemin existe déjà (`StockageExiste`, `EXISTE`). `printf x >x.txt`, puis deux fois `scw s3api put-object --bucket facturx-factures --key essai/x.txt --body x.txt --if-none-match '*'` : la seconde doit échouer en `PreconditionFailed` (412). Un **409** (`ConditionalRequestConflict`) ou une seconde écriture acceptée veulent dire que `serveur/src/stockage.ts` ne reconnaît pas le doublon : à corriger avant la bascule. Effacer ensuite `essai/x.txt`.
-   - **Les sommes de contrôle.** Le SDK n'envoie que celles que l'opération exige (`requestChecksumCalculation: 'WHEN_REQUIRED'`) ; `DeleteObjects` en exige une. Le même essai, `scw s3api delete-objects --bucket facturx-factures --delete '{"Objects":[{"Key":"essai/x.txt"}]}'`, doit réussir.
+   - **L'écriture conditionnelle.** Le serveur dépose un PDF avec `If-None-Match: *` et attend **412** quand le chemin existe déjà (`StockageExiste`, `EXISTE`). `printf x >x.txt`, puis deux fois `r2 s3api put-object --bucket facturx-factures --key essai/x.txt --body x.txt --if-none-match '*'` : la seconde doit échouer en `PreconditionFailed` (412). Un **409** (`ConditionalRequestConflict`) ou une seconde écriture acceptée veulent dire que `serveur/src/stockage.ts` ne reconnaît pas le doublon : à corriger avant d'y mettre des données.
+   - **L'URL signée et le CORS.** `url=$(r2 s3 presign s3://facturx-factures/essai/x.txt --expires-in 60)`, puis `curl -s -o /dev/null -w '%{http_code}\n' -D - -H 'Origin: https://facturx.ibird.dev' "$url"` : `200` et un en-tête `Access-Control-Allow-Origin: https://facturx.ibird.dev` ; la même requête avec `-H 'Origin: https://exemple.org'` : pas d'en-tête `Access-Control-Allow-Origin`. Plus d'une minute après : `403`.
+   - **Les sommes de contrôle.** Le SDK n'envoie que celles que l'opération exige (`requestChecksumCalculation: 'WHEN_REQUIRED'`) ; `DeleteObjects` en exige une. `r2 s3api delete-objects --bucket facturx-factures --delete '{"Objects":[{"Key":"essai/x.txt"}]}'` doit réussir, et `r2 s3 ls s3://facturx-factures --recursive` ne plus rien lister.
 
 ## 5. L'application `serveur` sur Coolify
 
@@ -160,9 +160,9 @@ Pas de *Pre-deployment command* : Coolify la lance par `docker exec` dans le con
    | `DATABASE_URL` | `serveur` | `postgres://facturx_serveur:<mot de passe>@<hote-db>/facturx` |
    | `FACTURX_ORIGINE` | `serveur` | `https://facturx.ibird.dev` |
    | `FACTURX_SECRET_AUTH` | `serveur` | `openssl rand -hex 32` (64 caractères) ; le changer ferme toutes les sessions |
-   | `S3_ENDPOINT` | `serveur` | `https://s3.fr-par.scw.cloud` (les URL signées sont `<S3_ENDPOINT>/<bucket>/…` : `FACTURX_S3_PUBLIC` du site, 7) |
-   | `S3_REGION` | `serveur` | `fr-par` |
-   | `S3_CLE`, `S3_SECRET` | `serveur` | la clé de 4 |
+   | `S3_ENDPOINT` | `serveur` | `https://<id-compte>.eu.r2.cloudflarestorage.com`, l'adresse de la juridiction UE (4, 1) ; les URL signées sont `<S3_ENDPOINT>/<bucket>/…` (`FACTURX_S3_PUBLIC` du site, 7) |
+   | `S3_REGION` | `serveur` | `auto` |
+   | `S3_CLE`, `S3_SECRET` | `serveur` | la clé du jeton R2 (4) : Access Key ID et Secret Access Key |
    | `S3_BUCKET_FACTURES`, `S3_BUCKET_FICHIERS` | `serveur` | `facturx-factures`, `facturx-fichiers` |
    | `BREVO_API_KEY` | `serveur` | la clé de l'API Brevo (2, 6) ; **jamais `simule`** |
    | `COMPTE_EXPEDITEUR` | `serveur` | `compte@ibird.dev` |
@@ -187,7 +187,7 @@ Pas de *Pre-deployment command* : Coolify la lance par `docker exec` dans le con
   - *Créer un compte gratuit*, CGU acceptées : l'e-mail de confirmation arrive de `compte@ibird.dev`, ses en-têtes disent `spf=pass`, `dkim=pass` et `dmarc=pass` (Gmail : *Afficher l'original*) ; son objet est « Confirmez votre adresse e-mail » et son bouton « Confirmer mon adresse ». L'ouvrir dans Gmail sur le web et sur mobile, en mode clair puis sombre : le texte reste lisible, rien n'est à charger ;
   - le lien du bouton, copié sans être suivi, **commence par `https://facturx.ibird.dev/studio/#`** : le jeton est dans le fragment, et Brevo n'a pas réécrit le lien (2, 7). Le suivre : le Studio confirme l'adresse et ouvre la session ;
   - une seconde inscription depuis `/en/studio/` (un autre alias) reçoit l'e-mail en anglais (« Confirm your email address »). Le mot de passe oublié part dans la langue enregistrée du compte, pas dans celle de la page qui le demande (D79).
-- **Émission et relance**, avec le même compte : renseigner l'entreprise (avec un SIREN : la relance l'exige), puis une facture dont l'acheteur a pour adresse de contact la vôtre, **datée d'il y a quelques jours (de cette année) et échue d'hier**. *Émettre* : la facture prend son numéro, son PDF s'ouvre (URL signée chez Scaleway, sans violation de CSP ni erreur CORS dans la console). *Relancer*, destinataire votre adresse : l'e-mail arrive de « *Nom de l'entreprise* via facturx » `<relances@ibird.dev>`, avec le PDF joint ; y répondre écrit à l'adresse du compte (`Reply-To`). Dans l'e-mail, dans l'ordre : le nom de l'entreprise en tête, l'encadré (numéro, reste dû, échéance), le texte relu, « *numéro*.pdf est joint à cet e-mail. », puis, hors de la carte, « Envoyé par *Entreprise* avec facturx. Pour lui écrire, répondez à cet e-mail. »
+- **Émission et relance**, avec le même compte : renseigner l'entreprise (avec un SIREN : la relance l'exige), puis une facture dont l'acheteur a pour adresse de contact la vôtre, **datée d'il y a quelques jours (de cette année) et échue d'hier**. *Émettre* : la facture prend son numéro, son PDF s'ouvre (URL signée chez R2, sans violation de CSP ni erreur CORS dans la console). *Relancer*, destinataire votre adresse : l'e-mail arrive de « *Nom de l'entreprise* via facturx » `<relances@ibird.dev>`, avec le PDF joint ; y répondre écrit à l'adresse du compte (`Reply-To`). Dans l'e-mail, dans l'ordre : le nom de l'entreprise en tête, l'encadré (numéro, reste dû, échéance), le texte relu, « *numéro*.pdf est joint à cet e-mail. », puis, hors de la carte, « Envoyé par *Entreprise* avec facturx. Pour lui écrire, répondez à cet e-mail. »
 - **Supprimer le compte d'essai** : dans le Studio, *Entreprise → Supprimer le compte*. Pour ne pas attendre 30 jours, comme pour les comptes d'essai du 9 novembre 2026 : dans le terminal de la base, avancer la demande de 31 jours, puis lancer la purge (*Scheduled Tasks → purge → Execute Now*, ou, tant que la tâche est désactivée, `node dist/purger-cli.js` dans le terminal du conteneur `serveur`) :
 
   ```sh
@@ -206,11 +206,11 @@ Pas de *Pre-deployment command* : Coolify la lance par `docker exec` dans le con
 L'application du site a deux **variables de construction** (*Build Variable*) pour le compte. À la bascule, elles remplacent celles de l'ancienne installation (12.4) :
 
 - `FACTURX_COMPTE` = `1` : le Studio offre le compte et parle au serveur sous `/serveur/` ; les pages du compte (CGU, sous-traitance) sont publiées.
-- `FACTURX_S3_PUBLIC` = `https://s3.fr-par.scw.cloud/facturx-factures/` : le bucket des URL signées des PDF, seule adresse extérieure de `connect-src` (`docker/ecrire-csp.sh` ; la barre finale en fait un préfixe, ajoutée si elle manque). Ni l'autre bucket ni un autre service S3 ne sont joignables depuis le Studio. Une image avec `FACTURX_COMPTE=1` et sans elle ne se construit pas.
+- `FACTURX_S3_PUBLIC` = `https://<id-compte>.eu.r2.cloudflarestorage.com/facturx-factures/` : le bucket des URL signées des PDF, seule adresse extérieure de `connect-src` (`docker/ecrire-csp.sh` ; la barre finale en fait un préfixe, ajoutée si elle manque). Ni l'autre bucket ni un autre service S3 ne sont joignables depuis le Studio ; une origine seule, sans chemin, ouvrirait tous les buckets du compte R2. Une image avec `FACTURX_COMPTE=1` et sans elle ne se construit pas.
 
 Le serveur se déploie avant le site. Ce qu'on doit voir : sur le Studio, la connexion, puis un PDF émis qui s'ouvre, sans violation de CSP ni erreur CORS dans la console du navigateur.
 
-Ces variables font aussi publier les pages du compte (`site/README.md`, « Pages avec ou sans compte ») : l'accueil dit « avec ou sans compte », `/cgu/` et `/sous-traitance/` répondent 200. Les pages légales doivent donc être à jour **avant** de construire le site avec `FACTURX_COMPTE=1` : `site/cgu/`, `site/confidentialite/`, `site/sous-traitance/`, leurs versions `site/en/…`, le pied du Studio (`site-src/studio/i18n.ts`, `footPrivacyCompte`) et le registre (`docs/registre.md`). Ils nomment l'éditeur (Ibird, particulier, sans SIREN), l'hébergeur du site (Hetzner), l'hébergeur du serveur (Hetzner aussi, en Allemagne), Scaleway, Brevo, l'absence de sauvegarde (D77) et les durées de conservation. À reprendre si l'un de ces points change ; un nouveau sous-traitant ultérieur s'annonce par e-mail à chaque compte au moins 30 jours avant de prendre effet (accord de sous-traitance, article 7 ; D78), sous un nouveau numéro de version (le même dans les pages et dans `CGU_VERSION`, `site-src/studio/compte/index.ts`, au format `AAAA-MM` que la base exige). **Une relecture de ces textes par un juriste** reste à faire (D78).
+Ces variables font aussi publier les pages du compte (`site/README.md`, « Pages avec ou sans compte ») : l'accueil dit « avec ou sans compte », `/cgu/` et `/sous-traitance/` répondent 200. Les pages légales doivent donc être à jour **avant** de construire le site avec `FACTURX_COMPTE=1` : `site/cgu/`, `site/confidentialite/`, `site/sous-traitance/`, leurs versions `site/en/…`, le pied du Studio (`site-src/studio/i18n.ts`, `footPrivacyCompte`) et le registre (`docs/registre.md`). Ils nomment l'éditeur (Ibird, particulier, sans SIREN), l'hébergeur du site (Hetzner), l'hébergeur du serveur (Hetzner aussi, en Allemagne), Cloudflare (R2, juridiction UE ; société américaine, D80), Brevo, l'absence de sauvegarde (D77) et les durées de conservation. À reprendre si l'un de ces points change ; un nouveau sous-traitant ultérieur s'annonce par e-mail à chaque compte au moins 30 jours avant de prendre effet (accord de sous-traitance, article 7 ; D78), sous un nouveau numéro de version (le même dans les pages et dans `CGU_VERSION`, `site-src/studio/compte/index.ts`, au format `AAAA-MM` que la base exige). **Une relecture de ces textes par un juriste** reste à faire (D78).
 
 ## 8. Déployer une nouvelle version, et la CI
 
@@ -220,7 +220,7 @@ Coolify construit et déploie l'application `serveur` et le site à chaque push 
 
 ## 9. La sauvegarde de nuit
 
-**Prête, non planifiée (D77, D79).** Les textes en vigueur disent que le Service ne fait pas de copie de sauvegarde. Tant que c'est le cas, l'application de sauvegarde peut être installée et essayée sur des données d'essai, mais la tâche planifiée `sauvegarde` **n'est pas posée** sur la production. La reprendre, c'est d'abord reprendre les textes : Scaleway reçoit alors un traitement de plus (les sauvegardes), à annoncer par e-mail à chaque compte au moins 30 jours avant le premier dépôt, sous un nouveau numéro de version ; la politique de confidentialité retrouve une ligne « Sauvegardes » avec sa durée (§ 5) et l'engagement de son § 7. Les textes d'avant D77, qui la décrivaient, sont ceux du commit `830dfef`.
+**Prête, non planifiée (D77, D79).** Les textes en vigueur disent que le Service ne fait pas de copie de sauvegarde. Tant que c'est le cas, l'application de sauvegarde peut être installée et essayée sur des données d'essai, mais la tâche planifiée `sauvegarde` **n'est pas posée** sur la production. La reprendre, c'est d'abord reprendre les textes : Cloudflare reçoit alors un traitement de plus (les sauvegardes, dans un bucket R2 à part), à annoncer par e-mail à chaque compte au moins 30 jours avant le premier dépôt, sous un nouveau numéro de version ; la politique de confidentialité retrouve une ligne « Sauvegardes » avec sa durée (§ 5) et l'engagement de son § 7. Les textes d'avant D77, qui la décrivaient, sont ceux du commit `830dfef`.
 
 `scripts/sauvegarde-coolify.sh` sauvegarde la base et les deux buckets en une archive chiffrée par `age`, chaque nuit à **2 h 23** (Europe/Paris), **avant** la purge de 3 h 17. Ce qu'elle fait :
 
@@ -228,25 +228,26 @@ Coolify construit et déploie l'application `serveur` et le site à chaque push 
 2. La copie des buckets `facturx-factures` et `facturx-fichiers` ; tout objet compté avant la copie doit être arrivé.
 3. Le **manifeste** (`manifeste.json`, dans l'archive) : date, version de `pg_dump`, migrations de `public.migrations`, nombre de lignes de **chaque** table (relu dans le dump), et objets et octets de chaque bucket. Ses chiffres ne sont jamais écrits dans le journal.
 4. Une archive `tar` (`manifeste.json`, `base.dump`, `stockage/`), chiffrée pour `AGE_RECIPIENT`, déposée dans le bucket de sauvegarde sous **`coolify/facturx-coolify-<date UTC>.tar.age`**, puis vérifiée par sa taille (non nulle, égale à celle envoyée) et son en-tête `age`. Le script ne peut pas la relire : la clé privée n'est pas sur le serveur.
-5. La **rétention** : les archives `coolify/` de plus de 12 semaines sont effacées, seulement après ce dépôt vérifié. Une nuit en échec (base injoignable, dépôt refusé) sort avant, et n'efface rien. Trois garde-fous contre une horloge détraquée du conteneur : les **14 archives les plus récentes** (par leur nom, qui porte la date) ne sont jamais effacées, quel que soit leur âge ; si le nom de ce soir précède celui d'une archive déjà présente, la rétention n'a pas lieu (avertissement dans le journal) ; `SAUVEGARDE_RETENTION_JOURS` ne descend pas sous 7. Un effacement qui échoue n'est qu'un **avertissement** (le dépôt du jour a réussi, la tâche reste verte) : c'est ce qui arrive avec le **verrouillage d'objets** si sa durée dépasse 84 jours. Avec le **versionnement**, un effacement ne pose qu'un marqueur et les versions effacées restent facturées : poser une règle de cycle de vie qui expire les versions non courantes (30 jours au plus, ci-dessous).
+5. La **rétention** : les archives `coolify/` de plus de 12 semaines sont effacées, seulement après ce dépôt vérifié. Une nuit en échec (base injoignable, dépôt refusé) sort avant, et n'efface rien. Trois garde-fous contre une horloge détraquée du conteneur : les **14 archives les plus récentes** (par leur nom, qui porte la date) ne sont jamais effacées, quel que soit leur âge ; si le nom de ce soir précède celui d'une archive déjà présente, la rétention n'a pas lieu (avertissement dans le journal) ; `SAUVEGARDE_RETENTION_JOURS` ne descend pas sous 7. Un effacement qui échoue n'est qu'un **avertissement** (le dépôt du jour a réussi, la tâche reste verte) : c'est ce qui arrive avec une **règle de verrouillage** du bucket (*Bucket Lock Rules*, ci-dessous) si sa durée dépasse 84 jours. R2 n'a pas de versionnement : un effacement réussi efface vraiment.
 
-**Client S3 : `rclone`.** Un binaire Go d'une quinzaine de Mio, contre une centaine pour l'AWS CLI (Python) ; il parle à Scaleway et à MinIO en adresses « chemin », se règle par variables d'environnement seules (aucun fichier de clés ne s'écrit), et donne le nombre d'objets et d'octets d'un bucket en une commande, ce que le manifeste consigne. L'image est `serveur/sauvegarde.Dockerfile` (Alpine, `postgresql17-client`, `age`, `rclone`, `jq`) ; elle reste en veille, la tâche planifiée y lance le script.
+**Client S3 : `rclone`.** Un binaire Go d'une quinzaine de Mio, contre une centaine pour l'AWS CLI (Python) ; il parle à R2 et à MinIO en adresses « chemin », se règle par variables d'environnement seules (aucun fichier de clés ne s'écrit), et donne le nombre d'objets et d'octets d'un bucket en une commande, ce que le manifeste consigne. L'image est `serveur/sauvegarde.Dockerfile` (Alpine, `postgresql17-client`, `age`, `rclone`, `jq`) ; elle reste en veille, la tâche planifiée y lance le script.
 
 **Installation, une fois.**
 
-1. **Le bucket des sauvegardes** chez Scaleway et **la paire de clés age**, ci-dessous (« Le bucket et la clé ») : la clé privée reste hors du serveur, dans le gestionnaire de mots de passe et en copie hors ligne. Pour les clés S3 de lecture des deux buckets, une clé distincte de celle du serveur, en lecture seule, si Scaleway le permet.
+1. **Le bucket des sauvegardes** chez R2 et **la paire de clés age**, ci-dessous (« Le bucket et la clé ») : la clé privée reste hors du serveur, dans le gestionnaire de mots de passe et en copie hors ligne. Pour lire les deux buckets du serveur, un jeton R2 distinct du sien, *Object Read only*, limité à `facturx-factures` et `facturx-fichiers` (même écran que 4, 2).
 2. **L'application Coolify** : *+ New → Application → Dockerfile* (ou *Public/Private Repository* avec le mode de construction *Dockerfile*), même dépôt, **Dockerfile location** `/serveur/sauvegarde.Dockerfile`, **base directory** `/` (le contexte est la racine du dépôt), aucun port, aucun domaine, sur le même réseau que la base. Variables, les secrets en « secret » :
 
    | Variable | Valeur |
    | --- | --- |
    | `SAUVEGARDE_DB_URL` | `postgres://facturx_proprietaire:<mot de passe>@<hote-db>:5432/facturx` (la même que `DATABASE_URL_PROPRIETAIRE`) |
-   | `S3_ENDPOINT`, `S3_REGION`, `S3_CLE`, `S3_SECRET`, `S3_BUCKET_FACTURES`, `S3_BUCKET_FICHIERS` | ceux du serveur (5) |
-   | `SAUVEGARDE_S3_BUCKET`, `SAUVEGARDE_S3_CLE`, `SAUVEGARDE_S3_SECRET` | le bucket des sauvegardes et sa clé |
-   | `SAUVEGARDE_S3_ENDPOINT`, `SAUVEGARDE_S3_REGION` | facultatifs : `https://s3.fr-par.scw.cloud` et `fr-par` par défaut |
+   | `S3_ENDPOINT`, `S3_REGION`, `S3_CLE`, `S3_SECRET`, `S3_BUCKET_FACTURES`, `S3_BUCKET_FICHIERS` | ceux du serveur (5), avec de préférence la clé du jeton en lecture seule (ci-dessus) |
+   | `SAUVEGARDE_S3_ENDPOINT` | `https://<id-compte>.eu.r2.cloudflarestorage.com` ; **requise**, sans valeur par défaut (elle contient l'ID du compte) |
+   | `SAUVEGARDE_S3_BUCKET`, `SAUVEGARDE_S3_CLE`, `SAUVEGARDE_S3_SECRET` | `facturx-sauvegardes` et la clé de son jeton |
+   | `SAUVEGARDE_S3_REGION` | facultative : `auto` par défaut |
    | `AGE_RECIPIENT` | la clé **publique** (`age1…`) ; le script refuse une clé privée |
 
 3. **La tâche planifiée**, seulement une fois la sauvegarde annoncée par les textes (ci-dessus) : dans cette application, *Scheduled Tasks → + Add*, nom `sauvegarde`, commande `sauvegarde-coolify.sh`, fréquence `23 2 * * *`, conteneur de l'application. Elle suit le fuseau du serveur Coolify (réglé à `Europe/Paris` en 5) : elle passe donc à 2 h 23 heure de Paris, 54 minutes avant la purge (`17 3 * * *`), jamais en même temps.
-4. **Le premier passage, à la main** (sur la production, seulement alors aussi ; avant, contre une base et des buckets d'essai) : *Scheduled Tasks → sauvegarde → Execute Now*. On doit lire `sauvegarde : base (pg_dump (PostgreSQL) 17.…)`, `bucket factures`, `bucket fichiers`, `déposée et vérifiée`, `rétention de 84 jours, 0 archive(s)…`. Chez Scaleway, l'objet est dans `coolify/`. Puis **la restauration d'essai** (10).
+4. **Le premier passage, à la main** (sur la production, seulement alors aussi ; avant, contre une base et des buckets d'essai) : *Scheduled Tasks → sauvegarde → Execute Now*. On doit lire `sauvegarde : base (pg_dump (PostgreSQL) 17.…)`, `bucket factures`, `bucket fichiers`, `déposée et vérifiée`, `rétention de 84 jours, 0 archive(s)…`. Dans le bucket R2, l'objet est dans `coolify/`. Puis **la restauration d'essai** (10).
 
 **Surveiller.** Coolify marque l'exécution en échec et notifie : un échec se traite le jour même. Une fois par mois, regarder la liste du bucket (une archive par nuit, sur 12 semaines).
 
@@ -254,22 +255,22 @@ Coolify construit et déploie l'application `serveur` et le site à chaque push 
 
 ### Le bucket et la clé
 
-1. **Scaleway** : dans un projet distinct de celui des buckets du serveur (par exemple `facturx-sauvegardes`), *Object Storage → Create bucket* : région **Paris** (`fr-par`), visibilité **privée**, un nom unique, par exemple `facturx-sauvegardes-<suffixe>`. Puis *IAM → Applications* : une application `facturx-sauvegarde`, une politique qui lui donne `ObjectStorageFullAccess` sur ce seul projet, et une clé d'API pour elle. La clé d'accès (`SCW…`) et la clé secrète vont dans les variables de l'application de sauvegarde et dans le gestionnaire de mots de passe : il faut aussi les avoir pour restaurer.
+1. **Cloudflare R2** : *R2 Object Storage → Create bucket*, nom `facturx-sauvegardes`, *Location* → **Specify jurisdiction → European Union** (définitif, comme en 4, 1), classe **Standard**, accès public désactivé, pas d'URL `r2.dev`, aucun domaine. Puis *Manage R2 API Tokens → Create Account API token* : un jeton `facturx-sauvegarde`, **Object Read & Write**, limité à ce seul bucket ; il est distinct de celui du serveur, qui ne voit pas ce bucket. L'Access Key ID et le Secret Access Key vont dans les variables de l'application de sauvegarde (`SAUVEGARDE_S3_CLE`, `SAUVEGARDE_S3_SECRET`) et dans le gestionnaire de mots de passe : il faut aussi les avoir pour restaurer. Le point d'accès est celui des buckets du serveur, `https://<id-compte>.eu.r2.cloudflarestorage.com` (`SAUVEGARDE_S3_ENDPOINT`, requise).
 
-   **Cette clé peut effacer les sauvegardes** : la rétention les efface avec elle. Pour s'en garder sans rien changer au script, activer le **versionnement**, ou mieux le **verrouillage d'objets** (*Object Lock*, qui suppose le versionnement ; il s'active à la création comme sur un bucket existant, mais ne se désactive plus). Ce que la documentation de Scaleway admet (relue le 9 novembre 2026, *Object lock* et *Lifecycle rules*) : une rétention par défaut, posée seulement par l'API S3 (`put-object-lock-configuration`, `"DefaultRetention": {"Mode": "COMPLIANCE", "Days": 84}`), et dans le cycle de vie `NoncurrentVersionExpiration` (`"NoncurrentDays": 30`), `"Expiration": {"ExpiredObjectDeleteMarker": true}` et `AbortIncompleteMultipartUpload` (`"DaysAfterInitiation": 1`). Une archive vit alors 115 jours au plus. Une rétention de plus de 84 jours ferait échouer l'effacement de la rétention : ce n'est qu'un avertissement (ci-dessus). **À vérifier avant le premier dépôt** : qu'un dépôt de `rclone` passe dans un bucket verrouillé.
+   **Ce jeton peut effacer les sauvegardes** : la rétention les efface avec lui. R2 n'a ni versionnement ni l'*Object Lock* de S3 (`put-object-lock-configuration`, mode `COMPLIANCE`), que ce guide prévoyait chez Scaleway ; il a des **règles de verrouillage du bucket** (*Settings → Bucket Lock Rules*, ou `wrangler r2 bucket lock add`) : pour les objets d'un préfixe, ni effacement ni remplacement avant un âge donné (ou une date, ou jamais). Pour s'en garder sans rien changer au script : une règle sur le préfixe `coolify/`, de 84 jours au plus (au-delà, l'effacement de la rétention échouerait : ce n'est qu'un avertissement, ci-dessus). **Ce qui n'est pas acquis, à vérifier avant le premier dépôt** : qu'un jeton *Object Read & Write* ne peut pas retirer la règle (elle relève de la configuration du bucket, comme le CORS en 4, 3) ; que la règle se retire, en revanche, depuis le compte Cloudflare (rien d'équivalent au mode `COMPLIANCE`, qui ne se lève plus) : la protection vaut contre une fuite du jeton, non contre celle du compte ; et qu'un dépôt de `rclone` passe dans le bucket verrouillé. Sans versionnement, une archive vit 84 jours, plus le délai jusqu'à la nuit qui l'efface.
 2. **La paire de clés age**, sur votre machine (déjà créée sur celle de l'éditeur) :
 
    ```sh
    mkdir -p ~/.config/facturx && age-keygen -o ~/.config/facturx/sauvegarde.key
    ```
 
-   La commande affiche `Public key: age1…` : c'est `AGE_RECIPIENT`. **La clé privée** (le fichier `sauvegarde.key`, qui commence par `AGE-SECRET-KEY-`) ne va ni dans le dépôt, ni dans Coolify, ni chez Scaleway : dans le gestionnaire de mots de passe, plus une copie hors ligne. Sans elle, aucune archive ne se relit. `AGE_RECIPIENT` admet plusieurs clés publiques, séparées par des espaces.
+   La commande affiche `Public key: age1…` : c'est `AGE_RECIPIENT`. **La clé privée** (le fichier `sauvegarde.key`, qui commence par `AGE-SECRET-KEY-`) ne va ni dans le dépôt, ni dans Coolify, ni chez Cloudflare : dans le gestionnaire de mots de passe, plus une copie hors ligne. Sans elle, aucune archive ne se relit. `AGE_RECIPIENT` admet plusieurs clés publiques, séparées par des espaces.
 
 ## 10. Restaurer une sauvegarde de Coolify
 
 `scripts/restaurer-coolify.sh <archive.tar.age> --cle <clé privée>` restaure dans une base et des buckets **vides**. Il refuse toute cible qui ne l'est pas, sans rien y écrire, et il n'a volontairement **aucune option pour écraser** : on vide (ou on recrée) la cible soi-même, en le décidant.
 
-1. **Récupérer l'archive** chez Scaleway (`coolify/facturx-coolify-<date>.tar.age`, la dernière en général), avec la clé du bucket, sur une machine de confiance : `rclone` (ou la console Scaleway).
+1. **Récupérer l'archive** dans le bucket R2 des sauvegardes (`coolify/facturx-coolify-<date>.tar.age`, la dernière en général), avec la clé de son jeton, sur une machine de confiance : `rclone` ou l'AWS CLI (`--endpoint-url https://<id-compte>.eu.r2.cloudflarestorage.com --region auto`), ou le tableau de bord de Cloudflare.
 2. **Préparer la cible.**
    - *Base perdue* : une base `facturx` neuve (3, étapes 1 à 3), les **rôles joués** (`serveur/sql/roles.sql`, mots de passe posés) et **aucune migration** : l'archive porte le schéma, `public.migrations` comprise. Le serveur et `migrer` restent arrêtés.
    - *Buckets perdus* : les deux buckets, vides, avec leur clé.
@@ -279,7 +280,7 @@ Coolify construit et déploie l'application `serveur` et le site à chaque push 
    read -rs RESTAURATION_DB_URL        # postgres://facturx_proprietaire:…@<hote-db>:5432/facturx
    read -rs RESTAURATION_S3_SECRET
    export RESTAURATION_DB_URL RESTAURATION_S3_SECRET
-   export RESTAURATION_S3_ENDPOINT=… RESTAURATION_S3_REGION=fr-par RESTAURATION_S3_CLE=…
+   export RESTAURATION_S3_ENDPOINT=https://<id-compte>.eu.r2.cloudflarestorage.com RESTAURATION_S3_REGION=auto RESTAURATION_S3_CLE=…
    export RESTAURATION_BUCKET_FACTURES=facturx-factures RESTAURATION_BUCKET_FICHIERS=facturx-fichiers
    restaurer-coolify.sh /tmp/facturx-coolify-<date>.tar.age --cle /tmp/sauvegarde.key
    ```
@@ -298,7 +299,7 @@ Coolify construit et déploie l'application `serveur` et le site à chaque push 
 
 - **Les jetons des e-mails ne passent jamais par une adresse.** Les liens de confirmation, de réinitialisation et de changement d'adresse portent leur jeton dans le fragment (`/studio/#action=…&jeton=…`), que le navigateur n'envoie pas ; le Studio le poste au serveur (`/serveur/auth/verifier`, `reset-password`). Les routes de Better Auth qui prennent un jeton dans l'adresse (`GET /serveur/auth/verify-email`, `GET /serveur/auth/reset-password/…`) répondent **404** (`serveur/src/app.ts`, `ROUTES_A_JETON`) ; et le nginx du site, qui ne devrait jamais voir `/serveur/`, n'en journalise rien (`access_log off`, `docker/nginx.conf`) : une adresse égarée qui porterait un jeton ne laisse pas de trace. 6 le vérifie.
 - **L'adresse du client vient de Traefik, et de lui seul** (`X-Real-Ip`, 5, 4) : tout réglage qui ferait confiance aux en-têtes du client (`forwardedHeaders.insecure`, `trustedIPs`) rouvrirait les limites de débit. Un CDN placé devant le site imposerait de revoir l'en-tête et les `trustedIPs`.
-- **Les URL signées des PDF valent 60 secondes**, et seul le serveur en signe : le navigateur n'a aucune clé de Scaleway. La CSP du site n'ouvre que le bucket des factures (`FACTURX_S3_PUBLIC`, 7).
+- **Les URL signées des PDF valent 60 secondes**, et seul le serveur en signe : le navigateur n'a aucune clé R2. La CSP du site n'ouvre que le bucket des factures (`FACTURX_S3_PUBLIC`, 7).
 - **Une requête qui modifie quelque chose** sans en-tête `Origin` égal à `FACTURX_ORIGINE` reçoit 403 `ORIGINE`, en plus du cookie `SameSite=Strict`.
 - **Les journaux du conteneur `serveur`** : une ligne JSON par erreur, jamais de corps de requête, de cookie, de mot de passe, de jeton ni d'en-tête `Authorization`. Ils tournent (`logging` de `serveur/coolify.compose.yml` : trois fichiers de 10 Mo au plus par conteneur) et vivent avec le conteneur : un déploiement les efface (politique de confidentialité, § 5). Vérifier que le proxy de Coolify ne tient pas de journal d'accès (*Servers → Proxy*) : s'il en tenait un, les adresses IP des requêtes `/serveur/` y seraient, et la politique ne le dit pas.
 - **`FACTURX_SECRET_AUTH`** signe les sessions et les jetons des e-mails : le changer ferme toutes les sessions et rend morts les liens en cours.
@@ -311,13 +312,13 @@ Coolify construit et déploie l'application `serveur` et le site à chaque push 
 
 ### 12.1 La liste, dans l'ordre
 
-**D'abord, la contrainte des 30 jours.** L'hébergeur du serveur et Scaleway sont de nouveaux sous-traitants ultérieurs : l'accord de sous-traitance (article 7, D78) engage à les annoncer par e-mail à chaque compte **au moins 30 jours avant** qu'ils prennent effet. `[[DATE]]`, la date annoncée, est le premier jour où ils reçoivent des données de production.
+**D'abord, la contrainte des 30 jours.** L'hébergeur du serveur et Cloudflare (R2, D80) sont de nouveaux sous-traitants ultérieurs : l'accord de sous-traitance (article 7, D78) engage à les annoncer par e-mail à chaque compte **au moins 30 jours avant** qu'ils prennent effet. `[[DATE]]`, la date annoncée, est le premier jour où ils reçoivent des données de production.
 
-**Ensuite, des textes en vigueur le jour où ils disent vrai.** Les pages légales de la version `[[VERSION]]` s'appliquent « depuis le `[[DATE]]` » et disent les données chez l'hébergeur et chez Scaleway : elles ne se publient ni avant (les données seraient encore chez Supabase), ni longtemps après (elles y seraient déjà). **Le jour J est donc `[[DATE]]`** : la répétition générale le matin (12.3, étape 2), la bascule à l'heure annoncée (12.4), et les pages publiées par la fusion du jour J (12.4, 6), avec le site qui pointe vers le serveur. Si la bascule doit glisser, un court e-mail aux comptes donne la nouvelle date, et les marqueurs `[[DATE]]` la reprennent.
+**Ensuite, des textes en vigueur le jour où ils disent vrai.** Les pages légales de la version `[[VERSION]]` s'appliquent « depuis le `[[DATE]]` » et disent les données chez l'hébergeur et chez Cloudflare : elles ne se publient ni avant (les données seraient encore chez Supabase), ni longtemps après (elles y seraient déjà). **Le jour J est donc `[[DATE]]`** : la répétition générale le matin (12.3, étape 2), la bascule à l'heure annoncée (12.4), et les pages publiées par la fusion du jour J (12.4, 6), avec le site qui pointe vers le serveur. Si la bascule doit glisser, un court e-mail aux comptes donne la nouvelle date, et les marqueurs `[[DATE]]` la reprennent.
 
-- [ ] **Avant l'annonce** : l'hébergeur du serveur nommé (Hetzner, Allemagne : fait) ; `[[VERSION]]` choisie, au format `AAAA-MM` (la base refuse un autre format) ; `[[DATE]]` fixée, et `[[DATE+30]]` (la suppression du projet Supabase, 12.7) ; les accords de traitement des données de l'hébergeur et de Scaleway lus, et gardés en copie datée (`docs/registre.md`, section 4). `pnpm verifier:marqueurs` liste ce qui reste dans `site/` et `site-src/` ; `grep -rn '\[\[' docs/compte.md docs/registre.md docs/decisions.md README*.md` le reste.
+- [ ] **Avant l'annonce** : l'hébergeur du serveur nommé (Hetzner, Allemagne : fait) ; `[[VERSION]]` choisie, au format `AAAA-MM` (la base refuse un autre format) ; `[[DATE]]` fixée, et `[[DATE+30]]` (la suppression du projet Supabase, 12.7) ; les accords de traitement des données de l'hébergeur et de Cloudflare lus, et gardés en copie datée (`docs/registre.md`, section 4), dont, pour Cloudflare, les clauses contractuelles types de son DPA et son adhésion au Data Privacy Framework UE–États-Unis, vérifiée sur la liste du DPF (D80). `pnpm verifier:marqueurs` liste ce qui reste dans `site/` et `site-src/` ; `grep -rn '\[\[' docs/compte.md docs/registre.md docs/decisions.md README*.md` le reste.
 - [ ] **J-30 au moins** : l'annonce envoyée (12.2).
-- [ ] **Avant `[[DATE]]`, sans donnée de production** : l'installation faite et vérifiée, sections 2 à 7, l'application `serveur` déployée depuis la branche `sortie-de-supabase` (5) et la tâche `purge` créée **désactivée** (5, 8). Dont, chez Scaleway, l'écriture conditionnelle qui répond **412** (`PreconditionFailed`, ni 409 ni une seconde écriture acceptée) et `DeleteObjects` (4, 4), et les noms des politiques IAM de la clé `facturx-serveur` (4, 2) ; Traefik qui écrase `X-Real-Ip` de bout en bout (6) ; les routes à jeton en 404 (6) ; `pnpm sauvegarde:test` vert, et l'application de sauvegarde essayée sur des données d'essai (9, 10), sans tâche planifiée (D77) ; le parcours du compte de test (`node scripts/essai-bascule.mjs`, 12.4, 4) joué une fois contre le serveur vide, inscriptions ouvertes le temps de l'essai puis refermées (`FACTURX_INSCRIPTIONS`, 5, 6), et la base vidée ensuite (12.3, étape 2, 5).
+- [ ] **Avant `[[DATE]]`, sans donnée de production** : l'installation faite et vérifiée, sections 2 à 7, l'application `serveur` déployée depuis la branche `sortie-de-supabase` (5) et la tâche `purge` créée **désactivée** (5, 8). Dont, chez R2, l'écriture conditionnelle qui répond **412** (`PreconditionFailed`, ni 409 ni une seconde écriture acceptée), `DeleteObjects`, l'URL signée et le CORS (4, 4 : fait le 14 décembre 2026), et la portée du jeton `facturx-serveur`, limitée aux deux buckets (4, 2) ; Traefik qui écrase `X-Real-Ip` de bout en bout (6) ; les routes à jeton en 404 (6) ; `pnpm sauvegarde:test` vert, et l'application de sauvegarde essayée sur des données d'essai (9, 10), sans tâche planifiée (D77) ; le parcours du compte de test (`node scripts/essai-bascule.mjs`, 12.4, 4) joué une fois contre le serveur vide, inscriptions ouvertes le temps de l'essai puis refermées (`FACTURX_INSCRIPTIONS`, 5, 6), et la base vidée ensuite (12.3, étape 2, 5).
 - [ ] **Avant `[[DATE]]`, une migration qui échoue**, sur le serveur vide : une migration volontairement fausse (par exemple `serveur/migrations/9999_essai_echec.sql` contenant `select 1/0;`, sur une branche jetable que l'application `serveur` déploie le temps de l'essai). Ce qu'on doit voir : `migrer` en échec dans ses journaux, et **`serveur` ne démarre pas avec la nouvelle image** : soit Coolify garde l'ancien conteneur en service (`/serveur/sante` répond toujours `{"base":"ok"}`), soit l'application est arrêtée (`/serveur/sante` ne répond plus). Noter ici lequel des deux, avec la date : c'est ce que vaut la phrase de 5 (« l'ancien conteneur reste en service »), et, si l'application s'arrête, une migration ratée le jour J coupe le compte jusqu'au retour arrière. Puis redéployer la branche normale : la migration ratée n'a rien laissé (`migrer` applique chaque fichier dans une transaction, et ne le note dans `public.migrations` qu'en cas de succès).
 - [ ] **Avant `[[DATE]]`** : la répétition locale, sur une copie des données de production chargée dans la pile locale de la machine de l'éditeur (12.3, étape 1).
 - [ ] **Avant `[[DATE]]`, la répétition du gel**, sur un projet Supabase **jetable** (créé pour l'essai, avec le schéma de `supabase/migrations/`, les fonctions déployées et un compte d'essai), dans l'ordre de 12.4, 1 et 2 : le gel complet (clé, CORS, cron, base en lecture seule et connexions fermées) ; l'export `pg_dump` et sa liste de tables ; **une lecture S3 de Storage** (`aws s3 cp s3://factures/<objet> - --endpoint-url https://<ref>.supabase.co/storage/v1/s3`, ou `transferer --fichiers-seulement` vers une cible vide) ; la vérification de la fonction, qui doit montrer `25006` (12.4, 1) ; puis le retour arrière complet (12.6, 1 : `set … = off`, `reset`, connexions fermées, cron et clé rétablis). **Le résultat décide de l'ordre du jour J** : si Storage lit sous la base en lecture seule, l'ordre normal (12.4) ; sinon, l'ordre de repli (12.4, « Si Storage ne lit plus »). Le noter ici, avec la date de l'essai. **Si la vérification de la fonction ne peut pas montrer `25006`** pendant la répétition (un `401` à chaque jeton frais : Auth ne lit plus la session sous la base en lecture seule, ou les journaux des fonctions ne disent rien), le gel n'est prouvé que par l'éditeur SQL (`show` → `on`, `insert` → `25006`) : le noter ici, et le jour J suivre l'ordre de repli (12.4, « Si Storage ne lit plus »), dont la requête sur `storage.objects` vérifie après coup qu'aucun fichier n'a bougé, et compter sur les contrôles des étapes 3 et 5 pour toute écriture tardive dans la base.
@@ -353,7 +354,7 @@ Remplacer `[[DATE]]`, `[[DATE+30]]` et `[[VERSION]]` avant l'envoi. Une réponse
 > - Les liens des e-mails du compte (confirmation, mot de passe oublié, changement d'adresse) auront une autre forme. Un lien reçu avant le [[DATE]] ne fonctionnera plus : demandez-en un nouveau.
 > - Un changement d'adresse e-mail en cours ce jour-là sera abandonné : votre adresse actuelle reste. Refaites la demande ensuite.
 >
-> À partir du [[DATE]], vos données seront hébergées chez Hetzner, en Allemagne (le serveur et la base de données) et chez Scaleway SAS, à Paris (France), pour les PDF, logos et polices. Supabase ne les hébergera plus : jusqu'au [[DATE+30]], une copie figée reste chez Supabase, que nous ne lisons ni ne modifions, puis le projet est supprimé ; une archive chiffrée de cette copie, gardée hors ligne, est détruite le même jour. Brevo continue d'envoyer les e-mails. La politique de confidentialité, l'accord de sous-traitance et les CGU passent ce jour-là à la version [[VERSION]], publiée sur le site.
+> À partir du [[DATE]], vos données seront hébergées chez Hetzner, en Allemagne (le serveur et la base de données) et chez Cloudflare, Inc., société américaine, dans l'Union européenne (juridiction UE de son stockage R2), pour les PDF, logos et polices. Supabase ne les hébergera plus : jusqu'au [[DATE+30]], une copie figée reste chez Supabase, que nous ne lisons ni ne modifions, puis le projet est supprimé ; une archive chiffrée de cette copie, gardée hors ligne, est détruite le même jour. Brevo continue d'envoyer les e-mails. La politique de confidentialité, l'accord de sous-traitance et les CGU passent ce jour-là à la version [[VERSION]], publiée sur le site.
 >
 > Si vous vous opposez à ce changement de sous-traitants, répondez à cet e-mail avant le [[DATE]]. Vous pouvez aussi exporter vos données (« Exporter mes données ») et supprimer votre compte.
 >
@@ -376,7 +377,7 @@ Remplacer `[[DATE]]`, `[[DATE+30]]` et `[[VERSION]]` avant l'envoi. Une réponse
 > - Links in the account's e-mails (confirmation, forgotten password, change of address) will look different. A link received before [[DATE]] will no longer work: ask for a new one.
 > - A change of e-mail address still pending that day will be dropped: your current address stays. Ask again afterwards.
 >
-> From [[DATE]], your data will be hosted by Hetzner, in Germany (the server and the database) and by Scaleway SAS, in Paris (France), for PDFs, logos and fonts. Supabase will no longer host it: until [[DATE+30]], a frozen copy stays at Supabase, which we neither read nor modify; the project is then deleted, and an encrypted archive of that copy, kept offline, is destroyed the same day. Brevo keeps sending the e-mails. The privacy policy, the data processing agreement and the terms of use move to version [[VERSION]] that day, published on the site.
+> From [[DATE]], your data will be hosted by Hetzner, in Germany (the server and the database) and by Cloudflare, Inc., a US company, in the European Union (the EU jurisdiction of its R2 storage), for PDFs, logos and fonts. Supabase will no longer host it: until [[DATE+30]], a frozen copy stays at Supabase, which we neither read nor modify; the project is then deleted, and an encrypted archive of that copy, kept offline, is destroyed the same day. Brevo keeps sending the e-mails. The privacy policy, the data processing agreement and the terms of use move to version [[VERSION]] that day, published on the site.
 >
 > If you object to this change of sub-processors, reply to this e-mail before [[DATE]]. You can also export your data (“Export my data”) and delete your account.
 >
@@ -427,7 +428,7 @@ Enfin, **effacer ces données de production de la machine** : `docker compose do
    psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'drop database facturx with (force)' -c 'create database facturx'
    ```
 
-   puis rejouer `serveur/sql/roles.sql` dans la nouvelle base (3, étape 3, sans `\password` : les mots de passe des rôles restent) et redéployer l'application `serveur` (`migrer` rejoue les migrations). Les deux buckets se vident dans la console de Scaleway (*Empty bucket*) ou par `scw s3 rm s3://facturx-factures --recursive` et de même pour `facturx-fichiers` (4). Ce qu'on doit voir ensuite : `{"base":"ok"}` sur `/serveur/sante`, et `scw s3 ls s3://facturx-factures --recursive` vide.
+   puis rejouer `serveur/sql/roles.sql` dans la nouvelle base (3, étape 3, sans `\password` : les mots de passe des rôles restent) et redéployer l'application `serveur` (`migrer` rejoue les migrations). Les deux buckets se vident par `r2 s3 rm s3://facturx-factures --recursive` et de même pour `facturx-fichiers` (`r2` de 4, 4, avec la clé du jeton `facturx-serveur`), ou dans le tableau de bord de Cloudflare. Ce qu'on doit voir ensuite : `{"base":"ok"}` sur `/serveur/sante`, et `r2 s3 ls s3://facturx-factures --recursive` vide.
 
 La spec demande aussi une restauration complète de la sauvegarde avant la bascule (§ 9). Tant que D77 tient, la sauvegarde ne s'essaie que sur des données d'essai (avant `[[DATE]]`, 9 et 10) : une archive de la répétition générale déposerait des données de production dans le bucket des sauvegardes, un traitement que les textes n'annoncent pas.
 
@@ -514,7 +515,7 @@ Dans l'ordre, à l'heure annoncée, en notant l'heure de chaque étape. Jusqu'à
    unset ESSAI_MDP ESSAI_LIEN
    ```
 
-   `parcourir` confirme l'adresse, se connecte, émet deux factures (le second numéro suit le premier), relit la liste et chaque facture, ouvre le PDF de la dernière par son URL signée chez Scaleway (un vrai PDF, avec l'en-tête CORS du site), demande la suppression du compte et se déconnecte. Ce qu'on doit voir : une ligne `{"etape":"parcourir",…,"confirmation":200,"connexion":200,"numeros":["F-…-0001","F-…-0002"],"factures":2,"pdf":{"hote":"s3.fr-par.scw.cloud",…},"suppressionDemandee":true,"deconnexion":200}` et `code 0`. **Tout écart (une ligne `{"ecart":…}`, code 1) arrête la bascule** : 12.6.
+   `parcourir` confirme l'adresse, se connecte, émet deux factures (le second numéro suit le premier), relit la liste et chaque facture, ouvre le PDF de la dernière par son URL signée chez R2 (un vrai PDF, avec l'en-tête CORS du site), demande la suppression du compte et se déconnecte. Ce qu'on doit voir : une ligne `{"etape":"parcourir",…,"confirmation":200,"connexion":200,"numeros":["F-…-0001","F-…-0002"],"factures":2,"pdf":{"hote":"<id-compte>.eu.r2.cloudflarestorage.com",…},"suppressionDemandee":true,"deconnexion":200}` et `code 0`. **Tout écart (une ligne `{"ecart":…}`, code 1) arrête la bascule** : 12.6.
 
    Puis le compte d'essai est purgé tout de suite, **par une passe ciblée** : la passe complète purgerait aussi les comptes de la copie dont le délai de 30 jours est échu, et le contrôle de l'étape 5 les compterait comme des écarts. Le bilan de `parcourir` donne `entrepriseId` :
 
@@ -549,7 +550,7 @@ Ce qu'il faut :
 - **La source** : la connexion **directe** de Supabase (*Project Settings → Database → Connection string → Direct connection*, port 5432, rôle `postgres`), pas le pooler ;
 - **la cible** : `postgres://facturx_proprietaire:<mot de passe>@<hote-db>:5432/facturx`, migrations appliquées (5, `migrer`) ;
 - **les clés S3 de Supabase Storage** : *Project Settings → Storage → S3 Connection* : l'adresse (`https://<ref>.supabase.co/storage/v1/s3`), la région du projet, et une clé d'accès créée pour l'occasion (à révoquer ensuite) ;
-- les buckets Scaleway : les variables `S3_*` du serveur (5), déjà posées dans son conteneur.
+- les buckets R2 : les variables `S3_*` du serveur (5), déjà posées dans son conteneur.
 
 Dans le terminal du conteneur `serveur` (Coolify, *Terminal*), les secrets saisis sans écho :
 
@@ -593,7 +594,7 @@ Possible jusqu'à la réouverture (12.4, 7), et seulement jusque-là : Supabase 
 ### 12.7 Après la réouverture
 
 - **Le jour même** : révoquer la clé S3 de Supabase Storage créée pour le transfert ; copier l'archive de l'export final (`~/facturx-supabase-<date>.dump.age`, et sa liste de tables) sur un support hors ligne, puis l'effacer de la machine. Elle ne sert qu'à vérifier le changement ou à un retour en arrière forcé, et sa date de destruction est fixée : le `[[DATE+30]]`, avec le projet (ci-dessous ; les textes et le registre le disent). Ce n'est pas une sauvegarde (D77). Vérifier le lendemain l'exécution de `purge` (réussie). La tâche `sauvegarde` reste non planifiée tant que D77 tient (9).
-- **Le dépôt** (tâche 18 du plan) : retirer `supabase/`, `.github/workflows/compte-deploy.yml`, `sauvegarde.yml`, `scripts/sauvegarde.sh`, `scripts/restaurer.sh`, `compte-polices.mjs`, `compte-preparer.mjs` et leurs tests, les scripts `compte:*` de Supabase, le job `compte` de `ci.yml` (`pnpm compte:test:supabase`, gardé jusque-là), et l'outil de migration (`serveur/src/migration/`), qui dépend de la pile Supabase ; le `LICENSE` racine dit alors que `serveur/` est sous AGPL. Puis, dans GitHub, les secrets `SUPABASE_*`, `SCALEWAY_*`, `SAUVEGARDE_DB_URL` et `AGE_RECIPIENT`, et la variable `SAUVEGARDE_ACTIVE`.
+- **Le dépôt** (tâche 18 du plan) : retirer `supabase/`, `.github/workflows/compte-deploy.yml`, `sauvegarde.yml`, `scripts/sauvegarde.sh`, `scripts/restaurer.sh`, `compte-polices.mjs`, `compte-preparer.mjs` et leurs tests, les scripts `compte:*` de Supabase, le job `compte` de `ci.yml` (`pnpm compte:test:supabase`, gardé jusque-là), et l'outil de migration (`serveur/src/migration/`), qui dépend de la pile Supabase ; le `LICENSE` racine dit alors que `serveur/` est sous AGPL. Puis, dans GitHub, les secrets `SUPABASE_*`, `SAUVEGARDE_S3_*` (et les anciens `SCALEWAY_*`, s'ils ont été posés), `SAUVEGARDE_DB_URL` et `AGE_RECIPIENT`, et la variable `SAUVEGARDE_ACTIVE`.
 - **Le `[[DATE+30]]`** (30 jours après la bascule) : la suppression du projet Supabase par l'éditeur (*Project Settings → General → Delete project*), la révocation du jeton `SUPABASE_ACCESS_TOKEN` (*Account → Access Tokens*), et **la destruction de l'archive de l'export final** sur son support hors ligne. Aucun nouvel export : la copie figée chez Supabase et son archive disparaissent le même jour, comme l'annoncent les textes. Le registre (`docs/registre.md`, section 4) ne garde alors Supabase que comme historique.
 
 ## Annexe : la mesure locale de D74 (tâche 2, 6 novembre 2026)
