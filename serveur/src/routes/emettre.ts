@@ -14,31 +14,17 @@
  * suppression du compte, spec § 12), 409 `BROUILLON_MODIFIE`, `DATE` ou `DOUBLON`, 413 et 422
  * `ANOMALIES`, 429 `LIMITE`, 500 `INTERNE`.
  *
- * Outre les bornes du § 7 (étape 5), une numérotation annuelle n'admet pas de date antérieure au
- * 1er janvier de son année (Ruling 30) : une facture de l'année précédente prendrait le rang 1 de la
- * série en cours. Elle passe par l'import des factures locales.
- *
- * Le numéro attribué est le premier libre de la numérotation (Ruling 55) : des factures importées
- * (`origine = 'importee'`) peuvent occuper les rangs qui suivent, en particulier quand l'année de la
- * numérotation est en retard sur la leur (la remise à zéro annuelle repartirait sur leurs numéros, et
- * ni `prochain` ni `annee` n'y changeraient rien). Un numéro sauté n'est pas un trou : une facture le
- * porte. La recherche va par lots de rangs, une requête par lot, et s'arrête au bout d'une borne :
- * au-delà, 409 `DOUBLON`, avec `details.compteur` faux si le gabarit n'a pas de compteur (`{N…}`).
+ * Le cœur de l'émission (étapes 5 à 10 : date, numéro, validation, PDF, enregistrement) est dans
+ * `emission.ts`, commun avec l'API ; cette route garde ce qui tient au brouillon : le rejeu par
+ * `brouillonId`, la limite par heure, la vérification du brouillon et sa suppression.
  *
  * Tout refus survient avant la validation de la transaction : aucun numéro n'est consommé, et le
  * brouillon reste intact. Seul un PDF déjà déposé peut rester sans facture (étape 9) : la
  * purge (`purger`) efface ces orphelins au bout d'un jour, et on ne tente pas de le faire ici, dans
  * un chemin d'erreur qui pourrait lui-même échouer.
  */
-import { type Invoice, isValidIsoDate, validateInvoice } from 'facturx-sdk';
+import { type Invoice, isValidIsoDate } from 'facturx-sdk';
 import type { Sql } from 'postgres';
-import {
-  advance,
-  formatNumber,
-  type Numbering,
-  nextRank,
-  numberProblems,
-} from '../../../site-src/shared/numerotation.ts';
 import type { Dependances } from '../app.js';
 import { aujourdhui, contexte, exigerCompteActif } from '../commun/contexte.js';
 import {
@@ -51,33 +37,19 @@ import {
 } from '../commun/corps.js';
 import { dateAdmise } from '../commun/dates.js';
 import { type Anomalie, anomalies, erreur, json, traiter } from '../commun/erreurs.js';
-import { enregistrerFacture, reessayerApres } from '../commun/factures.js';
-import { type ApparenceEmise, lireApparence, produirePdf } from '../commun/pdf.js';
+import { reessayerApres } from '../commun/factures.js';
+import { type ApparenceEmise, lireApparence } from '../commun/pdf.js';
 import { systeme } from '../db.js';
-import { controlerDate } from './regles.js';
+import { emettreSousVerrou, SANS_NUMERO, verrouillerNumerotation } from '../emission.js';
 
 /** Émissions par heure et par compte (spec § 11), comptées sur `factures.emise_le`. */
 const LIMITE_PAR_HEURE = 60;
-
-/**
- * La recherche du premier numéro libre (Ruling 55) : des lots de 100 rangs, chacun vérifié en une
- * requête, 100 lots au plus (10 000 numéros pris d'affilée) avant de renoncer (409 `DOUBLON`).
- */
-const RANGS_PAR_LOT = 100;
-const LOTS_MAX = 100;
-
-/** Le compteur d'un gabarit (`{N…}`) : sans lui, toutes les factures auraient le même numéro. */
-const COMPTEUR = /\{N+\}/;
-
-const SANS_NUMERO = 'aucun numéro n’a été consommé';
 
 interface Corps {
   brouillonId: string;
   version: number;
   invoice: Invoice;
   appearance: ApparenceEmise;
-  /** L'apparence en texte JSON portable : sérialisée une fois, à la lecture du corps. */
-  appearanceJson: string;
   clientId: string | undefined;
 }
 
@@ -102,14 +74,16 @@ function lireCorps(texte: string): Corps {
   if (corps.clientId != null && typeof corps.clientId !== 'string') {
     throw refus({ code: 'CORPS', path: 'clientId', message: 'Identifiant de client attendu.' });
   }
-  // Le client est cherché par ce texte, après le dépôt du PDF : un caractère nul ferait lever la requête.
+  // Le client est cherché par ce texte, sous le verrou : un caractère nul ferait lever la requête.
   exigerAdmissible(corps.clientId, 'clientId', 'CORPS', message);
   // Les textes que `jsonb` refuserait (caractère nul, demi-substitut isolé) : un 500 à l'étape 10,
   // après le dépôt du PDF. La facture se lit depuis sa racine, comme les `Issue` du SDK.
   exigerAdmissible(corps.invoice, '', 'CORPS', message);
   const appearance = lireApparence(corps.appearance);
   exigerAdmissible(appearance, 'appearance', 'CORPS', message);
-  const appearanceJson = serialiser(appearance, 'appearance', 'CORPS', message);
+  // Sérialisable dès la lecture du corps : le cœur de l'émission la sérialise avant le dépôt du PDF,
+  // et le refus vient ici, avec le message de la demande illisible.
+  serialiser(appearance, 'appearance', 'CORPS', message);
   // La date est lue avant la validation (étapes 5 et 6) : elle doit déjà être une date, de l'an 1
   // au moins (Postgres refuse l'an 0, que `isValidIsoDate` admet) ; l'échéance de même, que la
   // validation laisse passer.
@@ -131,7 +105,6 @@ function lireCorps(texte: string): Corps {
     version: corps.version as number,
     invoice: corps.invoice as unknown as Invoice,
     appearance,
-    appearanceJson,
     clientId: corps.clientId ?? undefined,
   };
 }
@@ -148,7 +121,11 @@ function lireCorps(texte: string): Corps {
  * Une facture que le SDK ne saurait lire (type, devise ou références absents) passe ici
  * sans contrôle : la validation la refusera.
  */
-async function controlerDeviseDeLAvoir(q: Sql, e: string, invoice: Invoice): Promise<void> {
+export async function controlerDeviseDeLAvoir(
+  q: Sql,
+  entrepriseId: string,
+  invoice: Invoice,
+): Promise<void> {
   const { typeCode, currency } = invoice as { typeCode?: unknown; currency?: unknown };
   const references = (invoice as { references?: { precedingInvoices?: unknown } }).references;
   const precedentes = references?.precedingInvoices;
@@ -161,7 +138,7 @@ async function controlerDeviseDeLAvoir(q: Sql, e: string, invoice: Invoice): Pro
   if (numeros.length === 0) return;
   const autres = await q<{ numero: string; devise: string }[]>`
     select numero, devise from public.factures
-     where public.est_un_avoir(${typeCode}) and entreprise_id = ${e}
+     where public.est_un_avoir(${typeCode}) and entreprise_id = ${entrepriseId}
        and numero = any(${numeros}::text[]) and devise <> ${currency}
      order by numero`;
   if (autres.length === 0) return;
@@ -176,37 +153,6 @@ async function controlerDeviseDeLAvoir(q: Sql, e: string, invoice: Invoice): Pro
     ],
     `L’avoir n’est pas dans la devise de la facture qu’il cite : ${SANS_NUMERO}.`,
   );
-}
-
-/**
- * Le premier numéro de la numérotation que l'entreprise n'a pas encore, à partir du rang `depart`
- * (Ruling 55) ; rien si les `RANGS_PAR_LOT × LOTS_MAX` suivants sont tous pris. Chaque lot est
- * vérifié en une requête, la liste passée comme un seul tableau (`= any($1::text[])`) : une liste
- * dépliée (`in (...)`) compterait un paramètre par numéro. Exact sous le verrou de la numérotation,
- * que prend aussi `importer`.
- */
-async function premierNumeroLibre(
-  q: Sql,
-  entrepriseId: string,
-  gabarit: string,
-  depart: number,
-  date: string,
-): Promise<string | undefined> {
-  // Un gabarit sans compteur (`{N…}`) ne donne qu'un numéro : un seul lot suffit à le savoir pris.
-  const lots = COMPTEUR.test(gabarit) ? LOTS_MAX : 1;
-  for (let lot = 0; lot < lots; lot++) {
-    const debut = depart + lot * RANGS_PAR_LOT;
-    const numeros = Array.from({ length: RANGS_PAR_LOT }, (_, i) =>
-      formatNumber(gabarit, debut + i, date),
-    );
-    const pris = await q<{ numero: string }[]>`
-      select numero from public.factures
-       where entreprise_id = ${entrepriseId} and numero = any(${numeros}::text[])`;
-    const occupes = new Set(pris.map((l) => l.numero));
-    const libre = numeros.find((n) => !occupes.has(n));
-    if (libre !== undefined) return libre;
-  }
-  return undefined;
 }
 
 /** La facture déjà émise depuis ce brouillon, s'il y en a une. */
@@ -266,9 +212,7 @@ export function gestionnaire(deps: Dependances): (req: Request) => Promise<Respo
         'Confirmez l’adresse e-mail du compte avant d’émettre une facture.',
       );
     }
-    const { brouillonId, version, invoice, appearance, appearanceJson, clientId } = lireCorps(
-      await lireTexte(req),
-    );
+    const { brouillonId, version, invoice, appearance, clientId } = lireCorps(await lireTexte(req));
     const e = ctx.entrepriseId;
 
     // 2. Rejouer sans dupliquer : un double clic, ou un réseau qui coupe, rend la même facture.
@@ -293,19 +237,9 @@ export function gestionnaire(deps: Dependances): (req: Request) => Promise<Respo
       throw echec;
     }
 
-    // 4. La transaction, en rôle système. `set local` annonce l'émission au déclencheur de
-    // la numérotation, qui la laisse seule changer l'année et repartir à 1 (migration 000200).
+    // 4. La transaction, en rôle système, sous le verrou de la numérotation.
     const emise = await systeme(deps.sql, async (tx) => {
-      await tx`set local facturx.emission = 'on'`;
-      // Le verrou fait se suivre les émissions de l'entreprise : chacune lit le rang que la
-      // précédente a laissé.
-      const [ligne] = await tx<
-        { gabarit: string; prochain: number; annuelle: boolean; annee: number }[]
-      >`
-        select gabarit, prochain, annuelle, annee from public.numerotation
-         where entreprise_id = ${e}
-           for update`;
-      if (!ligne) throw new Error('numérotation absente pour l’entreprise');
+      const etat = await verrouillerNumerotation(tx, e);
 
       // Le rejeu, de nouveau : un appel simultané du même brouillon a pu émettre pendant l'attente.
       const rejeu = await factureDuBrouillon(tx, e, brouillonId);
@@ -324,154 +258,30 @@ export function gestionnaire(deps: Dependances): (req: Request) => Promise<Respo
       }
       const form = await formulaireDuBrouillon(tx, e, brouillonId, version, true);
 
-      // 5. Contrôler la date : ni après aujourd'hui (Paris), ni avant la dernière facture, ni, en
-      // numérotation annuelle, avant le 1er janvier de son année (Ruling 30).
-      const [{ derniere }] = await tx<[{ derniere: string | null }]>`
-        select max(date_emission)::text as derniere from public.factures where entreprise_id = ${e}`;
-      const bornes = controlerDate(
-        invoice.issueDate,
-        aujourdhui(req, deps.config),
-        derniere ?? undefined,
-        ligne.annuelle ? `${String(ligne.annee).padStart(4, '0')}-01-01` : undefined,
-      );
-      if (bornes) {
-        throw erreur(
-          409,
-          'DATE',
-          `La date d’émission sort des dates admises : ${SANS_NUMERO}.`,
-          bornes,
-        );
-      }
-
-      // 6. Attribuer le numéro : le premier libre de la numérotation (Ruling 55).
-      const numbering: Numbering = {
-        pattern: ligne.gabarit,
-        next: ligne.prochain,
-        yearly: ligne.annuelle,
-        year: ligne.annee,
-      };
-      const depart = nextRank(numbering, invoice.issueDate);
-      const numero = await premierNumeroLibre(tx, e, numbering.pattern, depart, invoice.issueDate);
-      if (!numero) {
-        const pris = formatNumber(numbering.pattern, depart, invoice.issueDate);
-        // Sans compteur, le gabarit ne donne que ce numéro-là : `details.compteur` (additif) le dit
-        // au Studio, qui propose alors d'en ajouter un plutôt que d'attendre un numéro suivant.
-        const compteur = COMPTEUR.test(numbering.pattern);
-        const lesSuivants = compteur
-          ? ` et les ${RANGS_PAR_LOT * LOTS_MAX - 1} suivants sont déjà pris : changez le gabarit de la numérotation`
-          : ' est déjà pris, et le gabarit n’a pas de compteur qui en donnerait un autre : ajoutez-en un ({NNNN}), ou changez le gabarit';
-        throw erreur(409, 'DOUBLON', `Le numéro ${pris}${lesSuivants}. ${SANS_NUMERO}.`, {
-          numero: pris,
-          compteur,
-        });
-      }
-      const problemes = numberProblems(numero);
-      if (problemes.length > 0) {
-        throw anomalies(
-          problemes.map((probleme) =>
-            probleme === 'length'
-              ? { code: 'BR-FR-01', path: 'id', message: `${numero} : 35 caractères au plus.` }
-              : {
-                  code: 'BR-FR-02',
-                  path: 'id',
-                  message: `${numero} : caractères A-Z a-z 0-9 - + _ /.`,
-                },
-          ),
-          `Le gabarit de la numérotation produit un numéro invalide : ${SANS_NUMERO}.`,
-        );
-      }
-      // Le numéro proposé par le Studio, et la référence de paiement qui le rappelait.
-      const numerotee: Invoice = { ...invoice, id: numero };
-      if (typeof invoice.id === 'string' && invoice.id !== '') {
-        if (invoice.remittanceInformation === invoice.id) numerotee.remittanceInformation = numero;
-      }
-
-      // 7. Valider la facture numérotée. Un corps qui n'a pas la forme d'une facture peut faire
-      // lever le SDK : c'est une anomalie, pas une panne.
-      let resultat: ReturnType<typeof validateInvoice>;
-      try {
-        resultat = validateInvoice(numerotee);
-      } catch {
-        throw anomalies(
-          [{ code: 'CORPS', path: 'invoice', message: 'La facture est illisible.' }],
-          `La facture est illisible : ${SANS_NUMERO}.`,
-        );
-      }
-      if (!resultat.ok) {
-        throw anomalies(resultat.issues, `La facture comporte des anomalies : ${SANS_NUMERO}.`);
-      }
-      const facture = resultat.invoice;
-      // Sérialisée ici, avant le dépôt du PDF : le SDK laisse passer une propriété inconnue, et une
-      // imbrication que `toPortableJson` ne sait pas écrire le ferait lever à l'étape 10, PDF déposé.
-      const factureJson = serialiser(
-        facture,
-        'invoice',
-        'CORPS',
-        `La facture est trop imbriquée : ${SANS_NUMERO}.`,
-      );
-
-      // 8. Un avoir cite des factures de l'entreprise, et la première devient son origine ; elles sont
-      // dans sa devise (étape 3). La liste des types d'avoir est celle de la base, que la vue de suivi
-      // applique aussi.
-      let origine: string | null = null;
-      const [{ avoir }] = await tx<[{ avoir: boolean }]>`
-        select public.est_un_avoir(${facture.typeCode}) as avoir`;
-      if (avoir) {
-        const absentes: Anomalie[] = [];
-        for (const [i, citee] of (facture.references?.precedingInvoices ?? []).entries()) {
-          const [trouvee] = await tx<{ id: string }[]>`
-            select id from public.factures where entreprise_id = ${e} and numero = ${citee.id}`;
-          // Le message ne dit pas si ce numéro existe dans une autre entreprise.
-          if (!trouvee) {
-            absentes.push({
-              code: 'ORIGINE',
-              path: `references.precedingInvoices[${i}].id`,
-              message: `Aucune facture ${citee.id} parmi celles de l’entreprise.`,
-            });
-          }
-          origine ??= trouvee?.id ?? null;
-        }
-        if (absentes.length > 0) {
-          throw anomalies(absentes, `L’avoir cite une facture inconnue : ${SANS_NUMERO}.`);
-        }
-      }
-
-      // 9. Produire le PDF, une fois, et le déposer avant d'enregistrer la facture qui le désigne.
-      const pdf = await produirePdf(facture, appearance, e, deps.stockage);
-      const pdfChemin = `${e}/${factureId}.pdf`;
-      await deps.stockage.deposer('factures', pdfChemin, pdf, 'application/pdf', {
-        remplacer: false,
-      });
-
-      // 10. Enregistrer la facture (montants de `invoice.totals`, facture sous sa forme portable),
-      // avancer la numérotation, supprimer le brouillon ; `systeme` valide en sortant. Le client de
-      // la bibliothèque n'est retenu que s'il est de l'entreprise (Ruling 29) ; sinon `null`, sans
-      // erreur : un uid d'une autre entreprise ne se distingue pas d'un uid inconnu.
+      // Le client de la bibliothèque n'est retenu que s'il est de l'entreprise (Ruling 29) ; sinon
+      // `null`, sans erreur : un uid d'une autre entreprise ne se distingue pas d'un uid inconnu.
       const [client] =
         clientId === undefined
           ? []
           : await tx<{ id: string }[]>`
               select id from public.clients where entreprise_id = ${e} and id = ${clientId}`;
-      await enregistrerFacture(tx, {
-        id: factureId,
+
+      // 5 à 10. Le cœur de l'émission (`emission.ts`), puis le brouillon supprimé ; `systeme` valide
+      // en sortant.
+      const { id, numero } = await emettreSousVerrou(tx, deps.stockage, etat, {
+        factureId,
         entrepriseId: e,
-        facture,
-        clientId: client?.id ?? null,
-        invoice: factureJson,
-        form,
-        appearance: appearanceJson,
-        pdfChemin,
-        factureOrigineId: origine,
-        brouillonId,
-        origine: 'emise',
         emisePar: ctx.userId,
+        origine: 'emise',
+        invoice,
+        form,
+        appearance,
+        clientId: client?.id ?? null,
+        brouillonId,
+        aujourdhui: aujourdhui(req, deps.config),
       });
-      const suivante = advance(numbering, facture.issueDate, numero);
-      await tx`
-        update public.numerotation set prochain = ${suivante.next}, annee = ${suivante.year}
-         where entreprise_id = ${e}`;
       await tx`delete from public.brouillons where id = ${brouillonId} and entreprise_id = ${e}`;
-      return { id: factureId, numero, rejeu: false };
+      return { id, numero, rejeu: false };
     });
 
     const { rejeu, ...corps } = emise;
