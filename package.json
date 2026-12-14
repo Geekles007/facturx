@@ -29,6 +29,7 @@
     "compte:test": "node scripts/compte-test.mjs",
     "serveur:dev": "pnpm --filter facturx-serveur dev",
     "serveur:test": "pnpm --filter facturx-serveur test",
+    "serveur:test:sql": "node scripts/serveur-test-sql.mjs",
     "serveur:migrer": "pnpm --filter facturx-serveur migrer",
     "serveur:build": "pnpm --filter facturx-serveur build"
   },
