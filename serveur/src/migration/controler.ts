@@ -7,8 +7,8 @@
  *     ;
  *   - `sessions`, `verifications`, `entreprises_purgees` : vides (le contrôle passe avant toute
  *     connexion au nouveau serveur) ;
- *   - les utilisateurs : chacun avec son adresse en minuscules, son empreinte de mot de passe et
- *     son état de confirmation ;
+ *   - les utilisateurs : chacun avec son adresse en minuscules, son empreinte de mot de passe, son
+ *     état de confirmation et sa langue (D76) ;
  *   - par entreprise : le nombre de factures, la somme des TTC, le dernier numéro émis ; la
  *     numérotation (gabarit, prochain, annuelle, année) est comparée ligne à ligne avec sa table ;
  *   - chaque objet des buckets `factures` et `fichiers` : présent des deux côtés, même SHA-256,
@@ -66,7 +66,7 @@ export interface Controle {
  * dates, codes et numéros, aucun texte libre ni donnée personnelle. Tout autre champ est masqué.
  */
 const AFFICHABLES: Record<string, string[]> = {
-  utilisateurs: ['id', 'email_verifie', 'cgu_version', 'cree_le'],
+  utilisateurs: ['id', 'email_verifie', 'cgu_version', 'langue', 'cree_le'],
   comptes_auth: ['utilisateur_id', 'compte_id', 'fournisseur'],
   entreprises: ['id', 'cree_le', 'suppression_demandee_le'],
   membres: ['entreprise_id', 'user_id', 'role', 'cgu_version', 'cgu_acceptees_le'],
@@ -210,7 +210,7 @@ function lireCible<T>(cible: Sql, fn: (c: Sql) => Promise<T>): Promise<T> {
   }) as Promise<T>;
 }
 
-const UTILISATEURS = ['id', 'email', 'email_verifie', 'cgu_version', 'cree_le'];
+const UTILISATEURS = ['id', 'email', 'email_verifie', 'cgu_version', 'langue', 'cree_le'];
 const COMPTES = ['utilisateur_id', 'compte_id', 'fournisseur', 'mot_de_passe'];
 
 const PAR_ENTREPRISE = `

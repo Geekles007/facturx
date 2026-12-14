@@ -19,7 +19,8 @@
  *      nombre de lignes écrites est comparé à celui de la source avant la validation.
  *
  * Les comptes : `auth.users` donne `utilisateurs` (adresse en minuscules, confirmation, version des
- * CGU, date de création) et une ligne `comptes_auth` `credential` par utilisateur, dont l'empreinte
+ * CGU, langue des e-mails de D76 — `raw_user_meta_data ->> 'langue'`, `fr` ou `en`, sinon aucune —,
+ * date de création) et une ligne `comptes_auth` `credential` par utilisateur, dont l'empreinte
  * est celle de Supabase (bcrypt, vérifiée puis convertie en scrypt à la première connexion,
  * `auth/index.ts`). Un compte sans empreinte est repris quand même, sans mot de passe : il passe
  * par « mot de passe oublié » (`Rapport.sansMotDePasse`).
@@ -236,6 +237,11 @@ export const SOURCE_UTILISATEURS = `
   select u.id, ''::text as nom, lower(u.email) as email,
          u.email_confirmed_at is not null as email_verifie, null::text as image,
          coalesce(u.raw_user_meta_data ->> 'cgu', m.cgu_version) as cgu_version,
+         -- La langue que le Studio a écrite (D76). Supabase gardait toute valeur et n'écrivait en
+         -- anglais que pour « en » : une autre valeur (ou un autre type JSON) n'est pas une langue,
+         -- le compte en est repris sans, et ses e-mails restent en français.
+         case when u.raw_user_meta_data ->> 'langue' in ('fr', 'en')
+              then u.raw_user_meta_data ->> 'langue' end as langue,
          coalesce(u.created_at, u.updated_at) as cree_le,
          coalesce(u.updated_at, u.created_at) as modifie_le
     from auth.users u
@@ -251,6 +257,7 @@ const COLONNES_UTILISATEURS = [
   'email_verifie',
   'image',
   'cgu_version',
+  'langue',
   'cree_le',
   'modifie_le',
 ];
@@ -388,6 +395,33 @@ async function verifierSchemaSource(s: Sql): Promise<void> {
     throw new MigrationRefusee('Le schéma de la source n’est pas celui que le transfert connaît.', {
       tables_inconnues: inconnues,
       tables_absentes: absentes,
+      colonnes,
+    });
+  }
+}
+
+/**
+ * La cible attend, dans `utilisateurs`, exactement les colonnes que le transfert écrit : une colonne
+ * de plus (une migration plus récente que cet outil) prendrait sa valeur par défaut sans qu'on
+ * l'ait décidé, une colonne de moins (une migration pas encore jouée, `0003_langue` par exemple)
+ * perdrait ce que la source en sait.
+ */
+async function verifierSchemaCible(c: Sql): Promise<void> {
+  const lues = (
+    await c<{ nom: string }[]>`
+      select column_name as nom from information_schema.columns
+       where table_schema = 'public' and table_name = 'utilisateurs'`
+  ).map((l) => l.nom);
+  const colonnes = [
+    ...lues
+      .filter((n) => !COLONNES_UTILISATEURS.includes(n))
+      .map((n) => `utilisateurs.${n} (inconnue)`),
+    ...COLONNES_UTILISATEURS.filter((n) => !lues.includes(n)).map(
+      (n) => `utilisateurs.${n} (absente)`,
+    ),
+  ];
+  if (colonnes.length > 0) {
+    throw new MigrationRefusee('Le schéma de la cible n’est pas celui que le transfert connaît.', {
       colonnes,
     });
   }
@@ -538,6 +572,7 @@ export async function transferer(deps: Deps): Promise<Rapport> {
   const { source, cible } = deps;
 
   // 1. Préalables.
+  await verifierSchemaCible(cible);
   const pleines = await ciblePleine(cible);
   if (pleines.length > 0) {
     throw new MigrationRefusee('La cible n’est pas vide : le transfert ne remplace rien.', {

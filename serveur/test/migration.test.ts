@@ -246,14 +246,17 @@ async function creerCompteSupabase(
   email: string,
   empreinte: string,
   confirme: boolean,
+  langue?: unknown,
 ): Promise<{ id: string; entreprise: string }> {
   const id = randomUUID();
+  // Les métadonnées que le Studio écrivait : les CGU, et la langue de D76 quand il l'a posée.
+  const meta = JSON.stringify({ cgu: '2026-11', ...(langue === undefined ? {} : { langue }) });
   await src`
     insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
                             raw_user_meta_data, created_at, updated_at)
     values ('00000000-0000-0000-0000-000000000000', ${id}, 'authenticated', 'authenticated', ${email},
             ${empreinte}, ${confirme ? new Date(Date.now() - 86_400_000) : null},
-            '{"cgu":"2026-11"}', now() - interval '30 days', now() - interval '1 day')`;
+            ${meta}::text::jsonb, now() - interval '30 days', now() - interval '1 day')`;
   const [m] = await src<
     { e: string }[]
   >`select entreprise_id as e from membres where user_id = ${id}`;
@@ -267,9 +270,17 @@ async function semer(src: Sql, s3: Stockage): Promise<Jeu> {
   const a = { email: `Migre-${u}@Exemple.fr`, motDePasse: 'abcdef' };
   const b = { email: `nonconfirme-${u}@exemple.fr`, motDePasse: 'motdepasse-b' };
   const c = { email: `sansempreinte-${u}@exemple.fr` };
-  const ca = await creerCompteSupabase(src, a.email, await empreinteSupabase(a.motDePasse), true);
+  // Les langues de D76 : « en » ; aucune (un compte d'avant D76) ; une valeur qui n'est pas une
+  // langue (Supabase gardait tout, et écrivait alors en français).
+  const ca = await creerCompteSupabase(
+    src,
+    a.email,
+    await empreinteSupabase(a.motDePasse),
+    true,
+    'en',
+  );
   const cb = await creerCompteSupabase(src, b.email, await empreinteSupabase(b.motDePasse), false);
-  const cc = await creerCompteSupabase(src, c.email, '', true);
+  const cc = await creerCompteSupabase(src, c.email, '', true, 42);
 
   const E = ca.entreprise;
   // Un `jsonb` qui vaut le littéral `null` reste `null` en JSON, pas `NULL` en SQL.
@@ -498,6 +509,15 @@ describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
     expect(ua?.email).toBe(jeu.a.email.toLowerCase());
     expect(ua?.mot_de_passe).toMatch(/^\$2a\$10\$/);
     expect(ua?.entreprise_id).toBe(jeu.a.entreprise);
+    // La langue de D76 : « en » reprise ; sans langue, ou une valeur qui n'en est pas une : aucune
+    // (les e-mails restent en français, comme sous Supabase).
+    const langues = await cible<{ id: string; langue: string | null }[]>`
+      select id::text, langue from utilisateurs order by id`;
+    expect(Object.fromEntries(langues.map((l) => [l.id, l.langue]))).toEqual({
+      [jeu.a.id]: 'en',
+      [jeu.b.id]: null,
+      [jeu.c.id]: null,
+    });
 
     const controle = await controler(deps);
     expect(controle.ecarts).toEqual([]);
@@ -704,6 +724,29 @@ describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
       expect.objectContaining({ table: 'bucket:factures', cle: chemin, champ: 'empreinte sha256' }),
     ]);
     expect((await controler(deps)).ecarts).toEqual([]);
+  });
+
+  it('une langue différente dans la cible : écart signalé, valeur affichée', async () => {
+    await cible`update utilisateurs set langue = 'fr' where id = ${jeu.a.id}`;
+    let controle: Controle;
+    try {
+      controle = await controler(deps);
+    } finally {
+      await cible`update utilisateurs set langue = 'en' where id = ${jeu.a.id}`;
+    }
+    expect(controle.ecarts).toEqual([
+      { table: 'utilisateurs', cle: jeu.a.id, champ: 'langue', source: 'en', cible: 'fr' },
+    ]);
+    expect((await controler(deps)).ecarts).toEqual([]);
+  });
+
+  it('une cible sans la colonne langue (0003 non jouée) : refus, rien n’est écrit', async () => {
+    const autre = proprietaire(await baseDeTest());
+    await autre`alter table utilisateurs drop column langue`;
+    const e = await transferer({ ...deps, cible: autre }).catch((x) => x);
+    expect(e).toBeInstanceOf(MigrationRefusee);
+    expect(e.details.colonnes).toEqual(['utilisateurs.langue (absente)']);
+    expect(await autre`select count(*)::int as n from utilisateurs`).toEqual([{ n: 0 }]);
   });
 
   it('une cible déjà remplie : refus, rien n’est écrit', async () => {
