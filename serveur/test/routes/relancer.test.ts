@@ -11,6 +11,7 @@
  * `pg_locks`) pour montrer que la route le prend avant de compter et le garde pendant l'envoi.
  */
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { date, montant, paragraphes } from '../../../site-src/shared/courriel.ts';
 import { fromBase64 } from '../../../site-src/shared/portable.ts';
 import { aujourdhuiParis } from '../../src/commun/dates.ts';
 import { DOSSIER_TRACES } from '../../src/routes/brevo.ts';
@@ -85,13 +86,27 @@ async function messagesRemis(factureId: string): Promise<MessageBrevo[]> {
 /** L'oid du type `uuid[]` de Postgres, que postgres.js ne devine pas pour un paramètre. */
 const UUID_ARRAY = 2951;
 
+/**
+ * Ce qui distingue une facture d'essai : son échéance, son type, le chemin de son PDF, et la langue de
+ * ses libellés (`appearance.language` ; sans elle, l'apparence est vide, comme une facture ancienne).
+ */
+interface OptionsFacture {
+  echeance?: string | null;
+  typeCode?: string;
+  pdfChemin?: string;
+  langue?: string | undefined;
+}
+
 /** Les factures `ids` de l'entreprise, écrites en base : échéance `echeance`, 1 200,00 à payer. */
 async function ecrireFactures(
   compte: Compte,
   ids: string[],
-  options: { echeance?: string | null; typeCode?: string; pdfChemin?: string } = {},
+  options: OptionsFacture = {},
 ): Promise<void> {
   const echeance = options.echeance === undefined ? decaler(aujourdhui(), -10) : options.echeance;
+  const apparence = JSON.stringify(
+    options.langue === undefined ? {} : { language: options.langue },
+  );
   await base(
     (sql) => sql`
       insert into factures (id, entreprise_id, numero, type_code, date_emission, date_echeance,
@@ -99,7 +114,7 @@ async function ecrireFactures(
                             pdf_chemin, sdk_version, origine, emise_par)
       select t.id, ${compte.entrepriseId}, 'F-' || left(t.id::text, 8), ${options.typeCode ?? '380'},
              ${decaler(aujourdhui(), -60)}::date, ${echeance}::date, 'Client Démo SARL', 'EUR',
-             100000, 120000, 120000, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb,
+             100000, 120000, 120000, '{}'::jsonb, '{}'::jsonb, ${apparence}::text::jsonb,
              coalesce(${options.pdfChemin ?? null}, ${compte.entrepriseId}::text || '/' || t.id || '.pdf'),
              '0', 'emise', ${compte.userId}
         from unnest(${sql.array(ids, UUID_ARRAY)}) as t(id)`,
@@ -112,10 +127,7 @@ async function deposerPdf(chemin: string): Promise<void> {
 }
 
 /** Une facture en retard, avec son PDF dans le stockage ; son identifiant. */
-async function creerFacture(
-  compte: Compte,
-  options: { echeance?: string | null; typeCode?: string; pdfChemin?: string } = {},
-): Promise<string> {
+async function creerFacture(compte: Compte, options: OptionsFacture = {}): Promise<string> {
   const id = crypto.randomUUID();
   await ecrireFactures(compte, [id], options);
   await deposerPdf(`${compte.entrepriseId}/${id}.pdf`);
@@ -191,6 +203,8 @@ interface Options {
   destinataire?: unknown;
   objet?: unknown;
   corps?: unknown;
+  /** La langue demandée ; sans cette clé, la requête n'en porte pas (un Studio d'avant l'habillage). */
+  langue?: unknown;
   enTetes?: Record<string, string>;
 }
 
@@ -208,6 +222,7 @@ async function relancer(
       destinataire: 'destinataire' in options ? options.destinataire : DESTINATAIRE,
       objet: 'objet' in options ? options.objet : OBJET,
       corps: 'corps' in options ? options.corps : CORPS,
+      ...('langue' in options ? { langue: options.langue } : {}),
     },
     options.enTetes,
   );
@@ -266,10 +281,29 @@ it('nominal : 201 { id, niveau }, relance consignée envoyee avec l’identifian
   expect(remis.replyTo).toEqual({ email: compte.email });
   expect(remis.to).toEqual([{ email: DESTINATAIRE }]);
   expect(remis.subject).toEqual('Relance Bcc: x@y');
-  expect(remis.textContent).toEqual('<b>Bonjour</b>\n\nMerci.');
-  expect(
-    remis.htmlContent.includes('<p style="margin:0 0 16px">&lt;b&gt;Bonjour&lt;/b&gt;</p>'),
-  ).toBeTruthy();
+  // Le texte relu est habillé : la facture lue en base (1 200,00 € dus, échéance d'il y a dix jours,
+  // sans langue connue : le français), le PDF joint, le nom de l'entreprise.
+  const numero = numeroDe(factureId);
+  const echeance = decaler(aujourdhui(), -10);
+  const nbsp = '\u00a0';
+  expect(remis.textContent).toEqual(
+    [
+      `Facture ${numero}`,
+      `Reste dû${nbsp}: ${montant(120000, 'EUR', 'fr')}`,
+      `Échéance${nbsp}: ${date(echeance, 'fr')}`,
+      '',
+      '<b>Bonjour</b>\n\nMerci.',
+      '',
+      `${numero}.pdf est joint à cet e-mail.`,
+      '--',
+      'Envoyé par Atelier Exemple SAS avec facturx. Pour lui écrire, répondez à cet e-mail.',
+    ].join('\n'),
+  );
+  expect(remis.htmlContent.includes(paragraphes('<b>Bonjour</b>\n\nMerci.'))).toBeTruthy();
+  expect(remis.htmlContent.includes('&lt;b&gt;Bonjour&lt;/b&gt;</p>')).toBeTruthy();
+  expect(remis.htmlContent.includes('<html lang="fr">')).toBeTruthy();
+  expect(remis.htmlContent.includes('>Atelier Exemple SAS</td>')).toBeTruthy();
+  expect(remis.htmlContent.includes(`>${montant(120000, 'EUR', 'fr')}</td>`)).toBeTruthy();
   expect(!remis.htmlContent.includes('<b>')).toBeTruthy();
   // La pièce jointe est le PDF de la facture, octet pour octet, sous le nom de son numéro.
   expect(remis.attachment.map((pj) => pj.name)).toEqual([`${numeroDe(factureId)}.pdf`]);
@@ -530,6 +564,14 @@ it('payée en partie : le reste dû est positif, la relance part', async () => {
       values (${compte.entrepriseId}, ${factureId}, ${aujourdhui()}, 50000, 'virement', ${compte.userId})`,
   );
   expect((await relancer(compte, factureId)).status).toEqual(201);
+
+  // L'encadré dit ce qui reste dû d'après la vue de suivi (1 200,00 moins 500,00), non le total.
+  const [remis] = premierEtReste(await messagesRemis(factureId));
+  expect(remis.htmlContent.includes(`>${montant(70000, 'EUR', 'fr')}</td>`)).toBeTruthy();
+  expect(!remis.htmlContent.includes(`>${montant(120000, 'EUR', 'fr')}</td>`)).toBeTruthy();
+  expect(
+    remis.textContent.includes(`Reste dû\u00a0: ${montant(70000, 'EUR', 'fr')}\n`),
+  ).toBeTruthy();
 });
 
 it('destinataire mal formé : 422, path destinataire, rien d’envoyé ni de consigné', async () => {
@@ -614,6 +656,63 @@ it('corps de requête : facture, objet et message vérifiés, 422 sur le champ e
   const trop = await relancer(compte, emoji, { corps: '🙂'.repeat(10_001) });
   expect(issues(trop.status, trop.corps)[0]?.path).toEqual('corps');
   expect((await relancer(compte, emoji, { corps: '🙂'.repeat(10_000) })).status).toEqual(201);
+});
+
+it('langue : fr ou en, sinon 422 CORPS au chemin langue, rien d’envoyé ni de consigné', async () => {
+  const compte = await compteRelanceur();
+  const factureId = await creerFacture(compte);
+
+  for (const mauvaise of ['de', 'EN', 'fr-FR', '', null, 12, true, ['fr'], { langue: 'fr' }]) {
+    const { status, corps } = await relancer(compte, factureId, { langue: mauvaise });
+    const [anomalie] = premierEtReste(issues(status, corps));
+    expect(anomalie.path, JSON.stringify(mauvaise)).toEqual('langue');
+    expect(anomalie.code, JSON.stringify(mauvaise)).toEqual('CORPS');
+  }
+  expect(await relancesDe(factureId)).toEqual([]);
+  expect(await messagesRemis(factureId)).toEqual([]);
+});
+
+it('langue : celle que le Studio demande, sinon celle de la facture, sinon le français', async () => {
+  const compte = await compteRelanceur();
+  const cas: { nom: string; facture?: string; demandee?: 'fr' | 'en'; attendue: 'fr' | 'en' }[] = [
+    // Absente : la facture parle.
+    { nom: 'facture en anglais', facture: 'en', attendue: 'en' },
+    { nom: 'facture en français', facture: 'fr', attendue: 'fr' },
+    // Sans langue lisible (apparence vide, ou une langue que les e-mails ne parlent pas) : le français.
+    { nom: 'facture sans langue', attendue: 'fr' },
+    { nom: 'facture dans une autre langue', facture: 'de', attendue: 'fr' },
+    // Demandée : elle prime sur la facture, dans les deux sens.
+    { nom: 'anglais demandé, facture en français', facture: 'fr', demandee: 'en', attendue: 'en' },
+    { nom: 'français demandé, facture en anglais', facture: 'en', demandee: 'fr', attendue: 'fr' },
+    { nom: 'anglais demandé, facture sans langue', demandee: 'en', attendue: 'en' },
+  ];
+  for (const { nom, facture, demandee, attendue } of cas) {
+    const factureId = await creerFacture(compte, { langue: facture });
+    const { status, corps } = await relancer(
+      compte,
+      factureId,
+      demandee === undefined ? {} : { langue: demandee },
+    );
+    expect(status, `${nom} : ${JSON.stringify(corps)}`).toEqual(201);
+    const [remis, autres] = premierEtReste(await messagesRemis(factureId));
+    expect(autres, nom).toEqual([]);
+    // L'encadré, le libellé du texte brut, la mention du PDF et la langue du document suivent.
+    const html = remis.htmlContent;
+    expect(html.includes(`<html lang="${attendue}">`), nom).toBeTruthy();
+    expect(
+      attendue === 'en'
+        ? html.includes('>Amount due</td>') && remis.textContent.includes('Amount due: ')
+        : html.includes('>Reste dû</td>') && remis.textContent.includes('Reste dû\u00a0: '),
+      nom,
+    ).toBeTruthy();
+    expect(
+      html.includes(attendue === 'en' ? 'is attached to this email.' : 'est joint à cet e-mail.'),
+      nom,
+    ).toBeTruthy();
+    // Le montant et la date sont ceux que le Studio prépare dans cette langue.
+    expect(html.includes(`>${montant(120000, 'EUR', attendue)}</td>`), nom).toBeTruthy();
+    expect(html.includes(`>${date(decaler(aujourdhui(), -10), attendue)}</td>`), nom).toBeTruthy();
+  }
 });
 
 it('caractère que la base refuse : 422 avant l’envoi, le simulateur n’est jamais appelé, le délai n’est pas consommé', async () => {
