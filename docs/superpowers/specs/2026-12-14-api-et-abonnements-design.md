@@ -4,6 +4,8 @@
 
 *Mis à jour le 14 décembre 2026 : la base quitte Supabase pour un Postgres sur Coolify (choix de l'éditeur). L'API est donc servie par un serveur Node sur Coolify (§ 4, § 10), et la sortie de Supabase devient un préalable (§ 12). Paliers revus d'après facturxapi.com (§ 8).*
 
+*Mis à jour le 15 décembre 2026, après une étude des API concurrentes (Pennylane, Sellsy, Axonaut, Qonto, Stripe, Invoice Ninja, Iopole, B2Brouter, Invopop, FactPulse, micro-API JSON → Factur-X) : nouvelle route `POST /v1/validations` avec son propre quota (§ 6, § 8) ; champ `paiement` à l'émission (§ 6) ; `client.id` retiré, l'acheteur étant toujours envoyé en entier (§ 6). Choix de l'éditeur.*
+
 ## 1. Intention
 
 Un développeur ou un logiciel (site e-commerce, ERP maison, outil no-code) envoie **un JSON** décrivant une facture, avec une **clé d'API**, et reçoit en retour **la facture émise** : son numéro, ses totaux et son PDF Factur-X. Il n'a pas besoin de connaître EN 16931 ni le SDK : le contrat est court, documenté, et le serveur fait le reste (identité du vendeur, calculs, numérotation, validation, PDF).
@@ -27,13 +29,15 @@ Ce qui manque : une authentification par clé, un contrat JSON simple traduit en
 - Clés d'API créées, listées et révoquées depuis le Studio (mode compte).
 - `POST /v1/factures` : JSON en entrée, facture émise en sortie, rejouable sans doublon.
 - Lecture d'une facture et de son PDF, liste des factures, quota restant.
+- Une facture déjà payée à l'émission (site e-commerce) le dit dans le même appel : elle naît payée.
+- `POST /v1/validations` : valider un fichier existant (PDF Factur-X, XML CII ou UBL) contre les règles du SDK et les schematrons officiels, sans rien conserver.
 - Un mode **test** gratuit, sans valeur juridique, pour intégrer avant de payer.
 - Abonnement mensuel à paliers, payé en ligne, qui fixe le quota du mois.
 - Une page de documentation publique du contrat, avec un schéma OpenAPI.
 
 **Non-objectifs (v1)**
 
-- Webhooks, envoi de la facture au client par e-mail, transmission à une PA (sous-projet 2), facturation au-delà du quota (dépassement payant), bibliothèques clientes, OAuth, plusieurs entreprises par compte.
+- Webhooks, route de paiement après coup (`POST /v1/factures/{id}/paiements`, v1.1), route des clients (`client.id`, `GET /v1/clients`), contrôle PDF/A-3 du fichier validé (veraPDF), envoi de la facture au client par e-mail, transmission à une PA (sous-projet 2), facturation au-delà du quota (dépassement payant), bibliothèques clientes, OAuth, plusieurs entreprises par compte.
 - Exposer le modèle `Invoice` complet du SDK en entrée (porte de sortie « avancée ») : possible plus tard, pas en v1.
 
 **Anti-objectifs (ce qui serait un échec même si ça marche)**
@@ -98,9 +102,10 @@ En-tête obligatoire `Idempotency-Key` (1 à 255 caractères) : le même appel r
 - **Par défaut** : `type` = `facture` ; `date` = aujourd'hui (Europe/Paris) ; `echeance` d'après les conditions de paiement du profil ; `devise` = celle de l'entreprise ; `nature` et `langue` d'après le profil.
 - `type` : `facture` (380), `acompte` (386), `avoir` (381). Un avoir porte `facture_origine` : le **numéro** d'une facture de l'entreprise.
 - `tva` : un taux (`"20"`, `"10"`, `"5.5"`, `"2.1"`, `"0"`) ou un objet `{ "categorie": "E", "motif": "…" }` pour l'exonération, l'autoliquidation, la franchise en base (catégories EN 16931).
-- `client.id` : l'identifiant d'un client enregistré dans le compte, à la place de l'objet complet.
+- **Pas de `client.id` en v1** (décidé le 15 décembre 2026) : le logiciel appelant a déjà ses clients et envoie l'acheteur en entier à chaque facture ; une route de liste des clients ne lui apporterait rien. Le serveur enregistre tout de même l'acheteur dans les `clients` du compte, pour qu'il apparaisse dans le Studio : retrouvé par son SIREN, sinon par nom et adresse identiques, sinon créé ; ses coordonnées sont mises à jour sur celles de la dernière facture.
 - `remise` par ligne (montant ou pourcentage) **(à valider, peut attendre la v1.1)**.
 - Le **vendeur** n'est jamais dans le corps : c'est le profil de l'entreprise de la clé. Une clé ne peut pas émettre au nom d'un autre.
+- `paiement` (facultatif) : `{ "date": "2026-12-15", "moyen": "carte" }`, pour une facture déjà payée à l'émission. `moyen` parmi `virement`, `cheque`, `especes`, `carte`, `prelevement`, `autre` (ceux de la table `paiements`) ; `montant` facultatif, par défaut le net à payer ; `date` ni future ni antérieure à la date de la facture. Le paiement est écrit dans la même transaction que la facture (`cree_par` = l'auteur de la clé) : sans lui, la facture d'un site payée à la commande apparaîtrait impayée au tableau de bord, puis à relancer. Refusé sur un avoir (400 `CORPS`).
 
 Le serveur traduit ce corps en `Invoice` (avec `computeTotals`), puis suit les étapes 4 à 10 d'`emettre` à l'identique.
 
@@ -125,6 +130,37 @@ Le serveur traduit ce corps en `Invoice` (avec `computeTotals`), puis suit les �
 
 L'URL du PDF est signée et valable une heure **(à valider)** ; `GET /v1/factures/{id}/pdf` en redonne une à tout moment.
 
+### `POST /v1/validations`
+
+Valide un fichier de facture existant, produit par n'importe quel logiciel, sans rien émettre ni conserver (décidé le 15 décembre 2026). Le corps est le fichier brut :
+
+- `Content-Type: application/pdf` : un PDF Factur-X, dont le serveur extrait le XML embarqué (`extractFacturX` du SDK) ;
+- `Content-Type: application/xml` : un XML CII ou UBL, le format étant reconnu à la lecture.
+
+10 Mo au plus **(à valider)** (413 `TAILLE` au-delà). Le serveur reprend l'orchestration du validateur en ligne (`site-src/validateur/analyze.ts`, écrite sans dépendance au navigateur pour être réutilisée ici) : lecture de la facture, puis un rapport par juge — les règles du SDK (`validateInvoice`), le schematron EN 16931, celui du profil Factur-X, les règles françaises — exécutés avec Saxon-JS sous Node.
+
+**Réponse 200**, que la facture soit conforme ou non :
+
+```json
+{
+  "valide": false,
+  "format": "facturx-pdf",
+  "profil": "EN 16931",
+  "facture": { "numero": "F2026-0042", "date": "2026-12-14", "vendeur": "…", "acheteur": "…", "total_ttc": "1656.00", "devise": "EUR" },
+  "controles": [
+    { "juge": "schematron-en16931", "valide": false,
+      "anomalies": [ { "regle": "BR-CO-15", "gravite": "erreur", "chemin": "/rsm:CrossIndustryInvoice/…", "message": "…" } ] },
+    { "juge": "regles-francaises", "valide": true, "anomalies": [] }
+  ]
+}
+```
+
+- `valide` est vrai si aucun juge ne relève d'erreur (les avertissements n'empêchent pas). Les messages suivent `Accept-Language` (`fr` par défaut, `en`).
+- Un fichier qu'on ne peut pas lire comme une facture répond **422** : `AUCUN_XML` (PDF sans pièce Factur-X), `XML_ILLISIBLE` (XML mal formé), `FORMAT_INCONNU` (ni CII ni UBL), `TYPE` (415 si le `Content-Type` n'est ni PDF ni XML).
+- **Rien n'est conservé** : le fichier est lu en mémoire puis oublié. Ni base, ni bucket, ni journal de son contenu ; seuls la taille, le format, le verdict et la durée sont journalisés.
+- **Limite affichée dans la documentation** : la conformité PDF/A-3 de l'enveloppe n'est pas contrôlée en v1 (elle demande veraPDF, un outil Java que le dépôt n'emploie qu'en CI). La route juge le contenu de la facture, pas le PDF qui la porte.
+- Clés `live` et `test` acceptées : valider n'émet rien. Les deux décomptent le même quota de validations (§ 8).
+
 ### Autres routes
 
 - `GET /v1/factures/{id}` : la facture, avec son statut de paiement (`suivi_factures`).
@@ -145,6 +181,10 @@ Corps commun `{ "code", "message", "anomalies"? }`, les codes d'`emettre` réuti
 | 403 | `NON_CONFIRME`, `SUPPRESSION`, `PROFIL` | compte non confirmé, en suppression, profil vendeur incomplet |
 | 409 | `DATE`, `DOUBLON`, `IDEMPOTENCE` | comme `emettre`, plus le conflit d'idempotence |
 | 422 | `ANOMALIES` | facture refusée par `validateInvoice`, avec la liste |
+| 402 | `QUOTA_VALIDATIONS` | quota de validations du mois atteint |
+| 413 | `TAILLE` | fichier à valider trop lourd |
+| 415 | `TYPE` | fichier à valider ni PDF ni XML |
+| 422 | `AUCUN_XML`, `XML_ILLISIBLE`, `FORMAT_INCONNU` | fichier à valider illisible comme facture |
 | 429 | `LIMITE` | trop de requêtes, avec `Retry-After` |
 | 500 | `INTERNE` | |
 
@@ -158,12 +198,14 @@ Une clé `fx_test_` suit le même contrat, valide de la même façon, et rend un
 
 **Paliers (montants à valider)**, calés un cran sous facturxapi.com (grille lue le 14 décembre 2026 : Sandbox gratuit à 10 factures par mois après 14 jours, Launch 39 € pour 100, Scale 149 € pour 500, Business à partir de 499 € pour 2 000) :
 
-| Offre | Prix par mois | Factures API par mois | Clés live | Prix par facture | facturxapi.com |
-|---|---|---|---|---|---|
-| Découverte | 0 € | 10, plus les clés test sans limite de volume | 1 | — | Sandbox, 0 € |
-| Starter | 29 € HT | 100 | 2 | 0,29 € | Launch, 39 € (−26 %) |
-| Pro | 119 € HT | 500 | 5 | 0,24 € | Scale, 149 € (−20 %) |
-| Business | 399 € HT | 2 000, au-delà sur devis | 10 | 0,20 € | Business, dès 499 € (−20 %) |
+| Offre | Prix par mois | Factures API par mois | Validations par mois | Clés live | Prix par facture | facturxapi.com |
+|---|---|---|---|---|---|---|
+| Découverte | 0 € | 10, plus les clés test sans limite de volume | 100 | 1 | — | Sandbox, 0 € |
+| Starter | 29 € HT | 100 | 1 000 | 2 | 0,29 € | Launch, 39 € (−26 %) |
+| Pro | 119 € HT | 500 | 5 000 | 5 | 0,24 € | Scale, 149 € (−20 %) |
+| Business | 399 € HT | 2 000, au-delà sur devis | 20 000 | 10 | 0,20 € | Business, dès 499 € (−20 %) |
+
+**Les validations ont leur propre quota** (décidé le 15 décembre 2026), dix fois celui des factures **(montants à valider)** : valider ne coûte presque rien au serveur et mène souvent à l'émission ; le décompter des factures découragerait de valider avant d'émettre.
 
 Toutes les offres donnent le même service : émission numérotée et conservée, PDF Factur-X, validation, suivi des paiements. Seul le volume change. Le Studio, les paiements et les relances restent gratuits pour tous. Business se souscrit en ligne comme les autres, au lieu du devis de facturxapi.com. Au-delà du quota : 402 `QUOTA` jusqu'au renouvellement ou au passage à l'offre supérieure, pas de dépassement facturé en v1. Pas de report du quota non consommé. Mensuel seulement en v1.
 
@@ -173,7 +215,9 @@ Toutes les offres donnent le même service : émission numérotée et conservée
 
 **Table `abonnements`** : `entreprise_id` (unique), `offre`, `statut` (`actif`, `en_retard`, `resilie`), `periode_debut`, `periode_fin`, `fournisseur_client_id`, `fournisseur_abonnement_id`, `modifie_le`. Écrite seulement par la route `POST /webhooks/paiements` du serveur, qui vérifie la signature du prestataire et rejoue sans effet un événement déjà traité (table `evenements_paiement`).
 
-**Le quota n'est pas un compteur stocké** : c'est le nombre de `factures` d'`origine = 'api'` émises dans la période en cours de l'abonnement, compté dans la transaction d'émission, sous le verrou de numérotation déjà pris. Deux appels simultanés ne dépassent donc pas le quota.
+**Le quota de factures n'est pas un compteur stocké** : c'est le nombre de `factures` d'`origine = 'api'` émises dans la période en cours de l'abonnement, compté dans la transaction d'émission, sous le verrou de numérotation déjà pris. Deux appels simultanés ne dépassent donc pas le quota.
+
+**Le quota de validations, lui, est un compteur**, puisqu'une validation ne laisse aucune ligne : table `compteurs_validations` (`entreprise_id`, `periode_debut`, `nombre`), incrémentée d'un seul `insert … on conflict do update … returning nombre` avant la validation ; au-delà du quota, 402 `QUOTA_VALIDATIONS`. Elle ne contient rien du fichier.
 
 **Cycle.** Paiement échoué : `en_retard`, l'API continue 7 jours **(à valider)**, puis 402 `ABONNEMENT`. Résiliation : effective en fin de période. Les factures déjà émises restent accessibles et téléchargeables en toute offre.
 
@@ -182,8 +226,10 @@ Toutes les offres donnent le même service : émission numérotée et conservée
 ## 9. Changements au modèle de données
 
 - `factures.origine` admet `api`. Ajout de `cle_api_id` (nullable) et `cle_idempotence` (nullable), avec `unique (entreprise_id, cle_idempotence)`. `brouillon_id` reste nul pour une facture de l'API, comme pour une facture importée (la colonne est déjà nullable).
-- Nouvelles tables `cles_api`, `abonnements`, `evenements_paiement`, sous RLS (lecture par les membres, aucune écriture depuis le navigateur).
-- Indicateurs : comptes payants par offre, factures `api` par mois.
+- Nouvelles tables `cles_api`, `abonnements`, `evenements_paiement`, `compteurs_validations`, sous RLS (lecture par les membres, aucune écriture depuis le navigateur).
+- `paiements` : aucune colonne nouvelle ; un paiement donné à l'émission par l'API a pour `cree_par` l'auteur de la clé.
+- `clients` : le rapprochement de l'acheteur envoyé par l'API (§ 6) demande un index sur `(entreprise_id, siren)`.
+- Indicateurs : comptes payants par offre, factures `api` par mois, validations par mois (somme de `compteurs_validations`).
 
 ## 10. Architecture
 
@@ -192,17 +238,18 @@ Client (curl, ERP, site)          Studio (statique, Coolify)
    │ Bearer fx_live_…                │ cookie de session
    ▼                                 ▼
 api.facturx.ibird.dev ──► serveur Node (Hono), conteneur Coolify
-                            ├─ /v1/…        API publique : clé, offre, quota, contrat → Invoice
+                            ├─ /v1/…        API publique : clé, offre, quota, contrat → Invoice ; validation de fichiers
                             ├─ /serveur/…   routes privées du Studio : connexion, émission, clés, abonnement
                             ├─ /webhooks/paiements  signature vérifiée
                             └─ cœur d'émission (transaction, numéro, validation, PDF)
                                    ├──► Postgres (Coolify, réseau privé)
-                                   ├──► Scaleway Object Storage (PDF, logos, polices)
+                                   ├──► Cloudflare R2, juridiction UE (PDF, logos, polices ; D80)
                                    └──► Brevo (e-mails)
 Prestataire de paiement ──webhook──┘
 ```
 
 - **Le cœur d'émission** (étapes 4 à 10 d'`emettre`) est repris tel quel dans `serveur/src/emission.ts`, appelé par la route d'émission du Studio et par `POST /v1/factures`. Ses tests suivent.
+- **Le validateur** (`POST /v1/validations`) reprend `site-src/validateur/analyze.ts` côté serveur, avec Saxon-JS et les jeux de règles compilés (SEF) déjà servis au validateur en ligne, chargés une fois au démarrage. Une validation tourne hors de toute transaction, sans toucher à la base sauf le compteur.
 - **Limites.** 120 requêtes par minute par clé **(à valider)**, à la place des 60 émissions par heure d'`emettre`, trop basses pour un envoi par lots.
 - **Journaux.** La clé n'est jamais journalisée ; seul son préfixe l'est.
 - **Documentation.** Une page `/api` sur le site : démarrage en trois étapes (créer une clé test, un `curl`, passer en live), le contrat, les erreurs, les tarifs, et `openapi.json` produit depuis le schéma de validation du corps, pour qu'ils ne divergent pas.
@@ -212,7 +259,7 @@ Prestataire de paiement ──webhook──┘
 Ces points ne sont pas du code, mais l'API payante n'ouvre pas sans eux :
 
 1. **La sortie de Supabase terminée** (§ 12), comptes existants migrés.
-2. **Un serveur Coolify dimensionné et sauvegardé** : sauvegarde planifiée de la base par Coolify vers Scaleway, et une restauration essayée une fois. C'est ce qui remplace le plan Pro de Supabase.
+2. **Un serveur Coolify dimensionné et sauvegardé** : sauvegarde planifiée de la base vers Cloudflare R2 (D80, `docs/compte.md` § 9), et une restauration essayée une fois. C'est ce qui remplace le plan Pro de Supabase.
 3. **Un statut pour encaisser.** D75 note que l'éditeur est un particulier. Vendre un abonnement suppose un statut (micro-entreprise ou autre), même avec un *merchant of record*. À vérifier avec un comptable. Le régime de TVA décide aussi si les prix du § 8 s'affichent HT ou « TVA non applicable ».
 4. **CGV** du service payant, et mise à jour des CGU et de la politique de confidentialité (le prestataire de paiement et l'hébergeur deviennent sous-traitants).
 
@@ -230,8 +277,10 @@ L'éditeur crée la base Postgres sur Coolify. Tout ce que Supabase fournissait 
 | `pg_cron` + `pg_net` (purge de nuit) | Tâche planifiée de Coolify qui lance la purge dans le conteneur du serveur. |
 | Sauvegarde de nuit (workflow GitHub vers Scaleway) | Sauvegarde planifiée de Coolify vers Scaleway. |
 
+*Note du 15 décembre 2026 : la sortie de Supabase est construite et le serveur déployé ; les fichiers sont allés chez Cloudflare R2 en juridiction UE plutôt que chez Scaleway (D80).*
+
 Migration des données : un `pg_dump` des schémas `public` et `auth` du projet Supabase, réimporté, puis la copie des objets des buckets ; une fenêtre de maintenance annoncée aux comptes ouverts.
 
 ## 13. Laissé au constructeur
 
-Le schéma de validation du corps (et sa traduction exacte en `Invoice`, en réutilisant ce que le Studio fait du formulaire là où c'est possible) ; le format du curseur de pagination ; le texte de la documentation ; les tests, dans le style de ceux d'`emettre`.
+Le schéma de validation du corps (et sa traduction exacte en `Invoice`, en réutilisant ce que le Studio fait du formulaire là où c'est possible) ; la règle exacte de rapprochement d'un acheteur sans SIREN (§ 6) ; le découpage de `analyze.ts` entre le site et le serveur ; le format du curseur de pagination ; le texte de la documentation ; les tests, dans le style de ceux d'`emettre`.
