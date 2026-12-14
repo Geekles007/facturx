@@ -8,14 +8,22 @@
  * appel de `compteDeTest` crée son propre compte, sous une adresse unique : aucun test ne dépend
  * d'un autre, ni de l'ordre, ni de ce que la pile contient déjà.
  *
+ * Elles ont un pendant pour le serveur à nous (`siteDeTest`, plus bas) : le vrai `creerApp` de `serveur/`
+ * sur un port libre, devant une base neuve et MinIO, et un `Serveur` (`serveur.ts`) qui lui parle comme le
+ * navigateur le fait au site. Les aides de Supabase restent jusqu'à la fin de la sortie de Supabase.
+ *
  * Seuls des tests importent ce module : il n'entre pas dans le bundle du Studio.
  */
 
+import type { Server } from 'node:http';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createClient, FunctionsHttpError, type SupabaseClient } from '@supabase/supabase-js';
 import { dimensionsImage, logoTropGrand } from '../../shared/image.js';
 import { defaultAppearance, defaultNumbering, type Numbering } from '../library.js';
 import { ErreurConservation, type Persistence } from '../persistence.js';
 import type { DonneesRelance } from './relances.js';
+import { type Serveur, serveurHttp } from './serveur.js';
 import { aujourdhuiParis, type LigneSuivi } from './suivi.js';
 
 function variable(nom: string): string {
@@ -328,3 +336,143 @@ export const DONNEES_DE_TEST: DonneesRelance = {
   penalites: '10',
   indemnite: 4000,
 };
+
+// ---------- le serveur à nous, sans Supabase ----------
+
+/** Un navigateur contre le site de test : un jeu de cookies, et le `Serveur` qui s'en sert. */
+export interface NavigateurDeTest {
+  serveur: Serveur;
+  /** Les cookies que le serveur a posés (nom → valeur), comme `document.cookie` et le coffre `HttpOnly`. */
+  cookies: Map<string, string>;
+}
+
+/** Le site de test : le serveur de `serveur/` sur un port libre, devant la base et MinIO de la pile. */
+export interface SiteDeTest {
+  /** Un navigateur neuf : sans session, ses propres cookies, sa propre adresse IP (limites de débit). */
+  navigateur(): NavigateurDeTest;
+  /** Un compte confirmé et connecté, par les routes du serveur (inscription, courriel Mailpit, lien). */
+  compte(): Promise<{
+    serveur: Serveur;
+    navigateur: NavigateurDeTest;
+    email: string;
+    motDePasse: string;
+    entrepriseId: string;
+  }>;
+  /**
+   * La base du test, en `facturx_serveur` (qui ne lit rien sans rôle) : pour préparer et vérifier. Un
+   * `Sql` de postgres.js (typé à la main : le site n'a pas ce paquet).
+   */
+  sql: unknown;
+  /** Ferme le serveur, les pools, détruit la base de test et efface le stockage. */
+  arreter(): Promise<void>;
+}
+
+/** Ce que `serveur/test/aide.ts` donne, et que ce module emploie. */
+interface AideServeur {
+  baseDeTest(): Promise<unknown>;
+  stockageDeTest(): unknown;
+  configDeTest: { facturxOrigine: string } & Record<string, unknown>;
+  urlDe(sql: unknown): string;
+  nouvelleIp(): string;
+  courriels(adresse: string, nombre?: number): Promise<{ objet: string; texte: string }[]>;
+  detruireBases(): Promise<void>;
+  nettoyerStockages(): Promise<void>;
+}
+
+/** Une ligne `Set-Cookie` : le nom, la valeur, et si elle efface le cookie. */
+function lireSetCookie(ligne: string): { nom: string; valeur: string; efface: boolean } {
+  const [paire = '', ...attributs] = ligne.split(';').map((a) => a.trim());
+  const egal = paire.indexOf('=');
+  const valeur = paire.slice(egal + 1);
+  const efface = valeur === '' || attributs.some((a) => /^max-age=0$/i.test(a));
+  return { nom: paire.slice(0, egal), valeur, efface };
+}
+
+/**
+ * Démarre le serveur à nous : `creerApp` (comme `serveur/src/index.ts`) sur un port libre, contre une base
+ * neuve et MinIO (stockage confiné), Better Auth envoyant ses courriels à Mailpit. Le package `serveur/`
+ * a ses propres dépendances : on les charge de là (`createRequire` sur son `package.json`), sans les
+ * ajouter au site, et on ne les charge qu'à l'appel, pour que les tests sans serveur ne les paient pas.
+ * À appeler dans `beforeAll` ; `arreter()` dans `afterAll`. Piles requises : `docker compose up -d`.
+ */
+export async function siteDeTest(): Promise<SiteDeTest> {
+  const racine = fileURLToPath(new URL('../../../serveur/', import.meta.url));
+  // Chargés par un chemin calculé : `tsc -p tsconfig.site.json` ne suit pas le package `serveur/` (autre
+  // `tsconfig`, extensions `.ts`, Node seul). Les types de ce qu'on y prend sont ci-dessous.
+  const charger = <T>(chemin: string): Promise<T> =>
+    import(/* @vite-ignore */ pathToFileURL(`${racine}${chemin}`).href) as Promise<T>;
+  const aide = await charger<AideServeur>('test/aide.ts');
+  const { creerApp } = await charger<{
+    creerApp(deps: unknown): { fetch: (r: Request) => Promise<Response> };
+  }>('src/app.ts');
+  const { creerAuth, fermerAuth } = await charger<{
+    creerAuth(config: unknown, sql: unknown, envoyer: unknown): unknown;
+    fermerAuth(auth: unknown): Promise<void>;
+  }>('src/auth/index.ts');
+  const { mailpitEnvoyeur } = await charger<{ mailpitEnvoyeur: unknown }>('src/auth/courriels.ts');
+  const { serve } = await import(
+    /* @vite-ignore */ pathToFileURL(
+      createRequire(`${racine}package.json`).resolve('@hono/node-server'),
+    ).href
+  );
+
+  const sql = await aide.baseDeTest();
+  const stockage = aide.stockageDeTest();
+  // `brevoApiKey: simule` : les relances laissent leur trace dans le stockage au lieu de partir.
+  const config = { ...aide.configDeTest, databaseUrl: aide.urlDe(sql), brevoApiKey: 'simule' };
+  const auth = creerAuth(config, sql, mailpitEnvoyeur);
+  const app = creerApp({ config, sql, stockage, auth });
+  const http: Server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
+  await new Promise<void>((pret) => (http.listening ? pret() : http.once('listening', pret)));
+  const adresseHttp = http.address();
+  if (adresseHttp === null || typeof adresseHttp === 'string') throw new Error('port introuvable');
+  const base = `http://127.0.0.1:${adresseHttp.port}/serveur`;
+
+  function navigateur(): NavigateurDeTest {
+    const cookies = new Map<string, string>();
+    const ip = aide.nouvelleIp();
+    // Ce que fait le navigateur : joindre les cookies de l'origine, et l'`Origin` de la page hors GET et HEAD.
+    const navigation = (async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      const entetes = new Headers(init.headers);
+      if (cookies.size > 0) {
+        entetes.set('cookie', [...cookies].map(([n, v]) => `${n}=${v}`).join('; '));
+      }
+      if (init.method && !['GET', 'HEAD'].includes(init.method)) {
+        entetes.set('origin', config.facturxOrigine);
+      }
+      entetes.set('x-real-ip', ip);
+      const reponse = await fetch(url, { ...init, headers: entetes, redirect: 'manual' });
+      for (const ligne of reponse.headers.getSetCookie()) {
+        const { nom, valeur, efface } = lireSetCookie(ligne);
+        if (efface) cookies.delete(nom);
+        else cookies.set(nom, valeur);
+      }
+      return reponse;
+    }) as typeof fetch;
+    return { serveur: serveurHttp(base, { fetch: navigation }), cookies };
+  }
+
+  return {
+    navigateur,
+    async compte() {
+      const nav = navigateur();
+      const email = `essai-${crypto.randomUUID().slice(0, 8)}@facturx.test`;
+      const motDePasse = `mdp-${crypto.randomUUID()}`;
+      await nav.serveur.inscrire({ email, motDePasse, cguVersion: '2026-11' }, 'fr');
+      const [courriel] = await aide.courriels(email);
+      const jeton = /[?&]jeton=([^&\s"<>]+)/.exec(courriel?.texte ?? '')?.[1];
+      if (!jeton) throw new Error(`aucun lien de confirmation pour ${email}`);
+      await nav.serveur.confirmerAdresse(jeton);
+      await nav.serveur.connecter({ email, motDePasse });
+      const { entrepriseId } = await nav.serveur.lireCompte();
+      return { serveur: nav.serveur, navigateur: nav, email, motDePasse, entrepriseId };
+    },
+    sql,
+    async arreter() {
+      await new Promise<void>((fini) => http.close(() => fini()));
+      await fermerAuth(auth);
+      await aide.detruireBases();
+      await aide.nettoyerStockages();
+    },
+  };
+}

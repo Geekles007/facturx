@@ -4,8 +4,9 @@
  *
  *   node scripts/publier-site.mjs <dossier>
  *
- * Le compte est offert quand FACTURX_SUPABASE_URL et FACTURX_SUPABASE_KEY sont tous deux renseignés :
- * la règle est celle du Studio (`compteActif`, compte/session.ts), à qui la construction les donne.
+ * Le compte est offert quand FACTURX_COMPTE vaut 1 (ou, tant que la sortie de Supabase n'est pas finie,
+ * quand FACTURX_SUPABASE_URL et FACTURX_SUPABASE_KEY sont tous deux renseignés) : la règle est celle du
+ * Studio (`compteActif`, compte/session.ts), à qui la construction les donne.
  * Les pages de `site/` sont écrites pour un site avec compte, et marquées :
  *   - `data-compte` : l'élément ne vaut que pour le compte (un bloc, une phrase, un lien vers les CGU) ;
  *     sans compte, il disparaît avec son contenu ;
@@ -39,11 +40,12 @@ export const PAGES_DU_COMPTE = ['cgu', 'sous-traitance', 'en/cgu', 'en/sous-trai
 /** Les éléments HTML sans fermeture : la marque n'y retire que la balise. */
 const VIDES = new Set(['meta', 'link', 'br', 'hr', 'img', 'input', 'source', 'wbr']);
 
-/** Le site offre-t-il un compte ? Les deux variables, comme le Studio. */
+/** Le site offre-t-il un compte ? `FACTURX_COMPTE=1`, ou les deux variables de Supabase, comme le Studio. */
 export function compteOffert(env = process.env) {
   return (
-    (env.FACTURX_SUPABASE_URL?.trim() ?? '') !== '' &&
-    (env.FACTURX_SUPABASE_KEY?.trim() ?? '') !== ''
+    env.FACTURX_COMPTE?.trim() === '1' ||
+    ((env.FACTURX_SUPABASE_URL?.trim() ?? '') !== '' &&
+      (env.FACTURX_SUPABASE_KEY?.trim() ?? '') !== '')
   );
 }
 

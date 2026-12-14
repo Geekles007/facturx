@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  // Le projet Supabase du compte est injecté à la construction ; les tests n'en ont aucun.
+  // Le compte est offert à la construction (`FACTURX_COMPTE=1`) ; les tests n'en ont aucun. Le projet
+  // Supabase, injecté jusqu'à la fin de la sortie de Supabase, non plus.
   define: {
+    __FACTURX_COMPTE__: 'false',
     __FACTURX_SUPABASE_URL__: '""',
     __FACTURX_SUPABASE_KEY__: '""',
   },

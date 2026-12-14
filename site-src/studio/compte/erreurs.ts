@@ -12,6 +12,7 @@
 
 import type { Issue as IssueDuSdk } from 'facturx-sdk';
 import { formatDate, t } from '../i18n.js';
+import { ErreurServeur } from './serveur.js';
 
 /**
  * Une anomalie au format des `Issue` du SDK, que le serveur rend dans `details` (422) ; il y ajoute
@@ -151,4 +152,65 @@ export function reaction(
     default:
       return message(phrases.inconnue);
   }
+}
+
+// ---------- les refus du client du serveur (`ErreurServeur`) ----------
+
+/**
+ * La réaction du Studio à un refus du serveur : la même que celle que `reaction` donnait à la réponse
+ * d'une Edge Function (`FunctionsHttpError`). Sans réponse (`RESEAU`, statut 0), il n'y a pas de refus
+ * à dire : l'appelant décide (issue incertaine, phrase du réseau) ; ici, la phrase générique.
+ */
+export function reactionDe(erreur: ErreurServeur): Reaction {
+  return reaction(erreur.status, {
+    code: erreur.code,
+    message: erreur.message,
+    details: erreur.details,
+  });
+}
+
+/** Vrai quand rien n'a répondu (hors ligne, délai dépassé, réponse coupée) : ce que `supabase-js` appelait `FunctionsFetchError`. */
+export const estReseau = (erreur: unknown): erreur is ErreurServeur =>
+  erreur instanceof ErreurServeur && erreur.code === 'RESEAU';
+
+/**
+ * Vrai pour une panne qui ne vient pas du serveur du compte, et qui ne dit donc rien de ce qu'il a
+ * fait (passerelle, processus arrêté : 5xx sans code connu) ; `nommes` : les codes 5xx qui viennent de
+ * lui, qui sait ce qu'il en est (`INTERNE` : il a tout annulé ; `ENVOI` : rien n'est parti).
+ */
+export const panneAnonyme = (erreur: ErreurServeur, nommes: string[] = ['INTERNE']): boolean =>
+  erreur.status >= 500 && !nommes.includes(erreur.code);
+
+/**
+ * Le texte d'une règle de la base que le serveur refuse (`REGLE`) : ce qu'était le `message` d'une
+ * erreur de PostgREST (`PAIEMENT_EXCESSIF`, `NUMEROTATION_RECUL`, `DEJA_ANNULE`…).
+ */
+export function regleDe(erreur: ErreurServeur): string | undefined {
+  return erreur.code === 'REGLE' ? texteDe(erreur.details, 'message') : undefined;
+}
+
+/**
+ * L'échec d'une écriture ou d'une lecture de données, dans la forme que `messageDErreur`
+ * (`suivi.ts`) lisait d'une erreur de PostgREST : `message` est la règle de la base pour `REGLE` ;
+ * `code`, l'état SQL (`details.sqlstate`), et `42501` (le refus de droits de la base) pour un 404 : une
+ * facture d'une autre entreprise est introuvable, et le Studio le disait « droits ».
+ */
+export function echecDe(erreur: ErreurServeur): { code?: string; message?: string } {
+  const regle = regleDe(erreur);
+  const sqlstate = texteDe(erreur.details, 'sqlstate');
+  const code = erreur.status === 404 ? '42501' : sqlstate;
+  return {
+    ...(code === undefined ? {} : { code }),
+    ...(regle === undefined ? {} : { message: regle }),
+  };
+}
+
+/**
+ * Le code de conservation d'un refus (`ErreurConservation`, `persistence.ts`) : `RESEAU` quand rien n'a
+ * répondu ou que le serveur est en panne (5xx), `SESSION` pour un 401, `REFUS` pour le reste.
+ */
+export function codeDeConservation(erreur: ErreurServeur): 'RESEAU' | 'SESSION' | 'REFUS' {
+  if (erreur.status === 0 || erreur.status >= 500) return 'RESEAU';
+  if (erreur.status === 401) return 'SESSION';
+  return 'REFUS';
 }

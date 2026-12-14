@@ -101,6 +101,14 @@ describe('pagePubliee', () => {
     expect(liensVersLeCompte(html)).toEqual(['cgu/', '../sous-traitance/#x', '/en/cgu']);
   });
 
+  it('le compte est offert avec FACTURX_COMPTE=1, sans aucune variable de Supabase', () => {
+    expect(compteOffert({ FACTURX_COMPTE: '1' })).toBe(true);
+    expect(compteOffert({ FACTURX_COMPTE: ' 1 ' })).toBe(true);
+    expect(compteOffert({ FACTURX_COMPTE: '0' })).toBe(false);
+    expect(compteOffert({ FACTURX_COMPTE: '' })).toBe(false);
+    expect(compteOffert({ FACTURX_COMPTE: 'oui' })).toBe(false);
+  });
+
   it('le compte est offert avec l’URL et la clé, comme dans le Studio', () => {
     expect(compteOffert({})).toBe(false);
     expect(compteOffert({ FACTURX_SUPABASE_URL: 'https://x.supabase.co' })).toBe(false);

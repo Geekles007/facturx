@@ -1,50 +1,62 @@
 /**
- * Faut-il charger le code du compte ? Ce module en décide, et ne doit donc rien importer de
- * `supabase-js` : le Studio sans compte ne télécharge ni la bibliothèque ni `compte/index.ts`.
+ * Faut-il charger le code du compte ? Ce module en décide, et ne doit donc rien importer du code du
+ * compte : le Studio sans compte ne télécharge ni `serveur.ts` ni `compte/index.ts`.
  */
 
-/** Vrai si ce site a été construit avec un projet Supabase (voir `FACTURX_SUPABASE_URL` et `_KEY`). */
+/**
+ * Vrai si ce site a été construit avec un compte (`FACTURX_COMPTE=1`, voir `scripts/build-site.mjs`,
+ * qui l'injecte comme `__FACTURX_COMPTE__`). Pendant la sortie de Supabase, un projet Supabase
+ * renseigné l'offre encore (même règle dans `scripts/publier-site.mjs`).
+ */
 export function compteActif(): boolean {
-  return __FACTURX_SUPABASE_URL__ !== '' && __FACTURX_SUPABASE_KEY__ !== '';
+  return __FACTURX_COMPTE__ || (__FACTURX_SUPABASE_URL__ !== '' && __FACTURX_SUPABASE_KEY__ !== '');
 }
 
-/** La clé de `localStorage` où `supabase-js` conserve la session : `sb-<projet>-auth-token`. */
+/** Le cookie témoin que le serveur pose à la connexion (non `HttpOnly`) : `facturx_connecte=1`. */
+const TEMOIN = 'facturx_connecte';
+
+/** La clé de `localStorage` où `supabase-js` conservait la session : `sb-<projet>-auth-token`. */
 const estCleDeSession = (cle: string): boolean =>
   cle.startsWith('sb-') && cle.endsWith('-auth-token');
 
-/** Les clés de session présentes dans `localStorage` (aucune si l'accès est refusé). */
-function clesDeSession(): { stockage: Storage; cles: string[] } | undefined {
+/**
+ * Vrai si une session a probablement été ouverte par ce navigateur : le cookie témoin est là. Le cookie
+ * de la session elle-même est `HttpOnly`, et le script ne le voit pas ; le témoin peut survivre à une
+ * session expirée (le serveur l'efface au premier refus), d'où « probablement ». Sans lui, le Studio
+ * reste local. Un accès refusé vaut « pas de session ».
+ */
+export function sessionProbable(): boolean {
+  try {
+    return globalThis.document.cookie.split(';').some((c) => c.trim() === `${TEMOIN}=1`);
+  } catch {
+    // Pas de `document` (hors d'un navigateur) ou cookies refusés : pas de compte.
+    return false;
+  }
+}
+
+/**
+ * Efface le cookie témoin, et la session que `supabase-js` a pu laisser dans `localStorage` (d'avant la
+ * sortie de Supabase) : la déconnexion ne dépend pas du serveur. Le cookie de la session est
+ * `HttpOnly` : seul le serveur l'efface (`deconnecter`).
+ */
+export function oublierSession(): void {
+  try {
+    // biome-ignore lint/suspicious/noDocumentCookie: l'API Cookie Store manque à Firefox et Safari ; l'écriture est celle d'une suppression.
+    globalThis.document.cookie = `${TEMOIN}=; Max-Age=0; Path=/; SameSite=Strict; Secure`;
+  } catch {
+    // Rien de plus à faire : le rechargement qui suit reprend sans compte ou redemande la connexion.
+  }
   try {
     const stockage = globalThis.localStorage;
-    if (!stockage) return undefined;
+    if (!stockage) return;
     const cles: string[] = [];
     for (let i = 0; i < stockage.length; i++) {
       const cle = stockage.key(i);
       if (cle && estCleDeSession(cle)) cles.push(cle);
     }
-    return { stockage, cles };
+    for (const cle of cles) stockage.removeItem(cle);
   } catch {
-    // Pas de lecture possible (navigation privée stricte, stockage bloqué) : pas de compte.
-    return undefined;
-  }
-}
-
-/**
- * Vrai si une session `supabase-js` a probablement été conservée par ce navigateur. Sans elle, le
- * Studio reste local. Un accès refusé vaut « pas de session ».
- */
-export function sessionProbable(): boolean {
-  return (clesDeSession()?.cles.length ?? 0) > 0;
-}
-
-/** Retire de `localStorage` la session de `supabase-js` : la déconnexion ne dépend pas du serveur. */
-export function oublierSession(): void {
-  const trouvees = clesDeSession();
-  if (!trouvees) return;
-  try {
-    for (const cle of trouvees.cles) trouvees.stockage.removeItem(cle);
-  } catch {
-    // Rien de plus à faire : le rechargement qui suit reprend sans compte ou redemande la connexion.
+    // Stockage bloqué (navigation privée stricte) : il n'y a rien à retirer que l'on puisse lire.
   }
 }
 

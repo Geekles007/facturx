@@ -1,6 +1,16 @@
 import { describe, expect, test } from 'vitest';
 import { formatDate, t } from '../i18n.js';
-import { finDAttente, reaction } from './erreurs.js';
+import {
+  codeDeConservation,
+  echecDe,
+  estReseau,
+  finDAttente,
+  panneAnonyme,
+  reaction,
+  reactionDe,
+  regleDe,
+} from './erreurs.js';
+import { ErreurServeur } from './serveur.js';
 
 /** Le tableau du § 13 de la spec : chaque statut et chaque code donne sa réaction. */
 describe('reaction', () => {
@@ -230,5 +240,74 @@ describe('reaction', () => {
       kind: 'message',
       texte: t.compte.erreurs.inconnue,
     });
+  });
+});
+
+describe('refus du client du serveur (ErreurServeur)', () => {
+  const refus = (status: number, code: string, details?: unknown) =>
+    new ErreurServeur(status, code, 'Un message du serveur.', details);
+
+  test('reactionDe donne celle de reaction pour le même statut, code et détails', () => {
+    const cas: [number, string, unknown][] = [
+      [401, 'SESSION', undefined],
+      [403, 'NON_CONFIRME', undefined],
+      [409, 'BROUILLON_MODIFIE', { version: 4 }],
+      [409, 'DATE', { max: '2026-11-05' }],
+      [422, 'ANOMALIES', [{ code: 'X', path: 'a', message: 'm' }]],
+      [429, 'LIMITE', { reessayerApres: '2026-11-05T10:00:00Z' }],
+      [500, 'INTERNE', { requete: 'r-1' }],
+      [409, 'DOUBLON', { numero: 'F-1' }],
+      [413, 'CORPS', undefined],
+    ];
+    for (const [statut, code, details] of cas) {
+      expect(reactionDe(refus(statut, code, details))).toEqual(
+        reaction(statut, { code, message: 'Un message du serveur.', details }),
+      );
+    }
+  });
+
+  test('un refus sans réponse ou inconnu dit la phrase générique, sans lever', () => {
+    expect(reactionDe(refus(0, 'RESEAU'))).toEqual({
+      kind: 'message',
+      texte: t.compte.erreurs.inconnue,
+    });
+    expect(reactionDe(refus(502, 'INCONNU')).kind).toBe('message');
+  });
+
+  test('estReseau : seulement sans réponse', () => {
+    expect(estReseau(refus(0, 'RESEAU'))).toBe(true);
+    expect(estReseau(refus(500, 'INTERNE'))).toBe(false);
+    expect(estReseau(new TypeError('Failed to fetch'))).toBe(false);
+  });
+
+  test('panneAnonyme : un 5xx que le serveur du compte ne nomme pas', () => {
+    expect(panneAnonyme(refus(502, 'INCONNU'))).toBe(true);
+    expect(panneAnonyme(refus(500, 'INTERNE'))).toBe(false);
+    expect(panneAnonyme(refus(502, 'ENVOI'))).toBe(true);
+    expect(panneAnonyme(refus(502, 'ENVOI'), ['ENVOI', 'INTERNE'])).toBe(false);
+    expect(panneAnonyme(refus(409, 'DOUBLON'))).toBe(false);
+  });
+
+  test('REGLE : le message de l’erreur de la base est details.message', () => {
+    const e = refus(409, 'REGLE', { message: 'PAIEMENT_EXCESSIF', sqlstate: 'P0001' });
+    expect(regleDe(e)).toBe('PAIEMENT_EXCESSIF');
+    expect(echecDe(e)).toEqual({ code: 'P0001', message: 'PAIEMENT_EXCESSIF' });
+    expect(regleDe(refus(409, 'DOUBLON', { message: 'x' }))).toBeUndefined();
+    expect(regleDe(refus(409, 'REGLE', 'mal formé'))).toBeUndefined();
+  });
+
+  test('echecDe : un 404 se dit « droits » (42501), un état SQL de CORPS reste lisible', () => {
+    expect(echecDe(refus(404, 'INTROUVABLE'))).toEqual({ code: '42501' });
+    expect(echecDe(refus(400, 'CORPS', { sqlstate: '23514' }))).toEqual({ code: '23514' });
+    expect(echecDe(refus(500, 'INTERNE', { requete: 'r' }))).toEqual({});
+  });
+
+  test('codeDeConservation : mêmes codes que persistence.ts pour PostgREST', () => {
+    expect(codeDeConservation(refus(0, 'RESEAU'))).toBe('RESEAU');
+    expect(codeDeConservation(refus(500, 'INTERNE'))).toBe('RESEAU');
+    expect(codeDeConservation(refus(502, 'INCONNU'))).toBe('RESEAU');
+    expect(codeDeConservation(refus(401, 'SESSION'))).toBe('SESSION');
+    expect(codeDeConservation(refus(409, 'REGLE'))).toBe('REFUS');
+    expect(codeDeConservation(refus(404, 'INTROUVABLE'))).toBe('REFUS');
   });
 });

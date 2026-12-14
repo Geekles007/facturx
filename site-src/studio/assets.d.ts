@@ -11,3 +11,9 @@ declare module '*.icc' {
  */
 declare const __FACTURX_SUPABASE_URL__: string;
 declare const __FACTURX_SUPABASE_KEY__: string;
+
+/**
+ * Le compte est-il offert ? Injecté par esbuild à la construction (`define` de scripts/build-site.mjs) :
+ * vrai quand `FACTURX_COMPTE=1`. Faux sinon : le Studio reste local.
+ */
+declare const __FACTURX_COMPTE__: boolean;

@@ -8,14 +8,28 @@ import {
   sessionProbable,
 } from './session.js';
 
-/** Un `localStorage` réduit à ce que `sessionProbable` lit : `length` et `key(i)`. */
-function faireStockage(...cles: string[]): Storage {
+/** Un `document` réduit à son cookie : lu comme `a=1; b=2`, écrit comme un `Set-Cookie`. */
+function faireDocument(initial = ''): { cookie: string; ecrits: string[] } {
+  const ecrits: string[] = [];
+  let lu = initial;
   return {
-    get length() {
-      return cles.length;
+    get cookie() {
+      return lu;
     },
-    key: (i: number) => cles[i] ?? null,
-  } as Storage;
+    set cookie(ligne: string) {
+      ecrits.push(ligne);
+      // Max-Age=0 retire le cookie du nom : la lecture ne le montre plus.
+      if (/Max-Age=0/.test(ligne)) {
+        const nom = ligne.split('=')[0];
+        lu = lu
+          .split(';')
+          .map((c) => c.trim())
+          .filter((c) => c !== '' && !c.startsWith(`${nom}=`))
+          .join('; ');
+      }
+    },
+    ecrits,
+  };
 }
 
 describe('sessionProbable', () => {
@@ -23,40 +37,49 @@ describe('sessionProbable', () => {
     vi.unstubAllGlobals();
   });
 
-  it('est faux sans localStorage', () => {
-    vi.stubGlobal('localStorage', undefined);
+  it('est faux sans document', () => {
+    vi.stubGlobal('document', undefined);
     expect(sessionProbable()).toBe(false);
   });
 
-  it('est faux avec une autre clé', () => {
-    vi.stubGlobal('localStorage', faireStockage('draft', 'sb-abc-code-verifier', 'auth-token'));
+  it('est faux sans le cookie témoin, ou avec un autre cookie', () => {
+    vi.stubGlobal('document', faireDocument(''));
+    expect(sessionProbable()).toBe(false);
+    vi.stubGlobal(
+      'document',
+      faireDocument('theme=sombre; facturx_connecte_non=1; x_facturx_connecte=1'),
+    );
     expect(sessionProbable()).toBe(false);
   });
 
-  it('est vrai avec la clé de session de supabase-js', () => {
-    vi.stubGlobal('localStorage', faireStockage('autre', 'sb-abc-auth-token'));
+  it('est faux quand le témoin n’est pas à 1', () => {
+    vi.stubGlobal('document', faireDocument('facturx_connecte=0'));
+    expect(sessionProbable()).toBe(false);
+  });
+
+  it('est vrai avec facturx_connecte=1, seul ou parmi d’autres cookies', () => {
+    vi.stubGlobal('document', faireDocument('facturx_connecte=1'));
+    expect(sessionProbable()).toBe(true);
+    vi.stubGlobal('document', faireDocument('theme=sombre; facturx_connecte=1; autre=2'));
     expect(sessionProbable()).toBe(true);
   });
 
-  it('est faux, sans lever, quand l’accès au stockage lève une exception', () => {
-    vi.stubGlobal('localStorage', undefined);
-    Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true,
-      get() {
+  it('ne lit plus la session de supabase-js : une clé sb-*-auth-token seule ne suffit pas', () => {
+    vi.stubGlobal('document', faireDocument(''));
+    vi.stubGlobal('localStorage', {
+      length: 1,
+      key: () => 'sb-abc-auth-token',
+    });
+    expect(sessionProbable()).toBe(false);
+  });
+
+  it('est faux, sans lever, quand l’accès aux cookies lève une exception', () => {
+    vi.stubGlobal('document', {
+      get cookie(): string {
         throw new DOMException('accès refusé', 'SecurityError');
       },
     });
     expect(() => sessionProbable()).not.toThrow();
-    expect(sessionProbable()).toBe(false);
-  });
-
-  it('est faux, sans lever, quand la lecture des clés lève une exception', () => {
-    vi.stubGlobal('localStorage', {
-      get length(): number {
-        throw new Error('lecture impossible');
-      },
-      key: () => null,
-    });
     expect(sessionProbable()).toBe(false);
   });
 });
@@ -221,7 +244,17 @@ describe('oublierSession', () => {
     vi.unstubAllGlobals();
   });
 
-  it('retire la session de supabase-js et rien d’autre', () => {
+  it('efface le cookie témoin, sans toucher aux autres', () => {
+    const doc = faireDocument('theme=sombre; facturx_connecte=1');
+    vi.stubGlobal('document', doc);
+    oublierSession();
+    expect(doc.ecrits).toEqual(['facturx_connecte=; Max-Age=0; Path=/; SameSite=Strict; Secure']);
+    expect(sessionProbable()).toBe(false);
+    expect(doc.cookie).toBe('theme=sombre');
+  });
+
+  it('retire aussi la session que supabase-js a pu laisser dans localStorage', () => {
+    vi.stubGlobal('document', faireDocument('facturx_connecte=1'));
     const contenu = new Map([
       ['draft', '{}'],
       ['sb-abc-auth-token', '{}'],
@@ -239,7 +272,12 @@ describe('oublierSession', () => {
     expect([...contenu.keys()]).toEqual(['draft', 'sb-abc-code-verifier']);
   });
 
-  it('ne lève pas quand le stockage refuse l’accès', () => {
+  it('ne lève pas quand les cookies ou le stockage refusent l’accès', () => {
+    vi.stubGlobal('document', {
+      set cookie(_: string) {
+        throw new Error('accès refusé');
+      },
+    });
     vi.stubGlobal('localStorage', {
       get length(): number {
         throw new Error('accès refusé');
@@ -250,7 +288,7 @@ describe('oublierSession', () => {
 });
 
 describe('compteActif', () => {
-  it('est faux quand le site est construit sans projet Supabase', () => {
+  it('est faux quand le site est construit sans compte (FACTURX_COMPTE absent, pas de projet Supabase)', () => {
     expect(compteActif()).toBe(false);
   });
 });
