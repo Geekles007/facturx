@@ -38,6 +38,11 @@ export interface Stockage {
   ): Promise<void>;
   /** `undefined` si le chemin n'existe pas. */
   lire(bucket: Bucket, chemin: string): Promise<Uint8Array | undefined>;
+  /** Comme `lire`, avec le type de contenu rangé avec l'objet (la migration le recopie). */
+  lireAvecType(
+    bucket: Bucket,
+    chemin: string,
+  ): Promise<{ octets: Uint8Array; type: string | undefined } | undefined>;
   supprimer(bucket: Bucket, chemins: string[]): Promise<void>;
   lister(bucket: Bucket, prefixe: string): AsyncIterable<ObjetStocke>;
   urlSignee(bucket: Bucket, chemin: string, secondes?: number): Promise<string>;
@@ -46,7 +51,13 @@ export interface Stockage {
 const etat = (e: unknown): number | undefined =>
   (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
 
-export function s3Stockage(config: Config): Stockage {
+/** Ce dont le stockage a besoin : la migration en ouvre un sur les buckets de Supabase. */
+export type ConfigS3 = Pick<
+  Config,
+  's3Endpoint' | 's3Region' | 's3Cle' | 's3Secret' | 's3BucketFactures' | 's3BucketFichiers'
+>;
+
+export function s3Stockage(config: ConfigS3): Stockage {
   const s3 = new S3Client({
     endpoint: config.s3Endpoint,
     region: config.s3Region,
@@ -61,6 +72,20 @@ export function s3Stockage(config: Config): Stockage {
   });
   const nom = (bucket: Bucket) =>
     bucket === 'factures' ? config.s3BucketFactures : config.s3BucketFichiers;
+
+  async function lireObjet(bucket: Bucket, chemin: string) {
+    try {
+      const r = await s3.send(new GetObjectCommand({ Bucket: nom(bucket), Key: chemin }));
+      const octets = await (
+        r.Body as { transformToByteArray(): Promise<Uint8Array> }
+      ).transformToByteArray();
+      return { octets, type: r.ContentType };
+    } catch (e) {
+      // Seule une clé absente donne `undefined` : un bucket inconnu (404 aussi) est une erreur.
+      if ((e as { name?: string }).name === 'NoSuchKey') return undefined;
+      throw e;
+    }
+  }
 
   return {
     async deposer(bucket, chemin, octets, type, { remplacer }) {
@@ -81,17 +106,10 @@ export function s3Stockage(config: Config): Stockage {
     },
 
     async lire(bucket, chemin) {
-      try {
-        const r = await s3.send(new GetObjectCommand({ Bucket: nom(bucket), Key: chemin }));
-        return await (
-          r.Body as { transformToByteArray(): Promise<Uint8Array> }
-        ).transformToByteArray();
-      } catch (e) {
-        // Seule une clé absente donne `undefined` : un bucket inconnu (404 aussi) est une erreur.
-        if ((e as { name?: string }).name === 'NoSuchKey') return undefined;
-        throw e;
-      }
+      return (await lireObjet(bucket, chemin))?.octets;
     },
+
+    lireAvecType: (bucket, chemin) => lireObjet(bucket, chemin),
 
     async supprimer(bucket, chemins) {
       // S3 supprime 1 000 clés au plus par appel.

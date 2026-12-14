@@ -189,6 +189,7 @@ export function stockageDeTest(): Stockage {
   return {
     deposer: (b, chemin, octets, type, o) => reel.deposer(b, prefixe + chemin, octets, type, o),
     lire: (b, chemin) => reel.lire(b, prefixe + chemin),
+    lireAvecType: (b, chemin) => reel.lireAvecType(b, prefixe + chemin),
     supprimer: (b, chemins) =>
       reel.supprimer(
         b,

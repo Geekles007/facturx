@@ -1,0 +1,122 @@
+/**
+ * `node dist/migration-cli.js transferer|controler` : la migration depuis Supabase, jouée à la bascule
+ * (docs/compte.md, « Migration depuis Supabase »), dans le conteneur du serveur.
+ *
+ *   transferer  copie les comptes, les tables et les fichiers (`transferer.ts`) ;
+ *   controler   compare la source et la cible (`controler.ts`) ; code 1 au premier écart.
+ *
+ * Les bases : `--source <url>` et `--cible <url>`, ou, mieux (une option se lit dans la liste des
+ * processus), `MIGRATION_SOURCE_URL` et `MIGRATION_CIBLE_URL`. La source est la connexion directe de
+ * Supabase avec le rôle `postgres` (pas le pooler : `copy` y passe mal) ; la cible, la nouvelle base
+ * avec le rôle `facturx_proprietaire`.
+ *
+ * Les buckets : la source par `SOURCE_S3_ENDPOINT`, `SOURCE_S3_REGION`, `SOURCE_S3_CLE`,
+ * `SOURCE_S3_SECRET` (les clés S3 de Supabase Storage), et `SOURCE_S3_BUCKET_FACTURES`,
+ * `SOURCE_S3_BUCKET_FICHIERS` (`factures` et `fichiers` par défaut) ; la cible par les variables du
+ * serveur, `S3_ENDPOINT`, `S3_REGION`, `S3_CLE`, `S3_SECRET`, `S3_BUCKET_FACTURES`,
+ * `S3_BUCKET_FICHIERS`.
+ *
+ * Une seule ligne JSON sur la sortie standard : le rapport du transfert, ou le bilan du contrôle (ses
+ * 200 premiers écarts et leur nombre). Jamais une URL, une clé, une adresse ni une empreinte : les
+ * écarts ne citent que des identifiants et des valeurs sans donnée personnelle.
+ */
+import postgres, { type Sql } from 'postgres';
+import { s3Stockage } from '../stockage.ts';
+import { controler } from './controler.ts';
+import { MigrationRefusee, transferer } from './transferer.ts';
+
+/** Les écarts écrits au plus ; leur nombre total l'est toujours. */
+const ECARTS_ECRITS = 200;
+
+function option(nom: string): string | undefined {
+  const i = process.argv.indexOf(`--${nom}`);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+function requise(nom: string, valeur: string | undefined): string {
+  if (!valeur) throw new MigrationRefusee(`Paramètre manquant : ${nom}`);
+  return valeur;
+}
+
+const env = (nom: string) => requise(nom, process.env[nom]);
+
+function connecter(url: string): Sql {
+  return postgres(url, {
+    max: 2,
+    onnotice: () => {},
+    connection: { application_name: 'facturx-migration' },
+  });
+}
+
+const commande = process.argv[2];
+let source: Sql | undefined;
+let cible: Sql | undefined;
+try {
+  if (commande !== 'transferer' && commande !== 'controler') {
+    throw new MigrationRefusee(
+      'Usage : migration-cli.js transferer|controler [--source URL] [--cible URL]',
+    );
+  }
+  source = connecter(
+    requise(
+      '--source ou MIGRATION_SOURCE_URL',
+      option('source') ?? process.env.MIGRATION_SOURCE_URL,
+    ),
+  );
+  cible = connecter(
+    requise('--cible ou MIGRATION_CIBLE_URL', option('cible') ?? process.env.MIGRATION_CIBLE_URL),
+  );
+  const deps = {
+    source,
+    cible,
+    s3Source: s3Stockage({
+      s3Endpoint: env('SOURCE_S3_ENDPOINT'),
+      s3Region: env('SOURCE_S3_REGION'),
+      s3Cle: env('SOURCE_S3_CLE'),
+      s3Secret: env('SOURCE_S3_SECRET'),
+      s3BucketFactures: process.env.SOURCE_S3_BUCKET_FACTURES || 'factures',
+      s3BucketFichiers: process.env.SOURCE_S3_BUCKET_FICHIERS || 'fichiers',
+    }),
+    s3Cible: s3Stockage({
+      s3Endpoint: env('S3_ENDPOINT'),
+      s3Region: env('S3_REGION'),
+      s3Cle: env('S3_CLE'),
+      s3Secret: env('S3_SECRET'),
+      s3BucketFactures: env('S3_BUCKET_FACTURES'),
+      s3BucketFichiers: env('S3_BUCKET_FICHIERS'),
+    }),
+  };
+
+  if (commande === 'transferer') {
+    console.log(JSON.stringify({ transfert: 'fait', ...(await transferer(deps)) }));
+  } else {
+    const { ecarts, ...bilan } = await controler(deps);
+    console.log(
+      JSON.stringify({
+        controle: ecarts.length === 0 ? 'aucun écart' : 'ÉCARTS',
+        nombreEcarts: ecarts.length,
+        ...bilan,
+        ecarts: ecarts.slice(0, ECARTS_ECRITS),
+      }),
+    );
+    if (ecarts.length > 0) process.exitCode = 1;
+  }
+} catch (e) {
+  // Un refus porte son message et des identifiants. Une autre erreur (base, S3) : son nom, son code
+  // et son message, qui ne citent ni l'URL ni la clé (postgres.js et le SDK S3 ne les y mettent pas).
+  const err = e as { name?: unknown; code?: unknown; message?: unknown };
+  console.log(
+    JSON.stringify({
+      erreur: {
+        nom: err?.name,
+        code: err?.code,
+        message: err?.message,
+        ...(e instanceof MigrationRefusee ? { details: e.details } : {}),
+      },
+    }),
+  );
+  process.exitCode = 1;
+} finally {
+  await source?.end({ timeout: 5 });
+  await cible?.end({ timeout: 5 });
+}

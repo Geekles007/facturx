@@ -628,6 +628,41 @@ Le serveur se déploie avant le site. Ce qu'on doit voir : sur le Studio, la con
 
 **Une restauration d'essai** (avant l'ouverture, puis une fois par trimestre) se fait ainsi dans une base et des buckets jetables, sans suspendre la purge de la production (elle ne les concerne pas) ; ce que `pnpm sauvegarde:test` éprouve chaque fois que le code change.
 
+### 6.9 Migration depuis Supabase
+
+L'outil de la bascule, `node dist/migration-cli.js` (`serveur/src/migration/`), dans l'image du serveur. Le guide de bascule dit **quand** le lancer (Supabase fermé aux écritures, le site encore sur Supabase) ; ici, **comment**.
+
+- **`transferer`** copie, dans cet ordre : les fichiers des buckets `factures` et `fichiers` de Supabase vers `facturx-factures` et `facturx-fichiers` (avec leur type ; un objet déjà là et identique, par SHA-256, est compté `deja`, un objet différent arrête tout), puis la base **en une seule transaction** : `auth.users` vers `utilisateurs` et `comptes_auth` (empreintes bcrypt reprises telles quelles, converties en scrypt à la première connexion), puis les tables métier avec leurs identifiants. Un échec ne laisse **rien** dans la base cible ; on corrige et on relance la même commande (les fichiers déjà copiés sont reconnus). Il refuse, sans rien écrire, une cible qui a déjà des comptes ou des entreprises, une source dont les tables ne sont pas celles qu'il connaît, et des comptes intransférables : deux adresses identiques à la casse près, un compte sans adresse, supprimé, anonyme ou sans version de CGU. Il les cite par identifiant ; on règle le cas dans Supabase, puis on relance.
+- **`controler`** compare la source et la cible (spec § 13) : lignes de chaque table et chaque ligne champ par champ, chaque utilisateur avec son empreinte et sa confirmation, par entreprise le nombre de factures, la somme des TTC et le dernier numéro, la numérotation, et chaque objet des deux buckets par SHA-256 et type. **Code 1 au premier écart : la bascule s'arrête.** Un écart cite la table, la clé, le champ et les deux valeurs ; les adresses, noms, empreintes et contenus sont masqués. Une empreinte devenue scrypt (le compte de test s'est connecté) n'est pas un écart : elle est comptée dans `empreintesConverties`. À lancer juste après `transferer`, avant toute émission : une facture émise sur le nouveau serveur serait un écart.
+
+Les deux écrivent **une ligne JSON** : le rapport (`utilisateurs`, `nonConfirmes`, `sansMotDePasse` — identifiants des comptes sans mot de passe, qui passeront par « mot de passe oublié » —, `lignes`, `fichiers`, `declencheursSuspendus`, `sansCible` — ce que Supabase tenait sans place dans la cible : sessions, jetons, identités, journal d'audit, liens en cours), ou le bilan du contrôle (`nombreEcarts`, les 200 premiers `ecarts`). Ni URL, ni clé, ni adresse.
+
+Ce qu'il faut :
+
+- **La source** : la connexion **directe** de Supabase (*Project Settings → Database → Connection string → Direct connection*, port 5432, rôle `postgres`), pas le pooler ;
+- **la cible** : `postgres://facturx_proprietaire:<mot de passe>@<hote-db>:5432/facturx`, migrations appliquées (6.3, `migrer`) ;
+- **les clés S3 de Supabase Storage** : *Project Settings → Storage → S3 Connection* : l'adresse (`https://<ref>.supabase.co/storage/v1/s3`), la région du projet, et une clé d'accès créée pour l'occasion (à révoquer ensuite) ;
+- les buckets Scaleway : les variables `S3_*` du serveur (6.3), déjà posées dans son conteneur.
+
+Dans le terminal du conteneur `serveur` (Coolify, *Terminal*), les secrets saisis sans écho :
+
+```sh
+read -rs MIGRATION_SOURCE_URL      # postgresql://postgres:…@db.<ref>.supabase.co:5432/postgres
+read -rs MIGRATION_CIBLE_URL       # postgres://facturx_proprietaire:…@<hote-db>:5432/facturx
+read -r SOURCE_S3_CLE
+read -rs SOURCE_S3_SECRET
+export MIGRATION_SOURCE_URL MIGRATION_CIBLE_URL SOURCE_S3_CLE SOURCE_S3_SECRET
+export SOURCE_S3_ENDPOINT=https://<ref>.supabase.co/storage/v1/s3 SOURCE_S3_REGION=<région>
+node dist/migration-cli.js transferer
+node dist/migration-cli.js controler; echo "code $?"
+```
+
+`--source <url>` et `--cible <url>` existent aussi, mais une option se lit dans la liste des processus : préférer les variables. `SOURCE_S3_BUCKET_FACTURES` et `SOURCE_S3_BUCKET_FICHIERS` changent les noms des buckets de Supabase (`factures` et `fichiers` par défaut). Le bucket `polices` de Supabase n'est pas repris : les polices du Studio sont servies avec le site.
+
+Ce qu'on doit voir : `{"transfert":"fait",…}` avec `lignes` et `fichiers` aux chiffres attendus, puis `{"controle":"aucun écart","nombreEcarts":0,…}` et `code 0`. Tout autre résultat arrête la bascule.
+
+**Essayer en local** : `FACTURX_MIGRATION_TESTS=1 pnpm --filter facturx-serveur exec vitest run test/migration.test.ts`, la pile Supabase (`pnpm compte:start`) et la pile Compose allumées. La source y est une base jetable au schéma exact de Supabase, sur son Postgres, et les fichiers passent par son point S3.
+
 ## Annexe : la mesure locale de D74 (tâche 2, 6 novembre 2026)
 
 Les chiffres sont dans D74. Voici les sorties brutes auxquelles elle renvoie. La fonction de mesure de la tâche 2 chronométrait le même rendu que `supabase/mesure-rendu/fonction/index.ts`, qui la reprend (avec, en plus, le logo, `modules_ms` et les modules de `emettre`) ; elle était servie par `supabase functions serve` (CLI 3.0.0, edge runtime 1.77.9, Docker sur un Mac), avec les polices Geist en base64 dans le corps.
