@@ -4,7 +4,7 @@
 
 Le guide d'exploitation du compte (spec `docs/superpowers/specs/2026-11-03-comptes-et-suivi-design.md`) : mettre en service le projet Supabase, les e-mails et les sauvegardes, confirmer la mesure D74 sur le projet déployé, déployer chaque nouvelle version, restaurer une sauvegarde.
 
-Les services : **Supabase** (projet en `eu-central-1`, Francfort, plan Free : 1.2 et D75), **Brevo** (e-mails de l'authentification par SMTP, relances par API), **Scaleway Object Storage** (`fr-par`, les sauvegardes chiffrées), **GitHub Actions** (deux workflows : [`compte-deploy.yml`](../.github/workflows/compte-deploy.yml), à la main ; [`sauvegarde.yml`](../.github/workflows/sauvegarde.yml), chaque nuit), **Coolify** (le site, comme aujourd'hui).
+Les services : **Supabase** (projet en `eu-central-1`, Francfort, plan Free : 1.2 et D75), **Brevo** (e-mails de l'authentification par SMTP, relances par API), **Scaleway Object Storage** (`fr-par`, les sauvegardes chiffrées : reportées, D77), **GitHub Actions** (deux workflows : [`compte-deploy.yml`](../.github/workflows/compte-deploy.yml), à la main ; [`sauvegarde.yml`](../.github/workflows/sauvegarde.yml), chaque nuit une fois en service), **Coolify** (le site, comme aujourd'hui).
 
 Conventions de ce guide : `<ref>` est l'identifiant du projet Supabase (20 lettres minuscules, dans l'adresse du tableau de bord : `supabase.com/dashboard/project/<ref>`) ; le site est `https://facturx.ibird.dev` ; le domaine d'envoi des e-mails est `ibird.dev` (1.3). Les commandes se lancent depuis la racine du dépôt.
 
@@ -17,7 +17,7 @@ Conventions de ce guide : `<ref>` est l'identifiant du projet Supabase (20 lettr
 | Nom | Valeur en production | Sans lui |
 |---|---|---|
 | `FACTURX_ORIGINES` | `https://facturx.ibird.dev` : l'origine du site, sans barre finale (plusieurs, séparées par des virgules) | aucune origine admise : le navigateur bloque tout appel du Studio (CORS) |
-| `BREVO_API_KEY` | la clé de l'API Brevo (`xkeysib-…`) ; **jamais `simule`**, refusé sur un projet hébergé | `relancer` échoue (500) |
+| `BREVO_API_KEY` | la clé de l'API Brevo (`xkeysib-…`) ; **jamais `simule`**, refusé sur un projet hébergé | `relancer` échoue (500) ; une clé que Brevo refuse, ou son blocage des adresses IP, donne un refus 401 de Brevo à chaque relance (1.3, 9) |
 | `RELANCES_EXPEDITEUR` | `relances@ibird.dev`, sur le domaine authentifié chez Brevo | `relancer` échoue (500) |
 | `PURGE_SECRET` | 64 caractères aléatoires (`openssl rand -hex 32`), **la même valeur** que `purger_secret` dans le Vault | `purger` refuse tout (401) ; un secret de moins de 32 caractères, ou celui de `.env.example`, aussi |
 | `FACTURX_TESTS` | **absent** : il laisserait un en-tête fixer « aujourd'hui » (la fonction l'ignore déjà sur `*.supabase.co`) | — |
@@ -26,7 +26,7 @@ Conventions de ce guide : `<ref>` est l'identifiant du projet Supabase (20 lettr
 
 **Secrets du Vault** (la purge de nuit, migration `20261104000600_purge.sql`, section 1.8) : `purger_url` (`https://<ref>.supabase.co/functions/v1/purger`) et `purger_secret` (la valeur de `PURGE_SECRET`).
 
-**Authentification** (tableau de bord, section 1.4) : SMTP `smtp-relay.brevo.com:587` ; Site URL `https://facturx.ibird.dev/studio/` ; Redirect URLs `https://facturx.ibird.dev/studio/` et `https://facturx.ibird.dev/en/studio/` (le Studio y renvoie, `site-src/studio/compte/index.ts`) ; e-mail confirmé obligatoire.
+**Authentification** (tableau de bord, section 1.4) : SMTP `smtp-relay.brevo.com:587` ; Site URL `https://facturx.ibird.dev/studio/` ; Redirect URLs `https://facturx.ibird.dev/studio/` et `https://facturx.ibird.dev/en/studio/` (le Studio y renvoie, `site-src/studio/compte/index.ts`) ; e-mail confirmé obligatoire ; les modèles d'e-mails ne se règlent pas ici : ils viennent du dépôt (`supabase/templates/`) et du workflow (1.4, 5).
 
 **Secrets GitHub** (Settings → Secrets and variables → Actions) :
 
@@ -57,7 +57,7 @@ Chaque étape dit ce qu'on doit voir. Si ce n'est pas ce qu'on voit, s'arrêter 
 
 **Ce que le plan Free impose** (D75 ; supabase.com/pricing, lu le 8 novembre 2026) :
 
-- **Aucune sauvegarde chez Supabase.** La seule est l'archive chiffrée de chaque nuit chez Scaleway (1.12 et section 3) : la mettre en service avant d'ouvrir les comptes, et traiter un échec le jour même.
+- **Aucune sauvegarde chez Supabase, ni ailleurs pour l'instant.** La seule prévue est l'archive chiffrée de chaque nuit chez Scaleway (1.12 et section 3), prête mais reportée : les comptes sont ouverts sans elle depuis le 9 novembre 2026 (D77). Une fois en service, un échec se traite le jour même.
 - **La pause.** Un projet Free trop peu actif sur 7 jours est mis en pause, après un courriel d'avertissement au propriétaire. Le Studio ne joint plus alors le serveur, et la purge de nuit ne passe plus. *Resume project*, dans le tableau de bord, le rétablit tel quel, jusqu'à 90 jours après la pause. Ouvrir le tableau de bord, ou quelques requêtes par jour, suffit à l'éviter.
 - **Les quotas** : 500 Mo de base par projet ; pour toute l'organisation, 1 Go de fichiers et 5 Go de trafic sortant par mois. L'usage des autres projets de l'organisation compte aussi, et au-delà, après un courriel et un délai de grâce, Supabase restreint l'organisation entière (base en lecture seule, ou réponses 402). Les suivre dans *Organization → Usage*.
 - **Pas de contrôle des mots de passe divulgués** (HaveIBeenPwned) : il est réservé au plan Pro. L'avertissement *Leaked Password Protection Disabled* du *Security Advisor* est donc attendu.
@@ -76,7 +76,17 @@ Ce domaine est aussi celui du courrier de l'éditeur (`hello@ibird.dev`, reçu p
 4. Chez Hetzner, créer `compte@ibird.dev` et `relances@ibird.dev` comme redirections vers une boîte lue (`hello@ibird.dev`) : elles reçoivent le code si Brevo veut valider une adresse, et la réponse d'un destinataire dont le logiciel ignorerait le `Reply-To`.
 5. *Senders → Add a sender* : `relances@ibird.dev` (nom : `facturx` ; chaque relance le remplace par « *Nom de l'entreprise* via facturx ») et `compte@ibird.dev` (nom : `facturx`).
 6. *SMTP & API → SMTP* : noter le serveur (`smtp-relay.brevo.com`, port `587`) et l'identifiant SMTP, puis *Generate a new SMTP key* : c'est le mot de passe SMTP de l'étape 1.4.
-7. *SMTP & API → API Keys → Generate a new API key*, nommée `facturx-relances` : c'est `BREVO_API_KEY` (étape 1.5).
+7. *SMTP & API → API Keys → Generate a new API key*, nommée `facturx-relances` : c'est `BREVO_API_KEY` (étape 1.5). Une clé d'API commence par `xkeysib-` ; la clé SMTP de l'étape 6 (`xsmtpsib-…`) ne vaut pas pour l'API, qui la refuse (401).
+8. Vérifier, dans les réglages des e-mails transactionnels de Brevo, que **le suivi des clics et des ouvertures est désactivé**. Avec lui, Brevo réécrit chaque lien d'un e-mail pour le compter : le lien de confirmation passerait par un serveur de Brevo, et le service de suivi qui l'ouvre (une messagerie, un antivirus) peut consommer ce lien à usage unique avant vous, si bien que la confirmation échoue. Il ajouterait aussi un pixel d'ouverture à des e-mails qui n'en portent aucun (D76). L'étape 1.10 le vérifie : le lien du bouton doit commencer par l'adresse de Supabase.
+9. *Security → Authorised IPs* : **désactiver le blocage des adresses IP inconnues**. Les fonctions de Supabase n'ont pas d'adresse fixe : avec ce blocage, Brevo refuse chaque appel de `relancer` (401), quelle que soit la clé, et en ajouter une à la liste ne suffit pas, la suivante sera une autre. Le 9 novembre 2026, les e-mails du compte, envoyés par SMTP, passaient, et seules les relances échouaient : le Studio disait « Le service d'envoi a refusé l'e-mail », et le journal de la fonction (*Edge Functions → relancer → Logs*) `{"relancer":"refus de Brevo","statut":401}`.
+
+   Pour savoir, devant un 401, si c'est la clé ou l'adresse : tester la clé depuis sa machine. La commande la lit sans l'afficher et ne montre que le motif de Brevo (« unrecognised IP address » : le blocage est encore actif ; « Key not found » : la clé n'est pas la bonne) :
+
+   ```sh
+   read -rs K && curl -s -H "api-key: $K" https://api.brevo.com/v3/account | jq -r '.message // "clé valide"'; unset K
+   ```
+
+   La clé se colle à l'invite, **jamais dans la ligne de commande** : elle resterait dans l'historique du shell (`~/.zsh_history`). Si c'est arrivé, la tenir pour exposée : en générer une nouvelle, supprimer l'ancienne chez Brevo, reposer `BREVO_API_KEY` (1.5), puis effacer la ligne de l'historique, le terminal fautif fermé : `LC_ALL=C sed -i '' '/xkeysib-/d' ~/.zsh_history`.
 
 ### 1.3 bis Les enregistrements DNS
 
@@ -114,7 +124,7 @@ Dans le tableau de bord du projet. **Ne jamais lancer `supabase config push`** a
    - Username : l'identifiant SMTP de Brevo ; Password : la clé SMTP de Brevo (étape 1.3, 6)
 3. *Authentication → Sign In / Providers → Email* : **Confirm email** activé (`emettre`, `importer` et `relancer` refusent un compte non confirmé) ; **Secure email change** activé (`double_confirm_changes = true` en local).
 4. *Authentication → Rate Limits* : la limite d'envoi d'e-mails par heure, que Supabase règle bas par défaut, sous le plafond quotidien de Brevo (300 par jour : 12 par heure tiennent dans la journée).
-5. Facultatif : *Authentication → Emails → Templates*, les gabarits sont en anglais par défaut.
+5. Les modèles d'e-mails (confirmation, mot de passe oublié, changement d'adresse, lien de connexion, code de vérification) ne se règlent pas ici : ils viennent du dépôt, `supabase/templates/` (écrits par `pnpm emails:construire` à partir de `site-src/courriels/compte.ts`, en français et en anglais), et le workflow de déploiement les pose en production (1.7, étape « Modèles d'e-mails »). **Une modification faite dans *Authentication → Emails → Templates* est écrasée au déploiement suivant**, sans avertissement : pour changer un e-mail, changer le dépôt, puis déployer. Tant que le workflow ne les a pas posés, le tableau de bord montre les gabarits anglais de Supabase. Le modèle d'invitation, dont facturx ne se sert pas, reste celui de Supabase.
 6. *Authentication → Configuration → Audit Logs* : **Write audit logs to the database** peut rester activé. Le serveur d'authentification y écrit (`auth.audit_log_entries`) l'inscription, chaque connexion et la suppression de chaque utilisateur, avec son adresse e-mail et son identifiant ; `auth.admin.deleteUser` ne les efface pas, et la purge de nuit le fait (`purger`, étape 3), à condition que le rôle `postgres` ait le droit d'effacer dans cette table : la vérification est en 1.8. **S'il ne l'a pas**, désactiver ce réglage : sans lui, le journal d'audit ne va plus que dans les journaux de la plateforme (*Logs → Auth*), conservés un jour sur le plan Free (7 sur le plan Pro), ce que la politique de confidentialité (§ 5) dit déjà ; la passe de `purger` resterait sinon en échec (500) chaque nuit.
 
 Ce qu'on doit voir : à l'étape 1.10, l'e-mail de confirmation arrive, de `compte@ibird.dev`, et ses en-têtes disent `spf=pass`, `dkim=pass` et `dmarc=pass` (Gmail : *Afficher l'original*).
@@ -149,7 +159,7 @@ Ce qu'on doit voir : `supabase secrets list` donne les quatre noms (avec une emp
 
 ### 1.6 Les secrets du déploiement
 
-Les deux workflows ne se lancent que depuis la branche par défaut (`main`) : GitHub n'offre `workflow_dispatch` et ne planifie un workflow que s'il y est. Ils ne tournent pas dans une copie du dépôt (`if: github.repository == 'Geekles007/facturx'`), et le déploiement refuse en plus toute autre branche que `main` (`github.ref == 'refs/heads/main'`) : lancé depuis une autre, son job est sauté, sans rien déployer. Ses secrets ne sont donnés qu'aux étapes qui parlent au projet (lier, vérifier les secrets, migrer, déployer, déposer les polices, contrôler), jamais à l'installation des dépendances ni aux constructions.
+Les deux workflows ne se lancent que depuis la branche par défaut (`main`) : GitHub n'offre `workflow_dispatch` et ne planifie un workflow que s'il y est. Ils ne tournent pas dans une copie du dépôt (`if: github.repository == 'Geekles007/facturx'`), et le déploiement refuse en plus toute autre branche que `main` (`github.ref == 'refs/heads/main'`) : lancé depuis une autre, son job est sauté, sans rien déployer. Ses secrets ne sont donnés qu'aux étapes qui parlent au projet (lier, vérifier les secrets, migrer, déployer, déposer les polices, poser les modèles d'e-mails, contrôler), jamais à l'installation des dépendances ni aux constructions.
 
 ```sh
 gh secret set SUPABASE_ACCESS_TOKEN     # le jeton de 1.2 ; gh le demande sans l'afficher
@@ -169,6 +179,7 @@ Ce qu'on doit voir, étape par étape :
 - **Migrations** : les huit migrations `20261104000100` à `20261104000900` appliquées (il n'y a pas de `000500`) ;
 - **Edge Functions** : `Fonctions : emettre importer relancer supprimer-compte purger`, puis le déploiement de chacune ;
 - **Polices du Studio** : `Polices TTF déposées dans le bucket « polices » : 14.` ;
+- **Modèles d'e-mails** : `PATCH config/auth : <code>` et `GET config/auth : <code>` (un code 2xx), puis `modèles identiques`. Rien d'autre n'est affiché, et c'est voulu : la réponse de l'API de gestion est la configuration d'authentification entière, mot de passe SMTP compris, et le journal est public. Un échec dit le code reçu, ou les noms (jamais les valeurs) des clés que la relecture trouve différentes ; le contenu se lit alors dans le tableau de bord, sans y rien modifier ;
 - **Les fonctions répondent** : `emettre : 401 {"code":"SESSION"}` et `purger : 401 {"code":"SESSION"}`.
 
 Le premier `db push` est la première application des migrations sur une base vide hors de la CI : en local, `supabase db reset` n'a pas pu être lancé pendant le développement ; c'est le job `compte` de `ci.yml` qui les applique à chaque fois depuis zéro (`supabase start`). Une erreur ici est à rapporter telle quelle.
@@ -227,9 +238,13 @@ Ce qu'on doit voir : sur `https://facturx.ibird.dev/studio/`, « Se connecter »
 Avec un **compte d'essai** (une adresse que vous lisez, par exemple un alias `+essai`), pas votre compte réel : une facture émise ne se supprime pas, et ces essais en émettent. Le même compte sert à la confirmation de D74 (1.11) ; on le supprime ensuite.
 
 1. **Inscription réelle** : *Créer un compte gratuit*, CGU acceptées. L'e-mail de confirmation arrive (en-têtes `spf=pass`, `dkim=pass`, `dmarc=pass`) ; le lien ramène sur `/studio/`, connecté.
-2. **Émission** : renseigner l'entreprise (avec un SIREN : `relancer` l'exige), puis une facture dont l'acheteur a pour adresse de contact la vôtre, **datée d'il y a quelques jours (de cette année) et échue d'hier** (pour pouvoir la relancer tout de suite). *Émettre* : la facture prend son numéro, son PDF s'ouvre.
-3. **Relance** : sur cette facture, *Relancer*, destinataire votre adresse, *Envoyer*. L'e-mail arrive de « *Nom de l'entreprise* via facturx » `<relances@ibird.dev>`, avec le PDF joint, et y répondre écrit à l'adresse du compte (`Reply-To`). Le Studio dit « envoyée ».
-4. Les contrôles du déploiement déjà vus : migrations appliquées depuis la base vide (1.7) ; `deno.lock` en version 5 accepté au déploiement (l'étape *Edge Functions* a réussi ; sinon, voir la section 5) ; `postgres` lit `storage.objects` et la tâche `purger-chaque-nuit` est là (1.8).
+2. **Les e-mails du compte** (D76), sur cet e-mail de confirmation, reçu en français :
+   - son objet est « Confirmez votre adresse e-mail » et son bouton « Confirmer mon adresse » ; l'ouvrir dans Gmail **sur le web et sur mobile, en mode clair puis en mode sombre** : le texte reste lisible, le bouton visible, rien n'est à charger ;
+   - le lien du bouton, copié sans être suivi (clic droit → *Copier l'adresse du lien*), **commence par `https://<ref>.supabase.co/auth/v1/verify`** : Brevo ne l'a pas réécrit pour compter les clics (1.3, 8). Une adresse de Brevo à la place : le suivi est encore actif, le désactiver avant d'aller plus loin ;
+   - une seconde inscription, **depuis `/en/studio/`** (un autre alias, par exemple `+essai-en`), reçoit l'e-mail en anglais : objet « Confirm your email address », bouton « Confirm my address ». Cliquer ce bouton : le lien confirme le compte (ce qui prouve le lien de l'e-mail anglais), qui peut alors se connecter ; le supprimer ensuite comme le premier (1.11, 8).
+3. **Émission** : renseigner l'entreprise (avec un SIREN : `relancer` l'exige), puis une facture dont l'acheteur a pour adresse de contact la vôtre, **datée d'il y a quelques jours (de cette année) et échue d'hier** (pour pouvoir la relancer tout de suite). *Émettre* : la facture prend son numéro, son PDF s'ouvre.
+4. **Relance** : sur cette facture, *Relancer*, destinataire votre adresse, *Envoyer*. L'e-mail arrive de « *Nom de l'entreprise* via facturx » `<relances@ibird.dev>`, avec le PDF joint, et y répondre écrit à l'adresse du compte (`Reply-To`). Le Studio dit « envoyée ». Dans l'e-mail, dans l'ordre : le nom de l'entreprise en tête, l'encadré (numéro, reste dû et échéance de la facture), le texte relu, « *numéro*.pdf est joint à cet e-mail. », puis, hors de la carte, « Envoyé par *Entreprise* avec facturx. Pour lui écrire, répondez à cet e-mail. » Si le Studio dit « Le service d'envoi a refusé l'e-mail » : 1.3, 9.
+5. Les contrôles du déploiement déjà vus : migrations appliquées depuis la base vide (1.7) ; `deno.lock` en version 5 accepté au déploiement (l'étape *Edge Functions* a réussi ; sinon, voir la section 5) ; `postgres` lit `storage.objects` et la tâche `purger-chaque-nuit` est là (1.8).
 
 ### 1.11 Confirmer D74 sur le projet déployé
 
@@ -322,9 +337,13 @@ Un essai natif sur la machine de développement (Deno 2.9, hors du runtime des f
 
 Le plan Free n'a pas de sauvegarde chez Supabase : la seule est une archive chiffrée, chaque nuit, chez un autre hébergeur européen (spec § 11, D75). Ce que fait `scripts/sauvegarde.sh` est à la section 3.
 
+**Reportée (D77).** Le 9 novembre 2026, les comptes ont été ouverts sans sauvegarde, pour n'ajouter au projet ni prestataire ni coût. Tout ce qui suit est prêt, et se reprend tel quel le jour où le projet l'exige ; `sauvegarde.yml` ne fait rien tant que la variable `SAUVEGARDE_ACTIVE` n'est pas posée. La paire de clés age (étape 2) est déjà créée sur la machine de l'éditeur. **Reprendre la sauvegarde, c'est aussi reprendre les textes** : Scaleway redevient un sous-traitant ultérieur, ce qui demande un nouveau numéro de version de l'accord de sous-traitance et des CGU (`CGU_VERSION`, `site-src/studio/compte/index.ts`), annoncé par e-mail à chaque compte au moins 30 jours avant le premier dépôt (accord de sous-traitance, article 7 ; D78) ; la politique de confidentialité retrouve Scaleway parmi les prestataires et la ligne « Sauvegardes » de son § 5 (12 semaines par copie, 4 mois au plus), et l'engagement de son § 7. Les textes d'avant D77 sont ceux du commit `830dfef`.
+
 1. **Scaleway** : dans un projet dédié (par exemple `facturx-sauvegardes`), *Object Storage → Create bucket* : région **Paris** (`fr-par`), visibilité **privée**, un nom unique, par exemple `facturx-sauvegardes-<suffixe>`. Puis *IAM → Applications* : une application `facturx-sauvegarde`, une politique qui lui donne `ObjectStorageFullAccess` sur ce seul projet, et une clé d'API pour elle (*Generate API key*, projet Object Storage préféré : celui du bucket). La clé d'accès (`SCW…`) et la clé secrète vont dans les secrets GitHub et le gestionnaire de mots de passe : il faut aussi les avoir pour restaurer.
 
-   **Cette clé peut effacer les sauvegardes** : la rétention (section 3) les efface avec elle. Quiconque la vole (une fuite des secrets GitHub, un workflow modifié) peut donc vider le bucket. Pour s'en garder sans rien changer au script, activer à la création du bucket le **versionnement**, ou mieux le **verrouillage d'objets** (*Object Lock*, qui suppose le versionnement et ne s'active qu'à la création) : un effacement n'y pose qu'un marqueur, et la version effacée reste récupérable (en mode *compliance*, personne ne peut l'effacer avant la fin de sa durée de rétention, par exemple 12 semaines). Le prix : les versions effacées occupent de la place jusqu'à ce qu'une règle de cycle de vie les expire ; vérifier dans la documentation de Scaleway la règle qui expire les versions non courantes, et la poser à 30 jours au plus (la politique de confidentialité, § 5, promet 4 mois au plus pour une copie : 12 semaines, plus ce délai), sans quoi la facture de stockage grossit chaque jour.
+   **Cette clé peut effacer les sauvegardes** : la rétention (section 3) les efface avec elle. Quiconque la vole (une fuite des secrets GitHub, un workflow modifié) peut donc vider le bucket. Pour s'en garder sans rien changer au script, activer à la création du bucket le **versionnement**, ou mieux le **verrouillage d'objets** (*Object Lock*, qui suppose le versionnement ; il s'active à la création comme sur un bucket existant, mais ne se désactive plus) : un effacement n'y pose qu'un marqueur, et la version effacée reste récupérable (en mode *compliance*, personne ne peut l'effacer avant la fin de sa durée de rétention). Le prix : les versions effacées occupent de la place jusqu'à ce qu'une règle de cycle de vie les expire, sans quoi la facture de stockage grossit chaque jour.
+
+   Ce que la documentation de Scaleway admet (relue le 9 novembre 2026, *Object lock* et *Lifecycle rules*) : une rétention par défaut, posée seulement par l'API S3 (`aws s3api put-object-lock-configuration`, `"DefaultRetention": {"Mode": "COMPLIANCE", "Days": 84}`), et dans le cycle de vie `NoncurrentVersionExpiration` (`"NoncurrentDays": 30`), `"Expiration": {"ExpiredObjectDeleteMarker": true}` et `AbortIncompleteMultipartUpload` (`"DaysAfterInitiation": 1`), qu'on pose par `aws s3api put-bucket-lifecycle-configuration`. Une archive vit alors 115 jours au plus : la rétention l'efface au 85e jour, sa version expire 30 jours après ; la politique de confidentialité d'avant D77 promettait 4 mois au plus. **À vérifier avant le premier dépôt** : qu'un dépôt passe dans un bucket verrouillé avec le réglage du client S3 de `sauvegarde.sh` (`request_checksum_calculation = when_required`). AWS exige un `Content-MD5` ou une somme de contrôle pour un objet déposé sous rétention, et la documentation de Scaleway n'en dit rien : déposer, lire puis effacer un petit fichier d'essai avec ce réglage (sa version reste verrouillée 84 jours, quelques octets).
 2. **La paire de clés age**, sur votre machine :
 
    ```sh
@@ -359,8 +378,9 @@ Le plan Free n'a pas de sauvegarde chez Supabase : la seule est une archive chif
 Les pages du site ne parlent du compte que sur une image construite avec `FACTURX_SUPABASE_URL` et `FACTURX_SUPABASE_KEY` (jusqu'à la bascule ; après elle, `FACTURX_COMPTE=1`, section 6.5) (Ruling 66, `site/README.md`, « Pages avec ou sans compte ») : un déploiement de `main` sans elles publie un site sans compte, sans « avec ou sans compte », sans bouton de création, sans CGU ni accord de sous-traitance, quelle que soit la date d'ouverture. À l'inverse, dès que les deux variables sont posées (1.9), l'accueil propose le compte et les CGU sont publiées : les pages légales (ci-dessous) doivent donc être à jour avant 1.9, et non seulement avant d'annoncer l'ouverture.
 
 - D74 confirmée, ou la décision qui la remplace prise et faite (1.11).
-- La restauration d'essai réussie (1.12, 7).
-- Les pages légales à jour : `site/cgu/`, `site/confidentialite/`, `site/sous-traitance/` et leurs versions `site/en/…`. Elles nomment l'éditeur (Ibird, particulier, sans SIREN), l'hébergeur du site (Hetzner), la région de Supabase (Francfort), la sauvegarde (Scaleway, chaque nuit) et les durées de conservation, pour la version `2026-11`, en vigueur depuis le 8 novembre 2026. À reprendre si l'un de ces points change : une entreprise créée (raison sociale, adresse, SIREN), un autre hébergeur ou une autre région, d'autres durées, le passage au plan Pro (1.2).
+- La restauration d'essai réussie (1.12, 7) : reportée avec la sauvegarde (D77).
+- Les pages légales à jour : `site/cgu/`, `site/confidentialite/`, `site/sous-traitance/` et leurs versions `site/en/…`. Elles nomment l'éditeur (Ibird, particulier, sans SIREN), l'hébergeur du site (Hetzner), la région de Supabase (Francfort), l'absence de sauvegarde (D77), les transferts de Supabase hors de l'UE et les engagements de l'article 28 (D78), et les durées de conservation, pour la version `2026-11`, en vigueur depuis le 8 novembre 2026. À reprendre si l'un de ces points change : une entreprise créée (raison sociale, adresse, SIREN), un autre hébergeur ou une autre région, d'autres durées, le passage au plan Pro (1.2), la mise en service de la sauvegarde (1.12). Un nouveau sous-traitant ultérieur s'annonce par e-mail à chaque compte au moins 30 jours avant de prendre effet (accord de sous-traitance, article 7).
+- Le registre des traitements à jour avec ces textes : [`docs/registre.md`](registre.md). Ses points à vérifier (section 4) : une copie datée de l'accord de traitement des données de Supabase, l'abonnement à ses annonces de sous-traitants, l'accord de Brevo.
 - **Une relecture de ces textes par un juriste.**
 - Le compte d'essai supprimé (1.11, 8).
 
@@ -373,20 +393,22 @@ pnpm build && pnpm site:build && pnpm compte:preparer
 supabase db push --remote
 supabase functions deploy emettre importer relancer supprimer-compte purger
 pnpm compte:polices
+pnpm emails:deployer
 ```
 
 - `pnpm build` construit le SDK, `pnpm site:build` les polices du Studio (`site/studio/polices/`), `pnpm compte:preparer` copie le SDK et les modules partagés dans `supabase/functions/_vendor/`.
 - **`supabase db push --remote`** : avec le CLI 3, `db push` sans `--remote` vise la base **locale**. Le workflow ajoute `--yes`, qui confirme sans question une modification du projet hébergé.
 - Les fonctions déployées sont celles que `config.toml` déclare (`[functions.<nom>]`, avec `verify_jwt = false` et l'import map) : une nouvelle fonction y a son entrée, sans quoi le workflow ne la déploie pas.
 - `pnpm compte:polices` lit `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` ; il remplace les polices du bucket `polices`.
+- `pnpm emails:deployer` lit `SUPABASE_ACCESS_TOKEN` et `SUPABASE_PROJECT_REF` ; il envoie par l'API de gestion de Supabase les objets et les modèles d'e-mails de `supabase/templates/` (les seules clés `mailer_*`), puis les relit et les compare à ce qu'il a envoyé. Ces fichiers sont versionnés : après un changement de `site-src/courriels/compte.ts`, `pnpm emails:construire` les régénère (un test du site vérifie qu'ils sont à jour). Ce n'est pas `supabase config push`, que 1.4 interdit.
 
-À la main, depuis un poste lié au projet (1.2), la même suite : `supabase functions deploy` vise le projet lié ; `pnpm compte:polices` demande `SUPABASE_URL=https://<ref>.supabase.co` et la clé de service dans l'environnement (`read -rs SUPABASE_SERVICE_ROLE_KEY && export SUPABASE_SERVICE_ROLE_KEY`).
+À la main, depuis un poste lié au projet (1.2), la même suite : `supabase functions deploy` vise le projet lié ; `pnpm compte:polices` demande `SUPABASE_URL=https://<ref>.supabase.co` et la clé de service dans l'environnement (`read -rs SUPABASE_SERVICE_ROLE_KEY && export SUPABASE_SERVICE_ROLE_KEY`) ; `pnpm emails:deployer` demande `SUPABASE_PROJECT_REF=<ref>` et le jeton d'accès (`read -rs SUPABASE_ACCESS_TOKEN && export SUPABASE_ACCESS_TOKEN`).
 
 Le site se redéploie par Coolify, comme avant. Une version qui change le Studio et le serveur à la fois : le serveur d'abord, puis le site.
 
 ## 3. Les sauvegardes
 
-`sauvegarde.yml` lance `scripts/sauvegarde.sh` chaque nuit à 2 h 23 UTC (`23 2 * * *`), et à la main.
+`sauvegarde.yml` lance `scripts/sauvegarde.sh` chaque nuit à 2 h 23 UTC (`23 2 * * *`), et à la main, une fois mis en service (1.12, reportée : D77).
 
 1. **La base** : `pg_dump --data-only` du schéma `public` entier et, dans `auth`, des seules tables `users` et `identities` (les comptes et leurs mots de passe hachés). Le schéma se reconstruit par les migrations, les sessions se rouvrent, et les secrets du Vault ne se déchiffrent que dans leur projet. Le `pg_dump` est celui de la version majeure du serveur (`PG_MAJEURE`), pris au dépôt apt de PostgreSQL.
 2. **Les buckets privés** `factures` et `fichiers`, par l'API S3 de Supabase Storage ; tout objet listé doit être arrivé. Le bucket public `polices` se redépose par `pnpm compte:polices`.

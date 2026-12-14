@@ -317,7 +317,14 @@ export interface Serveur {
   importer(corps: Blob | string, o?: OptionsAppel): Promise<{ id: string; numero: string }>;
   /** `POST /relancer` : `incertain` quand l'envoi n'a pas pu être confirmé. */
   relancer(
-    corps: { factureId: string; destinataire: string; objet: string; corps: string },
+    corps: {
+      factureId: string;
+      destinataire: string;
+      objet: string;
+      corps: string;
+      /** La langue du texte : celle des libellés que le serveur ajoute (encadré, mention, pied). */
+      langue?: 'fr' | 'en';
+    },
     o?: OptionsAppel,
   ): Promise<{ id: string; niveau: number; incertain?: boolean }>;
 

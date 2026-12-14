@@ -404,6 +404,7 @@ describe('envoyerRelance (faux client)', () => {
     destinataire: ' compta@client.fr ',
     objet: 'Rappel : facture F-1',
     corps: 'Bonjour,\n\nLa facture F-1…',
+    langue: 'fr' as const,
   };
 
   beforeEach(() => {
@@ -423,6 +424,15 @@ describe('envoyerRelance (faux client)', () => {
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledWith(
       { ...ENVOI, destinataire: 'compta@client.fr' },
+      { delaiMs: DELAI_RELANCE_MS },
+    );
+  });
+
+  test('la langue du texte part avec la demande : le serveur habille l’e-mail dans cette langue', async () => {
+    invoke.mockResolvedValueOnce({ id: 'r-1', niveau: 1 });
+    await envoyerRelance({ ...ENVOI, langue: 'en' });
+    expect(invoke).toHaveBeenCalledWith(
+      { ...ENVOI, destinataire: 'compta@client.fr', langue: 'en' },
       { delaiMs: DELAI_RELANCE_MS },
     );
   });
@@ -619,6 +629,7 @@ describe.skipIf(sansServeur)('la relance contre le serveur (simulateur d’envoi
       destinataire,
       objet: 'Rappel : facture impayée',
       corps: 'Bonjour,\n\nLa facture reste impayée.\n\nCordialement',
+      langue: 'fr',
     });
 
   test('`peutEnvoyer` et `relancer` s’accordent : le bouton ne s’active pas sur une adresse refusée', async () => {
