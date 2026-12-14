@@ -117,7 +117,7 @@ async function compteConnecte(email: string, ip: string, motDePasse = 'motdepass
   expect((await inscrire(email, ip, motDePasse)).status).toBe(200);
   const [c] = await courriels(email);
   const jeton = lien(c?.texte ?? '').param('jeton');
-  const conf = await appeler(`/serveur/auth/verify-email?token=${jeton}`, { methode: 'GET', ip });
+  const conf = await appeler('/serveur/auth/verifier', { ip, corps: { jeton, langue: 'fr' } });
   expect(conf.status).toBe(200);
   const rep = await connecter(email, motDePasse, ip);
   expect(rep.status).toBe(200);
@@ -197,9 +197,9 @@ describe('inscription', () => {
     expect(url.param('action')).toBe('confirmer');
     expect(c?.html).toContain(url.param('jeton'));
 
-    const conf = await appeler(`/serveur/auth/verify-email?token=${url.param('jeton')}`, {
-      methode: 'GET',
+    const conf = await appeler('/serveur/auth/verifier', {
       ip,
+      corps: { jeton: url.param('jeton'), langue: 'fr' },
     });
     expect(conf.status).toBe(200);
     expect((await utilisateur(email))?.email_verifie).toBe(true);
@@ -243,6 +243,27 @@ describe('inscription', () => {
     });
     expect(moi.status).toBe(200);
     expect(await moi.json()).toEqual({ userId: u?.id, email, confirme: true });
+  });
+
+  it('POST /verifier : un jeton invalide ou absent est refusé, sans jeton dans l\u2019adresse', async () => {
+    const ip = nouvelleIp();
+    const mauvais = await appeler('/serveur/auth/verifier', {
+      ip,
+      corps: { jeton: 'pas-un-jeton' },
+    });
+    expect(mauvais.status).toBeGreaterThanOrEqual(400);
+    expect(mauvais.status).toBeLessThan(500);
+    expect(await mauvais.json()).toMatchObject({ code: expect.any(String) });
+    const absent = await appeler('/serveur/auth/verifier', { ip, corps: {} });
+    expect(absent.status).toBe(400);
+    expect(await absent.json()).toMatchObject({ code: 'CORPS' });
+    // Sans en-tête Origin, la route est refusée comme toute requête POST.
+    const sansOrigine = await app.request('/serveur/auth/verifier', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+      body: JSON.stringify({ jeton: 'x' }),
+    });
+    expect(sansOrigine.status).toBe(403);
   });
 
   it('le courriel suit la langue de la demande : en anglais, lien vers /en/studio/', async () => {
@@ -382,10 +403,10 @@ describe('changement d’adresse', () => {
     expect((await utilisateur(ancienne))?.id).toBe(id);
 
     // 2. L'ancienne confirme : la nouvelle reçoit son lien ; rien n'a changé.
-    const conf1 = await appeler(`/serveur/auth/verify-email?token=${url1.param('jeton')}`, {
-      methode: 'GET',
+    const conf1 = await appeler('/serveur/auth/verifier', {
       ip,
       cookie,
+      corps: { jeton: url1.param('jeton'), langue: 'fr' },
     });
     expect(conf1.status).toBe(200);
     expect((await utilisateur(ancienne))?.id).toBe(id);
@@ -395,9 +416,9 @@ describe('changement d’adresse', () => {
     expect(url2.param('action')).toBe('confirmer-adresse');
 
     // 3. La nouvelle confirme : l'adresse change, en minuscules, toujours confirmée.
-    const conf2 = await appeler(`/serveur/auth/verify-email?token=${url2.param('jeton')}`, {
-      methode: 'GET',
+    const conf2 = await appeler('/serveur/auth/verifier', {
       ip,
+      corps: { jeton: url2.param('jeton'), langue: 'fr' },
     });
     expect(conf2.status).toBe(200);
     expect(await utilisateur(ancienne)).toBeUndefined();

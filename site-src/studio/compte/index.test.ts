@@ -184,6 +184,14 @@ describe('demarrer, au retour d’un lien reçu par courriel (jeton dans le frag
     expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
   });
 
+  it('trop de requêtes (429) n’est pas un lien périmé : le message de limite', async () => {
+    poserCookie(false);
+    poserAdresse('/studio/#action=confirmer&jeton=j&langue=fr');
+    serveur.confirmerAdresse.mockRejectedValue(refus(429, 'INCONNU'));
+    await demarrer();
+    expect(store.get().ui.toast).toMatchObject({ kind: 'error', text: t.compte.errors.rateLimit });
+  });
+
   it('un serveur injoignable n’est pas un lien périmé', async () => {
     poserCookie(false);
     poserAdresse('/studio/#action=confirmer&jeton=j&langue=fr');
@@ -388,6 +396,19 @@ describe('renvoyer la confirmation et réinitialiser', () => {
     await demarrer();
     await expect(reinitialiserAvecLien('1234567')).rejects.toThrow(t.compte.errors.tooShort);
     expect(serveur.reinitialiser).not.toHaveBeenCalled();
+  });
+
+  it('un 429 au nouveau mot de passe garde le jeton : on peut réessayer', async () => {
+    poserCookie(false);
+    poserAdresse('/studio/#action=reinitialiser&jeton=jeton-r');
+    await demarrer();
+    serveur.reinitialiser.mockRejectedValueOnce(refus(429, 'INCONNU'));
+    await expect(reinitialiserAvecLien('nouveau-secret')).rejects.toThrow(
+      t.compte.errors.rateLimit,
+    );
+    serveur.reinitialiser.mockResolvedValue(undefined);
+    await reinitialiserAvecLien('nouveau-secret');
+    expect(serveur.reinitialiser).toHaveBeenLastCalledWith('jeton-r', 'nouveau-secret');
   });
 
   it('un jeton refusé (périmé, déjà servi) dit de redemander un lien, et ne se rejoue pas', async () => {

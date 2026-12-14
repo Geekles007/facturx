@@ -13,7 +13,13 @@
 
 import { render } from 'preact';
 import { App } from './app.js';
-import { compteActif, creationDemandee, retourDeLien, sessionProbable } from './compte/session.js';
+import {
+  compteActif,
+  creationDemandee,
+  effacerRetourDeLien,
+  retourDeLien,
+  sessionProbable,
+} from './compte/session.js';
 import { t } from './i18n.js';
 import {
   defaultAppearance,
@@ -32,12 +38,13 @@ async function boot(): Promise<void> {
   if (!root) return;
   // Lu (et retiré de l'adresse) avant tout : le lien « Créer un compte gratuit » de l'accueil.
   const creation = creationDemandee();
-  // Qui n'a pas de session ne télécharge ni `supabase-js` ni le code du compte. Le retour d'un lien
-  // de confirmation arrive sans session, avec un code (ou une erreur) dans l'adresse : il charge le
-  // compte, qui échange le code ou explique l'échec. Si le fragment ne se charge pas (hors ligne),
-  // le Studio démarre en mode local.
+  // Qui n'a pas de session ne télécharge pas le code du compte. Le retour d'un lien de courriel
+  // arrive sans session, avec `#action=…&jeton=…` dans le fragment de l'adresse : il charge le
+  // compte, qui traite le lien puis retire le fragment. Si le fragment de code ne se charge pas
+  // (hors ligne), le Studio démarre en mode local et le fragment est retiré d'ici : le jeton ne
+  // reste pas dans la barre d'adresse.
   if (compteActif() && (sessionProbable() || retourDeLien() !== undefined)) {
-    await import('./compte/index.js').then((m) => m.demarrer()).catch(() => undefined);
+    await import('./compte/index.js').then((m) => m.demarrer()).catch(() => effacerRetourDeLien());
   }
   if (store.get().ui.compte?.suppressionDemandeeLe) {
     await ecranDeSuppression(root);

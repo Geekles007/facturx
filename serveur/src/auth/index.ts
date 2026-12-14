@@ -9,12 +9,12 @@
  * Les liens des courriels mènent au Studio, qui appelle ensuite l'API de Better Auth :
  *   `{FACTURX_ORIGINE}/studio/#action=…&jeton=…&langue=…` (ou `/en/studio/` en anglais ; le jeton est
  * dans le fragment, hors des journaux du site), où `action` vaut
- *   - `confirmer` : confirmer l'adresse d'inscription, `GET /serveur/auth/verify-email?token=jeton` ;
+ *   - `confirmer` : confirmer l'adresse d'inscription, `POST /serveur/auth/verifier { jeton }` ;
  *   - `reinitialiser` : choisir un nouveau mot de passe,
  *     `POST /serveur/auth/reset-password { token: jeton, newPassword }` ;
- *   - `changer-adresse` : l'ancienne adresse confirme le changement, `GET …/verify-email?token=jeton`,
+ *   - `changer-adresse` : l'ancienne adresse confirme le changement, `POST …/verifier { jeton, langue }`,
  *     qui envoie le second lien à la nouvelle adresse ;
- *   - `confirmer-adresse` : la nouvelle adresse se confirme, `GET …/verify-email?token=jeton` ;
+ *   - `confirmer-adresse` : la nouvelle adresse se confirme, `POST …/verifier { jeton, langue }` ;
  *     l'adresse change alors, pas avant.
  * La langue d'un courriel est le paramètre `langue` (`fr` ou `en`) de la demande qui l'envoie :
  * `POST /serveur/auth/sign-up/email?langue=en`, et de même pour `verify-email` au premier temps du

@@ -193,6 +193,17 @@ describe('serveurHttp : requêtes', () => {
     });
   });
 
+  it('la vérification d’un lien poste le jeton : il ne figure jamais dans l’adresse', async () => {
+    const { f, requetes } = simuler(reponseJson({ status: true }));
+    await serveurHttp('/serveur', { fetch: f }).confirmerAdresse('jeton.secret', 'en');
+    expect(requetes[0]?.url).toBe('/serveur/auth/verifier');
+    expect(requetes[0]?.init.method).toBe('POST');
+    expect(JSON.parse(String(requetes[0]?.init.body))).toEqual({
+      jeton: 'jeton.secret',
+      langue: 'en',
+    });
+  });
+
   it('fichiers : octets bruts, chemin encodé segment par segment, `..` refusé avant l’envoi', async () => {
     const { f, requetes } = simuler(
       reponseJson({ chemin: 'a b/logo.png', taille: 3, modifie_le: 'x' }),

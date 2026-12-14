@@ -6,7 +6,6 @@
  * Chargé par `import()` avec le reste du compte.
  */
 
-import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { toast } from '../store.js';
@@ -19,14 +18,7 @@ import { changerMotDePasse } from './index.js';
  * ne part en dessous. Les erreurs sont dites sous le
  * formulaire ; une fois changé, le message le dit, les champs se vident, et `apres` est appelé.
  */
-export function FormulaireMotDePasse({
-  apres,
-  autres,
-}: {
-  apres?: () => void;
-  /** D'autres boutons, avant celui qui envoie (« Plus tard » dans le dialogue). */
-  autres?: ComponentChildren;
-}) {
+export function FormulaireMotDePasse({ apres }: { apres?: () => void }) {
   const phrases = t.compte.motDePasse;
   const [actuel, setActuel] = useState('');
   const [nouveau, setNouveau] = useState('');
@@ -115,7 +107,6 @@ export function FormulaireMotDePasse({
         </p>
       )}
       <div class="row-actions">
-        {autres}
         <Button type="submit" variant="primary" disabled={occupe}>
           {phrases.changer}
         </Button>

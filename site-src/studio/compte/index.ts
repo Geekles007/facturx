@@ -100,7 +100,9 @@ let jetonDeReinitialisation: string | undefined;
 function direLienEnEchec(e: unknown): void {
   const phrases = t.compte;
   if (estReseau(e)) toast(phrases.errors.network, 'error', DUREE_MESSAGE_LIEN_MS);
-  else if (e instanceof ErreurServeur && e.status >= 400 && e.status < 500) {
+  else if (e instanceof ErreurServeur && e.status === 429) {
+    toast(phrases.errors.rateLimit, 'error', DUREE_MESSAGE_LIEN_MS);
+  } else if (e instanceof ErreurServeur && e.status >= 400 && e.status < 500) {
     toast(phrases.link.expired, 'error', DUREE_MESSAGE_LIEN_MS);
   } else toast(phrases.errors.other, 'error', DUREE_MESSAGE_LIEN_MS);
 }
@@ -310,7 +312,8 @@ export async function reinitialiserAvecLien(motDePasse: string): Promise<void> {
   try {
     await serveur().reinitialiser(jeton, motDePasse);
   } catch (e) {
-    if (e instanceof ErreurServeur && e.status >= 400 && e.status < 500) {
+    // Un 429 n'invalide pas le jeton : on peut réessayer.
+    if (e instanceof ErreurServeur && e.status >= 400 && e.status < 500 && e.status !== 429) {
       jetonDeReinitialisation = undefined;
     }
     throw erreur(e);

@@ -142,6 +142,28 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
     await next();
   });
 
+  // Les liens des courriels portent leur jeton dans le fragment du Studio : il ne doit pas non plus
+  // figurer dans l'adresse d'une requête (journaux d'accès du site). Le Studio le poste ici ; la
+  // vérification est celle de Better Auth (`verify-email`), rejouée en interne, avec ses réponses,
+  // ses codes, le courriel du second temps d'un changement d'adresse et aucune connexion automatique.
+  app.post('/serveur/auth/verifier', async (c) => {
+    const corps = (await c.req.json().catch(() => undefined)) as
+      | { jeton?: unknown; langue?: unknown }
+      | undefined;
+    const jeton = corps?.jeton;
+    if (typeof jeton !== 'string' || jeton === '' || jeton.length > 4096) {
+      return c.json({ code: 'CORPS', message: 'Jeton manquant.' }, 400);
+    }
+    const url = new URL('/serveur/auth/verify-email', c.req.url);
+    url.searchParams.set('token', jeton);
+    if (corps?.langue === 'en' || corps?.langue === 'fr')
+      url.searchParams.set('langue', corps.langue);
+    const entetes = new Headers(c.req.raw.headers);
+    entetes.delete('content-type');
+    entetes.delete('content-length');
+    return deps.auth.handler(new Request(url, { method: 'GET', headers: entetes }));
+  });
+
   // Better Auth répond lui-même, à son format d'erreur (`{ code, message }`, ses codes).
   app.on(['GET', 'POST'], '/serveur/auth/*', (c) => deps.auth.handler(c.req.raw));
 

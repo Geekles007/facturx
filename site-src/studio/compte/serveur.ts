@@ -212,7 +212,7 @@ export interface Serveur {
   /** `POST /auth/sign-out`. */
   deconnecter(): Promise<void>;
   /**
-   * `GET /auth/verify-email?token=` : confirme l'adresse (lien `confirmer`), envoie le second lien d'un
+   * `POST /auth/verifier { jeton, langue }` (le jeton reste hors de l'adresse, donc des journaux d'accès) : confirme l'adresse (lien `confirmer`), envoie le second lien d'un
    * changement d'adresse (`changer-adresse`, d'où `langue`) ou fait changer l'adresse
    * (`confirmer-adresse`). Pas de connexion automatique.
    */
@@ -518,7 +518,7 @@ export function serveurHttp(base = '/serveur', options: { fetch?: typeof fetch }
       sans('POST', '/auth/sign-in/email', { corps: { email, password: motDePasse } }),
     deconnecter: () => sans('POST', '/auth/sign-out', { corps: {} }),
     confirmerAdresse: (jeton, langue) =>
-      sans('GET', '/auth/verify-email', { requete: { token: jeton, langue } }),
+      sans('POST', '/auth/verifier', { corps: langue ? { jeton, langue } : { jeton } }),
     renvoyerConfirmation: (email, langue) =>
       sans('POST', '/auth/send-verification-email', {
         requete: { langue },
