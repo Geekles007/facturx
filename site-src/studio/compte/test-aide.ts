@@ -283,6 +283,11 @@ export interface SiteDeTest {
   requete<T = Record<string, unknown>>(texte: string, valeurs?: unknown[]): Promise<T[]>;
   /** Le stockage du serveur de test (MinIO, sous un préfixe à lui), pour déposer et lister. */
   stockage: StockageDeTest;
+  /**
+   * Les courriels que `adresse` a reçus dans Mailpit, du plus ancien au plus récent, quand il y en a
+   * `nombre` au moins (attend 5 secondes, puis lève).
+   */
+  courriels(adresse: string, nombre?: number): Promise<CourrielRecu[]>;
   /** Ferme le serveur, les pools, détruit la base de test et efface le stockage. */
   arreter(): Promise<void>;
 }
@@ -300,6 +305,13 @@ export interface StockageDeTest {
   lister(bucket: 'factures' | 'fichiers', prefixe: string): AsyncIterable<{ chemin: string }>;
 }
 
+/** Un courriel lu dans Mailpit : son objet, son HTML et son texte brut. */
+export interface CourrielRecu {
+  objet: string;
+  html: string;
+  texte: string;
+}
+
 /** Ce que `serveur/test/aide.ts` donne, et que ce module emploie. */
 interface AideServeur {
   baseDeTest(): Promise<unknown>;
@@ -307,7 +319,7 @@ interface AideServeur {
   configDeTest: { facturxOrigine: string } & Record<string, unknown>;
   urlDe(sql: unknown): string;
   nouvelleIp(): string;
-  courriels(adresse: string, nombre?: number): Promise<{ objet: string; texte: string }[]>;
+  courriels(adresse: string, nombre?: number): Promise<CourrielRecu[]>;
   detruireBases(): Promise<void>;
   nettoyerStockages(): Promise<void>;
 }
@@ -413,6 +425,7 @@ export async function siteDeTest(): Promise<SiteDeTest> {
     requete: <T>(texte: string, valeurs: unknown[] = []) =>
       systeme(sql, (q) => q.unsafe(texte, valeurs) as Promise<T[]>),
     stockage,
+    courriels: (adresse, nombre) => aide.courriels(adresse, nombre),
     async arreter() {
       await new Promise<void>((fini) => http.close(() => fini()));
       await fermerAuth(auth);

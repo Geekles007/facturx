@@ -59,8 +59,21 @@ const serveur = (): Serveur => {
   return instance;
 };
 
-/** La langue des courriels que le serveur envoie : celle de la page. */
+/** La langue du Studio, que le compte garde pour ses courriels (D76). */
 const langue = (): 'fr' | 'en' => (t.lang === 'en' ? 'en' : 'fr');
+
+/**
+ * Inscrit dans le compte la langue du Studio quand elle diffère de la sienne (ou qu'il n'en a pas) :
+ * le serveur écrit les courriels du compte dans cette langue. Lancé sans être attendu et sans rien
+ * lever : l'échec n'est pas grave, le démarrage suivant recommence, et il ne doit ni le retarder ni
+ * le casser.
+ */
+function alignerLangue(langueDuCompte: 'fr' | 'en' | null | undefined): void {
+  if (langueDuCompte === langue()) return;
+  Promise.resolve()
+    .then(() => serveur().changerLangue(langue()))
+    .catch(() => {});
+}
 
 /** Ce que le démarrage a appris en route : la session existe-t-elle, a-t-il renoncé à attendre ? */
 interface Etat {
@@ -83,6 +96,8 @@ async function lire(etat: Etat): Promise<CompteUi | undefined> {
     return undefined;
   }
   etat.session = true;
+  // Ici et non dans `connecter` : la connexion recharge la page, ce qui couperait l'appel.
+  alignerLangue(compte.langue);
   return {
     email: compte.email,
     confirme: compte.confirme,
@@ -119,10 +134,7 @@ async function suivreLien(retour: RetourDeLien): Promise<void> {
     return;
   }
   try {
-    await serveur().confirmerAdresse(
-      retour.jeton,
-      retour.action === 'changer-adresse' ? retour.langue : undefined,
-    );
+    await serveur().confirmerAdresse(retour.jeton);
   } catch (e) {
     direLienEnEchec(e);
     return;
@@ -283,7 +295,7 @@ export async function connecter(email: string, motDePasse: string): Promise<void
 /** Renvoie le courriel de confirmation de l'adresse du compte (spec § 13, `NON_CONFIRME`). */
 export async function renvoyerConfirmation(email: string): Promise<void> {
   try {
-    await serveur().renvoyerConfirmation(email, langue());
+    await serveur().renvoyerConfirmation(email);
   } catch (e) {
     throw erreur(e);
   }
@@ -292,7 +304,7 @@ export async function renvoyerConfirmation(email: string): Promise<void> {
 /** Envoie le lien de réinitialisation ; la réponse est la même que l'adresse ait un compte ou non. */
 export async function reinitialiser(email: string): Promise<void> {
   try {
-    await serveur().demanderReinitialisation(email, langue());
+    await serveur().demanderReinitialisation(email);
   } catch (e) {
     throw erreur(e);
   }
@@ -334,7 +346,9 @@ export async function changerAdresse(email: string): Promise<void> {
     throw new Error(t.compte.motDePasse.memeAdresse);
   }
   try {
-    await serveur().demanderChangementAdresse(nouvelle, langue());
+    // La langue part avec l'adresse : les courriels du changement la lisent déjà.
+    await serveur().changerLangue(langue());
+    await serveur().demanderChangementAdresse(nouvelle);
   } catch (e) {
     throw erreur(e);
   }

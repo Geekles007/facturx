@@ -150,17 +150,14 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
   // vérification est celle de Better Auth (`verify-email`), rejouée en interne, avec ses réponses,
   // ses codes, le courriel du second temps d'un changement d'adresse et aucune connexion automatique.
   app.post('/serveur/auth/verifier', async (c) => {
-    const corps = (await c.req.json().catch(() => undefined)) as
-      | { jeton?: unknown; langue?: unknown }
-      | undefined;
+    // Un `langue` du corps (Studio d'avant D76) est ignoré : la langue est celle du compte.
+    const corps = (await c.req.json().catch(() => undefined)) as { jeton?: unknown } | undefined;
     const jeton = corps?.jeton;
     if (typeof jeton !== 'string' || jeton === '' || jeton.length > 4096) {
       return c.json({ code: 'CORPS', message: 'Jeton manquant.' }, 400);
     }
     const url = new URL('/serveur/auth/verify-email', c.req.url);
     url.searchParams.set('token', jeton);
-    if (corps?.langue === 'en' || corps?.langue === 'fr')
-      url.searchParams.set('langue', corps.langue);
     const entetes = new Headers(c.req.raw.headers);
     entetes.delete('content-type');
     entetes.delete('content-length');

@@ -462,7 +462,7 @@ describe('le formulaire de relance', () => {
     const renvoyer = arbre.find((v) => v.type === Button && v.props.children === phrases.renvoyer);
     gestionnaire(renvoyer, 'onClick')();
     await vi.waitFor(() => expect(faux.resend).toHaveBeenCalled());
-    expect(faux.resend).toHaveBeenCalledWith('moi@atelier.fr', 'fr');
+    expect(faux.resend).toHaveBeenCalledWith('moi@atelier.fr');
     await attendre();
     arbre = rendre(FormulaireRelance, props);
     expect(texte(arbre)).toContain(phrases.confirmationRenvoyee('moi@atelier.fr'));

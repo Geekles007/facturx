@@ -3,7 +3,7 @@
  * l'isolation de deux entreprises (le compte B n'écrit jamais chez A).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { arreter, demarrer } from '../harnais.ts';
+import { arreter, base, demarrer } from '../harnais.ts';
 import { deuxComptes, lire, lu, requete, requeteBrute } from './aide.ts';
 
 beforeAll(() => demarrer());
@@ -18,9 +18,17 @@ describe('compte', () => {
       userId: a.userId,
       email: a.email,
       confirme: true,
+      langue: null,
       entrepriseId: a.entrepriseId,
       suppressionDemandeeLe: null,
     });
+  });
+
+  it('rend la langue du compte, une fois posée (D76)', async () => {
+    const [a] = await deuxComptes();
+    await base((q) => q`update utilisateurs set langue = 'en' where id = ${a.userId}`);
+    const { corps } = await lu(await lire(a, '/serveur/compte'));
+    expect(corps.langue).toBe('en');
   });
 
   it('sans session : 401 SESSION, ici comme sur toute route de données', async () => {

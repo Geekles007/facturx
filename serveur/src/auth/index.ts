@@ -12,13 +12,15 @@
  *   - `confirmer` : confirmer l'adresse d'inscription, `POST /serveur/auth/verifier { jeton }` ;
  *   - `reinitialiser` : choisir un nouveau mot de passe,
  *     `POST /serveur/auth/reset-password { token: jeton, newPassword }` ;
- *   - `changer-adresse` : l'ancienne adresse confirme le changement, `POST …/verifier { jeton, langue }`,
+ *   - `changer-adresse` : l'ancienne adresse confirme le changement, `POST …/verifier { jeton }`,
  *     qui envoie le second lien à la nouvelle adresse ;
- *   - `confirmer-adresse` : la nouvelle adresse se confirme, `POST …/verifier { jeton, langue }` ;
+ *   - `confirmer-adresse` : la nouvelle adresse se confirme, `POST …/verifier { jeton }` ;
  *     l'adresse change alors, pas avant.
- * La langue d'un courriel est le paramètre `langue` (`fr` ou `en`) de la demande qui l'envoie :
- * `POST /serveur/auth/sign-up/email?langue=en`, et de même pour `verify-email` au premier temps du
- * changement d'adresse, dont la réponse envoie le second courriel.
+ * La langue d'un courriel est celle du compte (D76, `utilisateurs.langue`) : l'anglais quand elle vaut
+ * `en`, le français sinon, y compris pour un compte qui n'en a pas. Le Studio la donne à l'inscription
+ * (`langue` dans le corps de `sign-up/email`) et la change par `POST /serveur/auth/update-user
+ * { langue }` : à l'ouverture quand elle a changé, et avant un changement d'adresse. Une autre valeur
+ * que `fr` ou `en` est refusée (400 `LANGUE`).
  */
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
@@ -32,7 +34,7 @@ import { resumer } from '../app.js';
 import type { Config } from '../config.js';
 import { systeme } from '../db.js';
 import type { Envoyeur } from './courriels.js';
-import { composer, type Gabarit, langueDe } from './gabarits.js';
+import { composer, type Gabarit, langueDuCompte } from './gabarits.js';
 import { estBcrypt, hacher, verifier } from './mots-de-passe.js';
 
 export type { Envoyeur } from './courriels.js';
@@ -59,6 +61,9 @@ function estObjet(v: unknown): v is Record<string, unknown> {
 /** La version des CGU acceptée, `AAAA-MM`, comme le déclencheur d'inscription l'exige. */
 const VERSION_CGU = /^[0-9]{4}-[0-9]{2}$/;
 
+/** Les routes qui écrivent la langue du compte, et dont le crochet `before` vérifie la valeur. */
+const ECRIVENT_LA_LANGUE = new Set(['/sign-up/email', '/update-user']);
+
 /** Le lien du Studio pour `action`, dans la langue du courriel. */
 function lienStudio(config: Config, langue: 'fr' | 'en', action: string, jeton: string): string {
   const url = new URL(`${langue === 'en' ? '/en' : ''}/studio/`, config.facturxOrigine);
@@ -69,31 +74,45 @@ function lienStudio(config: Config, langue: 'fr' | 'en', action: string, jeton: 
 }
 
 /**
- * Le type de demande que porte un jeton de vérification (un JWT signé de Better Auth) :
- * `change-email-verification` pour le second temps du changement d'adresse. On lit la charge sans
- * vérifier la signature : Better Auth vient de signer ce jeton, et il ne sert qu'à choisir le gabarit.
+ * Ce que porte un jeton de vérification (un JWT signé de Better Auth) : le type de demande
+ * (`change-email-verification` pour le second temps du changement d'adresse) et l'adresse d'origine
+ * (`email`, l'ancienne adresse d'un changement). On lit la charge sans vérifier la signature : Better
+ * Auth vient de signer ce jeton, et il ne sert qu'à choisir et remplir le gabarit.
  */
-function typeDeDemande(jeton: string): string | undefined {
+function chargeDuJeton(jeton: string): { requestType?: string; email?: string } {
   try {
     const charge = JSON.parse(Buffer.from(jeton.split('.')[1] ?? '', 'base64url').toString('utf8'));
-    return typeof charge?.requestType === 'string' ? charge.requestType : undefined;
+    return {
+      ...(typeof charge?.requestType === 'string' ? { requestType: charge.requestType } : {}),
+      ...(typeof charge?.email === 'string' ? { email: charge.email } : {}),
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
+/** L'utilisateur tel que Better Auth le passe aux fonctions d'envoi, avec sa langue (`langue`). */
+interface Destinataire {
+  email: string;
+  langue?: unknown;
+}
+
 function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) {
+  /**
+   * Envoie `gabarit` à `a`, dans la langue du compte `user`. `email` et `nouvelleAdresse` sont les
+   * adresses que le courriel cite (celle du compte ; pour un changement, l'ancienne et la nouvelle).
+   */
   async function envoyerGabarit(
-    a: string,
+    user: Destinataire,
     gabarit: Gabarit,
     action: string,
     jeton: string,
-    requete: Request | undefined,
-    nouvelleAdresse?: string,
+    adresses: { a: string; email: string; nouvelleAdresse?: string },
   ): Promise<void> {
-    const langue = langueDe(requete);
+    const langue = langueDuCompte(user.langue);
     const lien = lienStudio(config, langue, action, jeton);
-    await envoyer({ a, ...composer(gabarit, langue, { lien, nouvelleAdresse }) });
+    const { a, email, nouvelleAdresse } = adresses;
+    await envoyer({ a, ...composer(gabarit, langue, { lien, email, nouvelleAdresse }) });
   }
 
   /**
@@ -151,6 +170,8 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
       additionalFields: {
         // Requise à l'inscription ; le crochet `before` en vérifie la forme et refuse de la changer.
         cgu_version: { type: 'string', required: true, input: true },
+        // `fr`, `en` ou rien (D76) ; le crochet `before` refuse toute autre valeur.
+        langue: { type: 'string', required: false, input: true },
       },
       // Better Auth envoie d'abord la demande à l'ancienne adresse (`changement-ancienne`) ; une fois
       // confirmée, le lien de la nouvelle (`changement-nouvelle`, par `sendVerificationEmail`) ;
@@ -159,15 +180,12 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
       // se présente pas.
       changeEmail: {
         enabled: true,
-        sendChangeEmailConfirmation: async ({ user, newEmail, token }, requete) => {
-          await envoyerGabarit(
-            user.email,
-            'changement-ancienne',
-            'changer-adresse',
-            token,
-            requete,
-            newEmail,
-          );
+        sendChangeEmailConfirmation: async ({ user, newEmail, token }) => {
+          await envoyerGabarit(user, 'changement-ancienne', 'changer-adresse', token, {
+            a: user.email,
+            email: user.email,
+            nouvelleAdresse: newEmail,
+          });
         },
       },
     },
@@ -230,24 +248,30 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
       autoSignIn: false,
       revokeSessionsOnPasswordReset: true,
       password: { hash: hacher, verify: verifier },
-      sendResetPassword: async ({ user, token }, requete) => {
-        await envoyerGabarit(user.email, 'reinitialisation', 'reinitialiser', token, requete);
+      sendResetPassword: async ({ user, token }) => {
+        await envoyerGabarit(user, 'reinitialisation', 'reinitialiser', token, {
+          a: user.email,
+          email: user.email,
+        });
       },
     },
     emailVerification: {
       sendOnSignUp: true,
       autoSignInAfterVerification: false,
-      sendVerificationEmail: async ({ user, token }, requete) => {
-        if (typeDeDemande(token) === 'change-email-verification') {
-          await envoyerGabarit(
-            user.email,
-            'changement-nouvelle',
-            'confirmer-adresse',
-            token,
-            requete,
-          );
+      sendVerificationEmail: async ({ user, token }) => {
+        const charge = chargeDuJeton(token);
+        if (charge.requestType === 'change-email-verification') {
+          // `user.email` est ici la nouvelle adresse ; l'ancienne est celle du jeton.
+          await envoyerGabarit(user, 'changement-nouvelle', 'confirmer-adresse', token, {
+            a: user.email,
+            email: charge.email ?? user.email,
+            nouvelleAdresse: user.email,
+          });
         } else {
-          await envoyerGabarit(user.email, 'confirmation', 'confirmer', token, requete);
+          await envoyerGabarit(user, 'confirmation', 'confirmer', token, {
+            a: user.email,
+            email: user.email,
+          });
         }
       },
     },
@@ -275,6 +299,16 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
             throw new APIError('BAD_REQUEST', {
               code: 'CGU_ABSENTES',
               message: 'L’acceptation des CGU (version AAAA-MM) est requise.',
+            });
+          }
+        }
+        // La langue du compte : `fr` ou `en`, ou absente à l'inscription (le compte n'en a pas).
+        if (ECRIVENT_LA_LANGUE.has(ctx.path) && ctx.body && 'langue' in ctx.body) {
+          const langue = (ctx.body as { langue?: unknown }).langue;
+          if (langue !== 'fr' && langue !== 'en') {
+            throw new APIError('BAD_REQUEST', {
+              code: 'LANGUE',
+              message: 'La langue du compte est fr ou en.',
             });
           }
         }
@@ -341,6 +375,8 @@ export interface Utilisateur {
   userId: string;
   email: string;
   confirme: boolean;
+  /** La langue du compte (D76) : `fr`, `en`, ou `null` s'il n'en a pas. */
+  langue: 'fr' | 'en' | null;
 }
 
 /**
@@ -363,6 +399,10 @@ export async function lireSession(
       userId: response.user.id,
       email: response.user.email,
       confirme: response.user.emailVerified,
+      langue:
+        response.user.langue === 'fr' || response.user.langue === 'en'
+          ? response.user.langue
+          : null,
     },
     cookies,
   };

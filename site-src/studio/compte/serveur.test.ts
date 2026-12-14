@@ -178,30 +178,36 @@ describe('serveurHttp : requêtes', () => {
     expect(e.details).toEqual({ version: 7 });
   });
 
-  it('l’inscription porte la langue et la version des CGU', async () => {
+  it('l’inscription porte la langue du compte et la version des CGU, dans le corps', async () => {
     const { f, requetes } = simuler(reponseJson({}));
     await serveurHttp('/serveur', { fetch: f }).inscrire(
       { email: 'a@b.fr', motDePasse: 'motdepasse', cguVersion: '2026-11' },
       'en',
     );
-    expect(requetes[0]?.url).toBe('/serveur/auth/sign-up/email?langue=en');
+    expect(requetes[0]?.url).toBe('/serveur/auth/sign-up/email');
     expect(JSON.parse(String(requetes[0]?.init.body))).toEqual({
       email: 'a@b.fr',
       password: 'motdepasse',
       name: '',
       cgu_version: '2026-11',
+      langue: 'en',
     });
+  });
+
+  it('la langue du compte se change par update-user', async () => {
+    const { f, requetes } = simuler(reponseJson({ status: true }));
+    await serveurHttp('/serveur', { fetch: f }).changerLangue('en');
+    expect(requetes[0]?.url).toBe('/serveur/auth/update-user');
+    expect(requetes[0]?.init.method).toBe('POST');
+    expect(JSON.parse(String(requetes[0]?.init.body))).toEqual({ langue: 'en' });
   });
 
   it('la vérification d’un lien poste le jeton : il ne figure jamais dans l’adresse', async () => {
     const { f, requetes } = simuler(reponseJson({ status: true }));
-    await serveurHttp('/serveur', { fetch: f }).confirmerAdresse('jeton.secret', 'en');
+    await serveurHttp('/serveur', { fetch: f }).confirmerAdresse('jeton.secret');
     expect(requetes[0]?.url).toBe('/serveur/auth/verifier');
     expect(requetes[0]?.init.method).toBe('POST');
-    expect(JSON.parse(String(requetes[0]?.init.body))).toEqual({
-      jeton: 'jeton.secret',
-      langue: 'en',
-    });
+    expect(JSON.parse(String(requetes[0]?.init.body))).toEqual({ jeton: 'jeton.secret' });
   });
 
   it('fichiers : octets bruts, chemin encodé segment par segment, `..` refusé avant l’envoi', async () => {

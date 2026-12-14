@@ -493,7 +493,7 @@ describe('emettreSurServeur', () => {
     expect(message?.action?.label).toBe(t.compte.emission.renvoyer);
     faux.resend.mockResolvedValue(undefined);
     await message?.action?.run();
-    expect(faux.resend).toHaveBeenCalledWith(COMPTE.email, 'fr');
+    expect(faux.resend).toHaveBeenCalledWith(COMPTE.email);
     expect(texteDuMessage()).toBe(t.compte.emission.confirmationRenvoyee(COMPTE.email));
   });
 

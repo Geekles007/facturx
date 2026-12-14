@@ -65,6 +65,8 @@ export interface CompteServeur {
   userId: string;
   email: string;
   confirme: boolean;
+  /** La langue du compte (D76), celle de ses courriels ; `null` s'il n'en a pas. */
+  langue: 'fr' | 'en' | null;
   entrepriseId: string;
   /** La demande de suppression en vigueur (ISO), ou `null`. */
   suppressionDemandeeLe: string | null;
@@ -203,29 +205,34 @@ export interface Inscription {
 
 /** Une méthode par route des tâches 5, 7, 9 et 10. */
 export interface Serveur {
-  // --- Better Auth (`/serveur/auth/*`) ; `langue` : celle du courriel envoyé ---
-  /** `POST /auth/sign-up/email` : crée le compte et envoie le lien de confirmation. Pas de session. */
+  // --- Better Auth (`/serveur/auth/*`) ; les courriels partent dans la langue du compte (D76) ---
+  /**
+   * `POST /auth/sign-up/email` : crée le compte, avec sa langue, et envoie le lien de confirmation.
+   * Pas de session.
+   */
   inscrire(inscription: Inscription, langue: 'fr' | 'en'): Promise<void>;
   /** `POST /auth/sign-in/email` : ouvre la session (cookies). 403 tant que l'adresse n'est pas confirmée. */
   connecter(identifiants: { email: string; motDePasse: string }): Promise<void>;
   /** `POST /auth/sign-out`. */
   deconnecter(): Promise<void>;
   /**
-   * `POST /auth/verifier { jeton, langue }` (le jeton reste hors de l'adresse, donc des journaux d'accès) : confirme l'adresse (lien `confirmer`), envoie le second lien d'un
-   * changement d'adresse (`changer-adresse`, d'où `langue`) ou fait changer l'adresse
-   * (`confirmer-adresse`). Pas de connexion automatique.
+   * `POST /auth/verifier { jeton }` (le jeton reste hors de l'adresse, donc des journaux d'accès) :
+   * confirme l'adresse (lien `confirmer`), envoie le second lien d'un changement d'adresse
+   * (`changer-adresse`) ou fait changer l'adresse (`confirmer-adresse`). Pas de connexion automatique.
    */
-  confirmerAdresse(jeton: string, langue?: 'fr' | 'en'): Promise<void>;
+  confirmerAdresse(jeton: string): Promise<void>;
   /** `POST /auth/send-verification-email` : un nouveau lien de confirmation (3 par minute au plus). */
-  renvoyerConfirmation(email: string, langue: 'fr' | 'en'): Promise<void>;
+  renvoyerConfirmation(email: string): Promise<void>;
   /** `POST /auth/request-password-reset`. */
-  demanderReinitialisation(email: string, langue: 'fr' | 'en'): Promise<void>;
+  demanderReinitialisation(email: string): Promise<void>;
   /** `POST /auth/reset-password` : le jeton du lien `reinitialiser` ; 8 caractères au moins. */
   reinitialiser(jeton: string, nouveauMotDePasse: string): Promise<void>;
   /** `POST /auth/change-password`, connecté : les autres sessions du compte sont révoquées. */
   changerMotDePasse(ancien: string, nouveau: string): Promise<void>;
   /** `POST /auth/change-email`, connecté : le lien part à l'ancienne adresse (`changer-adresse`). */
-  demanderChangementAdresse(nouvelleAdresse: string, langue: 'fr' | 'en'): Promise<void>;
+  demanderChangementAdresse(nouvelleAdresse: string): Promise<void>;
+  /** `POST /auth/update-user { langue }`, connecté : la langue du compte, celle de ses courriels. */
+  changerLangue(langue: 'fr' | 'en'): Promise<void>;
 
   // --- compte, entreprise, numérotation ---
   /** `GET /compte` : 401 `SESSION` sans session. */
@@ -517,21 +524,16 @@ export function serveurHttp(base = '/serveur', options: { fetch?: typeof fetch }
   return {
     inscrire: ({ email, motDePasse, cguVersion }, langue) =>
       sans('POST', '/auth/sign-up/email', {
-        requete: { langue },
-        corps: { email, password: motDePasse, name: '', cgu_version: cguVersion },
+        corps: { email, password: motDePasse, name: '', cgu_version: cguVersion, langue },
       }),
     connecter: ({ email, motDePasse }) =>
       sans('POST', '/auth/sign-in/email', { corps: { email, password: motDePasse } }),
     deconnecter: () => sans('POST', '/auth/sign-out', { corps: {} }),
-    confirmerAdresse: (jeton, langue) =>
-      sans('POST', '/auth/verifier', { corps: langue ? { jeton, langue } : { jeton } }),
-    renvoyerConfirmation: (email, langue) =>
-      sans('POST', '/auth/send-verification-email', {
-        requete: { langue },
-        corps: { email },
-      }),
-    demanderReinitialisation: (email, langue) =>
-      sans('POST', '/auth/request-password-reset', { requete: { langue }, corps: { email } }),
+    confirmerAdresse: (jeton) => sans('POST', '/auth/verifier', { corps: { jeton } }),
+    renvoyerConfirmation: (email) =>
+      sans('POST', '/auth/send-verification-email', { corps: { email } }),
+    demanderReinitialisation: (email) =>
+      sans('POST', '/auth/request-password-reset', { corps: { email } }),
     reinitialiser: (jeton, nouveauMotDePasse) =>
       sans('POST', '/auth/reset-password', {
         corps: { token: jeton, newPassword: nouveauMotDePasse },
@@ -540,11 +542,9 @@ export function serveurHttp(base = '/serveur', options: { fetch?: typeof fetch }
       sans('POST', '/auth/change-password', {
         corps: { currentPassword: ancien, newPassword: nouveau, revokeOtherSessions: true },
       }),
-    demanderChangementAdresse: (nouvelleAdresse, langue) =>
-      sans('POST', '/auth/change-email', {
-        requete: { langue },
-        corps: { newEmail: nouvelleAdresse },
-      }),
+    demanderChangementAdresse: (nouvelleAdresse) =>
+      sans('POST', '/auth/change-email', { corps: { newEmail: nouvelleAdresse } }),
+    changerLangue: (langue) => sans('POST', '/auth/update-user', { corps: { langue } }),
 
     lireCompte: () => json('GET', '/compte'),
     suppressionDuCompte: (action) => json('POST', '/compte/suppression', { corps: { action } }),

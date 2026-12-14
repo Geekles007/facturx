@@ -30,6 +30,7 @@ const { serveur } = vi.hoisted(() => ({
     reinitialiser: vi.fn(),
     changerMotDePasse: vi.fn(),
     demanderChangementAdresse: vi.fn(),
+    changerLangue: vi.fn(),
   },
 }));
 vi.mock('./serveur.js', async (original) => ({
@@ -43,6 +44,7 @@ const compteDuServeur = {
   userId: 'user-1',
   email: 'a@exemple.test',
   confirme: true,
+  langue: 'fr' as const,
   entrepriseId: 'e-1',
   suppressionDemandeeLe: null,
 };
@@ -162,13 +164,82 @@ describe('demarrer', () => {
   });
 });
 
+describe('demarrer, et la langue du compte', () => {
+  /** Le compte du serveur, avec la langue qu'il a gardée. */
+  const avecLangue = (langue: 'fr' | 'en' | null) => ({ ...compteDuServeur, langue });
+
+  beforeEach(() => {
+    serveur.changerLangue.mockResolvedValue(undefined);
+  });
+
+  it('aligne le compte sur la langue du Studio quand elle diffère', async () => {
+    serveur.lireCompte.mockResolvedValue(avecLangue('en'));
+    await demarrer();
+    expect(serveur.changerLangue).toHaveBeenCalledOnce();
+    expect(serveur.changerLangue).toHaveBeenCalledWith('fr');
+  });
+
+  it('pose la langue d’un compte qui n’en a pas encore', async () => {
+    serveur.lireCompte.mockResolvedValue(avecLangue(null));
+    await demarrer();
+    expect(serveur.changerLangue).toHaveBeenCalledWith('fr');
+  });
+
+  it('ne touche pas au compte quand la langue est déjà la bonne', async () => {
+    serveur.lireCompte.mockResolvedValue(avecLangue('fr'));
+    await demarrer();
+    expect(serveur.changerLangue).not.toHaveBeenCalled();
+  });
+
+  it('ne touche pas au compte sans session', async () => {
+    poserCookie(false);
+    await demarrer();
+    serveur.lireCompte.mockRejectedValue(refus(401, 'SESSION'));
+    poserCookie(true);
+    await demarrer();
+    expect(serveur.changerLangue).not.toHaveBeenCalled();
+  });
+
+  it('rend le même compte quand l’alignement échoue, par un refus ou par une exception', async () => {
+    serveur.lireCompte.mockResolvedValue(avecLangue('en'));
+    const attendu = await demarrer();
+    expect(attendu).toMatchObject({ email: 'a@exemple.test', entrepriseId: 'e-1' });
+
+    serveur.changerLangue.mockRejectedValue(refus(400, 'LANGUE'));
+    expect(await demarrer()).toEqual(attendu);
+    serveur.changerLangue.mockImplementation(() => {
+      throw new Error('verrou indisponible');
+    });
+    expect(await demarrer()).toEqual(attendu);
+  });
+
+  it('rend le même compte quand la doublure ne rend rien', async () => {
+    serveur.lireCompte.mockResolvedValue(avecLangue('en'));
+    serveur.changerLangue.mockReturnValue(undefined);
+    const compte = await demarrer();
+    expect(serveur.changerLangue).toHaveBeenCalledOnce();
+    expect(compte).toMatchObject({
+      email: 'a@exemple.test',
+      entrepriseId: 'e-1',
+      session: 'active',
+    });
+  });
+
+  it('n’attend pas l’alignement : un serveur qui ne répond pas ne retient pas le démarrage', async () => {
+    serveur.lireCompte.mockResolvedValue(avecLangue('en'));
+    serveur.changerLangue.mockReturnValue(new Promise(() => {}));
+    await expect(demarrer()).resolves.toMatchObject({ entrepriseId: 'e-1' });
+    expect(serveur.changerLangue).toHaveBeenCalledOnce();
+  });
+});
+
 describe('demarrer, au retour d’un lien reçu par courriel (jeton dans le fragment)', () => {
   it('confirme l’adresse par fetch avec le jeton du fragment, le dit, et efface le fragment', async () => {
     poserCookie(false);
     poserAdresse('/studio/#action=confirmer&jeton=jeton-1&langue=fr');
     serveur.confirmerAdresse.mockResolvedValue(undefined);
     expect(await demarrer()).toBeUndefined();
-    expect(serveur.confirmerAdresse).toHaveBeenCalledWith('jeton-1', undefined);
+    expect(serveur.confirmerAdresse).toHaveBeenCalledWith('jeton-1');
     expect(store.get().ui.toast).toMatchObject({ kind: 'info', text: t.compte.link.confirmee });
     expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
   });
@@ -198,12 +269,13 @@ describe('demarrer, au retour d’un lien reçu par courriel (jeton dans le frag
     expect(store.get().ui.toast).toMatchObject({ kind: 'error', text: t.compte.errors.network });
   });
 
-  it('le premier des deux liens d’un changement d’adresse : la langue du lien, et ouvrir l’autre', async () => {
+  it('le premier des deux liens d’un changement d’adresse : ouvrir l’autre', async () => {
     poserAdresse('/en/studio/#action=changer-adresse&jeton=j1&langue=en');
     serveur.confirmerAdresse.mockResolvedValue(undefined);
     serveur.lireCompte.mockResolvedValue(compteDuServeur);
     expect((await demarrer())?.email).toBe('a@exemple.test');
-    expect(serveur.confirmerAdresse).toHaveBeenCalledWith('j1', 'en');
+    // La langue du second courriel est celle du compte : le Studio ne la donne pas.
+    expect(serveur.confirmerAdresse).toHaveBeenCalledWith('j1');
     expect(store.get().ui.toast).toMatchObject({ kind: 'info', text: t.compte.link.autreAdresse });
   });
 
@@ -212,7 +284,7 @@ describe('demarrer, au retour d’un lien reçu par courriel (jeton dans le frag
     serveur.confirmerAdresse.mockResolvedValue(undefined);
     serveur.lireCompte.mockResolvedValue({ ...compteDuServeur, email: 'b@exemple.test' });
     expect((await demarrer())?.email).toBe('b@exemple.test');
-    expect(serveur.confirmerAdresse).toHaveBeenCalledWith('j2', undefined);
+    expect(serveur.confirmerAdresse).toHaveBeenCalledWith('j2');
     expect(store.get().ui.toast?.text).toBe(t.compte.link.adresseChangee);
   });
 
@@ -375,16 +447,16 @@ describe('connecter', () => {
 });
 
 describe('renvoyer la confirmation et réinitialiser', () => {
-  it('le renvoi part avec la langue de la page', async () => {
+  it('le renvoi part à l’adresse donnée (dans la langue du compte, que le serveur connaît)', async () => {
     serveur.renvoyerConfirmation.mockResolvedValue(undefined);
     await renvoyerConfirmation('a@exemple.test');
-    expect(serveur.renvoyerConfirmation).toHaveBeenCalledWith('a@exemple.test', 'fr');
+    expect(serveur.renvoyerConfirmation).toHaveBeenCalledWith('a@exemple.test');
   });
 
-  it('la demande de réinitialisation part avec la langue de la page', async () => {
+  it('la demande de réinitialisation part à l’adresse donnée', async () => {
     serveur.demanderReinitialisation.mockResolvedValue(undefined);
     await reinitialiser('a@exemple.test');
-    expect(serveur.demanderReinitialisation).toHaveBeenCalledWith('a@exemple.test', 'fr');
+    expect(serveur.demanderReinitialisation).toHaveBeenCalledWith('a@exemple.test');
     expect(reload).not.toHaveBeenCalled();
   });
 
@@ -439,7 +511,12 @@ describe('changer d’adresse et de mot de passe', () => {
   it('la nouvelle adresse attend sa confirmation : rien ne change avant', async () => {
     serveur.demanderChangementAdresse.mockResolvedValue(undefined);
     await changerAdresse('  b@exemple.test ');
-    expect(serveur.demanderChangementAdresse).toHaveBeenCalledWith('b@exemple.test', 'fr');
+    // La langue part avec l'adresse : les courriels du changement la lisent déjà.
+    expect(serveur.changerLangue).toHaveBeenCalledWith('fr');
+    expect(serveur.changerLangue.mock.invocationCallOrder[0]).toBeLessThan(
+      serveur.demanderChangementAdresse.mock.invocationCallOrder[0] as number,
+    );
+    expect(serveur.demanderChangementAdresse).toHaveBeenCalledWith('b@exemple.test');
     expect(store.get().ui.compte?.email).toBe('a@exemple.test');
   });
 

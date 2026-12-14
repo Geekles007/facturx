@@ -1,7 +1,8 @@
 /**
  * L'entreprise du compte et sa numérotation, sous la RLS :
  *
- *   GET   /serveur/compte                     { userId, email, confirme, entrepriseId, suppressionDemandeeLe }
+ *   GET   /serveur/compte                     { userId, email, confirme, langue, entrepriseId,
+ *                                               suppressionDemandeeLe }
  *   GET   /serveur/donnees/entreprise         { profil, apparence_defaut }
  *   PATCH /serveur/donnees/entreprise         { profil?, apparence_defaut? } → la ligne à jour
  *   GET   /serveur/donnees/numerotation       { gabarit, prochain, annuelle, annee }
@@ -28,10 +29,13 @@ import {
   sousRls,
 } from './commun.js';
 
-/** `GET /serveur/compte` : qui est connecté, et l'état de sa suppression. */
+/**
+ * `GET /serveur/compte` : qui est connecté, la langue du compte (`fr`, `en`, ou `null` pour un compte
+ * qui n'en a pas : le Studio la pose alors) et l'état de sa suppression.
+ */
 export const compte = (deps: Dependances) =>
   gerer(async (c: Ctx) => {
-    const { userId, email, confirme } = c.get('utilisateur');
+    const { userId, email, confirme, langue } = c.get('utilisateur');
     const [membre] = await sousRls(
       deps,
       c,
@@ -47,6 +51,7 @@ export const compte = (deps: Dependances) =>
       userId,
       email,
       confirme,
+      langue,
       entrepriseId: membre.entreprise_id,
       suppressionDemandeeLe: membre.suppression?.toISOString() ?? null,
     });

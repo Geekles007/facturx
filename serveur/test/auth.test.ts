@@ -101,10 +101,22 @@ function lien(texte: string): LienStudio {
   return { chemin: url.pathname, requete: url.search, param: (nom) => fragment.get(nom) };
 }
 
-async function inscrire(email: string, ip: string, motDePasse = 'motdepasse-1', langue?: string) {
-  return appeler(`/serveur/auth/sign-up/email${langue ? `?langue=${langue}` : ''}`, {
+async function inscrire(
+  email: string,
+  ip: string,
+  motDePasse = 'motdepasse-1',
+  langue?: unknown,
+  requete = '',
+) {
+  return appeler(`/serveur/auth/sign-up/email${requete}`, {
     ip,
-    corps: { email, password: motDePasse, name: '', cgu_version: '2026-11' },
+    corps: {
+      email,
+      password: motDePasse,
+      name: '',
+      cgu_version: '2026-11',
+      ...(langue === undefined ? {} : { langue }),
+    },
   });
 }
 
@@ -113,11 +125,16 @@ async function connecter(email: string, motDePasse: string, ip: string) {
 }
 
 /** Inscrit et confirme un compte, puis le connecte : l'en-tête `Cookie` de sa session. */
-async function compteConnecte(email: string, ip: string, motDePasse = 'motdepasse-1') {
-  expect((await inscrire(email, ip, motDePasse)).status).toBe(200);
+async function compteConnecte(
+  email: string,
+  ip: string,
+  motDePasse = 'motdepasse-1',
+  langue?: 'fr' | 'en',
+) {
+  expect((await inscrire(email, ip, motDePasse, langue)).status).toBe(200);
   const [c] = await courriels(email);
   const jeton = lien(c?.texte ?? '').param('jeton');
-  const conf = await appeler('/serveur/auth/verifier', { ip, corps: { jeton, langue: 'fr' } });
+  const conf = await appeler('/serveur/auth/verifier', { ip, corps: { jeton } });
   expect(conf.status).toBe(200);
   const rep = await connecter(email, motDePasse, ip);
   expect(rep.status).toBe(200);
@@ -127,7 +144,8 @@ async function compteConnecte(email: string, ip: string, motDePasse = 'motdepass
 async function utilisateur(email: string) {
   const lignes = await systeme(
     sql,
-    (q) => q`select id, email, email_verifie, cgu_version from utilisateurs where email = ${email}`,
+    (q) =>
+      q`select id, email, email_verifie, cgu_version, langue from utilisateurs where email = ${email}`,
   );
   return lignes[0];
 }
@@ -199,7 +217,7 @@ describe('inscription', () => {
 
     const conf = await appeler('/serveur/auth/verifier', {
       ip,
-      corps: { jeton: url.param('jeton'), langue: 'fr' },
+      corps: { jeton: url.param('jeton') },
     });
     expect(conf.status).toBe(200);
     expect((await utilisateur(email))?.email_verifie).toBe(true);
@@ -242,7 +260,7 @@ describe('inscription', () => {
       cookie: enTeteCookie(connexion),
     });
     expect(moi.status).toBe(200);
-    expect(await moi.json()).toEqual({ userId: u?.id, email, confirme: true });
+    expect(await moi.json()).toEqual({ userId: u?.id, email, confirme: true, langue: null });
   });
 
   it('POST /verifier : un jeton invalide ou absent est refusé, sans jeton dans l\u2019adresse', async () => {
@@ -291,15 +309,45 @@ describe('inscription', () => {
     expect((await utilisateur(email))?.email_verifie).toBe(true);
   });
 
-  it('le courriel suit la langue de la demande : en anglais, lien vers /en/studio/', async () => {
+  it('le courriel suit la langue du compte, donnée à l’inscription : en anglais, lien vers /en/studio/', async () => {
     const ip = nouvelleIp();
     const email = adresse('anglais');
-    expect((await inscrire(email, ip, 'motdepasse-1', 'en')).status).toBe(200);
+    // Le paramètre `langue` de la demande ne compte plus : c'est celle du compte.
+    expect((await inscrire(email, ip, 'motdepasse-1', 'en', '?langue=fr')).status).toBe(200);
+    expect((await utilisateur(email))?.langue).toBe('en');
     const [c] = await courriels(email);
-    expect(c?.objet).toMatch(/Confirm/);
+    expect(c?.objet).toBe('Confirm your email address');
+    expect(c?.html).toContain('<html lang="en">');
+    expect(c?.html).toContain(email);
     const url = lien(c?.texte ?? '');
     expect(url.chemin).toBe('/en/studio/');
     expect(url.param('langue')).toBe('en');
+  });
+
+  it('un compte sans langue reçoit ses courriels en français, dans le cadre de facturx (D76)', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('sans-langue');
+    expect((await inscrire(email, ip, 'motdepasse-1', undefined, '?langue=en')).status).toBe(200);
+    expect((await utilisateur(email))?.langue).toBeNull();
+    const [c] = await courriels(email);
+    expect(c?.objet).toBe('Confirmez votre adresse e-mail');
+    expect(c?.html).toContain('<html lang="fr">');
+    expect(c?.html).toContain('Confirmer mon adresse');
+    expect(c?.html).toContain('facturx · facturx.ibird.dev');
+    // Le lien sous le bouton et en clair, échappé dans le HTML ; brut dans le texte.
+    const url = lien(c?.texte ?? '');
+    expect(url.chemin).toBe('/studio/');
+    expect(c?.html).toContain(`jeton=${url.param('jeton')}`);
+  });
+
+  it('une langue autre que fr ou en est refusée à l’inscription (400 LANGUE), sans compte', async () => {
+    for (const langue of ['de', 42, null, { a: 1 }]) {
+      const email = adresse('langue-refusee');
+      const rep = await inscrire(email, nouvelleIp(), 'motdepasse-1', langue);
+      expect(rep.status, String(langue)).toBe(400);
+      expect(await rep.json()).toMatchObject({ code: 'LANGUE' });
+      expect(await utilisateur(email)).toBeUndefined();
+    }
   });
 
   it('mot de passe de 7 caractères refusé à l’inscription', async () => {
@@ -322,6 +370,43 @@ describe('inscription', () => {
     });
     expect(rep.status).toBe(400);
     expect((await utilisateur(email))?.cgu_version).toBe('2026-11');
+  });
+});
+
+describe('la langue du compte (D76)', () => {
+  it('update-user la change, la session la rend, et les courriels suivants la suivent', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('change-langue');
+    const cookie = await compteConnecte(email, ip);
+    expect((await utilisateur(email))?.langue).toBeNull();
+
+    const rep = await appeler('/serveur/auth/update-user', { ip, cookie, corps: { langue: 'en' } });
+    expect(rep.status).toBe(200);
+    expect((await utilisateur(email))?.langue).toBe('en');
+    const moi = await appeler('/serveur/essai/moi', { methode: 'GET', ip, cookie });
+    expect(await moi.json()).toMatchObject({ langue: 'en' });
+
+    // La réinitialisation, demandée d'une page française, part dans la langue du compte.
+    const demande = await appeler('/serveur/auth/request-password-reset?langue=fr', {
+      ip: nouvelleIp(),
+      corps: { email },
+    });
+    expect(demande.status).toBe(200);
+    const recus = await courriels(email, 2);
+    expect(recus[1]?.objet).toBe('Reset your password');
+    expect(lien(recus[1]?.texte ?? '').chemin).toBe('/en/studio/');
+  });
+
+  it('update-user refuse une autre langue (400 LANGUE) et garde la sienne', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('langue-invalide');
+    const cookie = await compteConnecte(email, ip, 'motdepasse-1', 'fr');
+    for (const langue of ['EN', '', 7, null]) {
+      const rep = await appeler('/serveur/auth/update-user', { ip, cookie, corps: { langue } });
+      expect(rep.status, String(langue)).toBe(400);
+      expect(await rep.json()).toMatchObject({ code: 'LANGUE' });
+    }
+    expect((await utilisateur(email))?.langue).toBe('fr');
   });
 });
 
@@ -407,7 +492,7 @@ describe('changement d’adresse', () => {
     const ip = nouvelleIp();
     const ancienne = adresse('ancienne');
     const nouvelle = adresse('nouvelle');
-    const cookie = await compteConnecte(ancienne, ip);
+    const cookie = await compteConnecte(ancienne, ip, 'motdepasse-1', 'en');
     const id = (await utilisateur(ancienne))?.id;
 
     const demande = await appeler('/serveur/auth/change-email', {
@@ -420,8 +505,11 @@ describe('changement d’adresse', () => {
     // 1. L'ancienne adresse reçoit la demande de confirmation ; rien n'a changé.
     const recus = await courriels(ancienne, 2);
     const premier = recus[1];
-    expect(premier?.objet).toMatch(/adresse/i);
+    // Dans la langue du compte, citant les deux adresses.
+    expect(premier?.objet).toBe('Confirm your email change');
+    expect(premier?.texte).toContain(ancienne);
     expect(premier?.texte).toContain(nouvelle);
+    expect(lien(premier?.texte ?? '').chemin).toBe('/en/studio/');
     const url1 = lien(premier?.texte ?? '');
     expect(url1.param('action')).toBe('changer-adresse');
     expect(await nombreDeCourriels(nouvelle)).toBe(0);
@@ -431,19 +519,23 @@ describe('changement d’adresse', () => {
     const conf1 = await appeler('/serveur/auth/verifier', {
       ip,
       cookie,
-      corps: { jeton: url1.param('jeton'), langue: 'fr' },
+      corps: { jeton: url1.param('jeton') },
     });
     expect(conf1.status).toBe(200);
     expect((await utilisateur(ancienne))?.id).toBe(id);
     expect(await utilisateur(nouvelle)).toBeUndefined();
     const [second] = await courriels(nouvelle);
+    expect(second?.objet).toBe('Confirm your email change');
+    expect(second?.texte).toContain(ancienne);
+    expect(second?.texte).toContain(nouvelle);
     const url2 = lien(second?.texte ?? '');
+    expect(url2.chemin).toBe('/en/studio/');
     expect(url2.param('action')).toBe('confirmer-adresse');
 
     // 3. La nouvelle confirme : l'adresse change, en minuscules, toujours confirmée.
     const conf2 = await appeler('/serveur/auth/verifier', {
       ip,
-      corps: { jeton: url2.param('jeton'), langue: 'fr' },
+      corps: { jeton: url2.param('jeton') },
     });
     expect(conf2.status).toBe(200);
     expect(await utilisateur(ancienne)).toBeUndefined();
