@@ -37,7 +37,7 @@ const pagesDe = (dossier) =>
 /** Ce qui ne se dit que d'un site avec compte, en français et en anglais. */
 const TEXTES_DU_COMPTE = [
   /supabase/i,
-  /scaleway/i,
+  /cloudflare/i,
   /brevo/i,
   /avec ou sans compte/i,
   /avec un compte/i,

@@ -4,13 +4,14 @@
 # Lancé à la CONSTRUCTION de l'image (voir le Dockerfile), pas au démarrage, à partir de l'argument
 # FACTURX_S3_PUBLIC. Avec le compte, le Studio lit les PDF des factures émises par des URL que le
 # serveur signe pour 60 s (`S3_ENDPOINT` du serveur, adressage par chemin :
-# https://s3.fr-par.scw.cloud/facturx-factures/<entreprise>/<facture>.pdf?X-Amz-…) : le bucket
+# https://<id-compte>.eu.r2.cloudflarestorage.com/facturx-factures/<entreprise>/<facture>.pdf?X-Amz-…) : le bucket
 # (origine et chemin), et lui seul, s'ajoute à connect-src. Une autre adresse, ou aucune, et le
 # Studio ne peut plus ouvrir un PDF émis.
 #
 # Usage : ecrire-csp.sh URL [GABARIT [SORTIE]]
-#   URL      le bucket des PDF (https://s3.fr-par.scw.cloud/facturx-factures/), une origine seule
-#            (https://s3.fr-par.scw.cloud, tout le service), ou rien : image sans compte
+#   URL      le bucket des PDF (https://<id-compte>.eu.r2.cloudflarestorage.com/facturx-factures/),
+#            une origine seule (https://<id-compte>.eu.r2.cloudflarestorage.com, tous les buckets du
+#            compte R2), ou rien : image sans compte
 #   GABARIT  /etc/nginx/csp.gabarit par défaut
 #   SORTIE   /etc/nginx/csp.conf par défaut, inclus par docker/nginx.conf
 set -eu
@@ -19,7 +20,7 @@ gabarit="${2:-/etc/nginx/csp.gabarit}"
 sortie="${3:-/etc/nginx/csp.conf}"
 
 refuser() {
-    echo "csp : FACTURX_S3_PUBLIC doit être une origine, ou une origine et le chemin d'un bucket (https://s3.fr-par.scw.cloud/facturx-factures/), reçu « $url » — construction abandonnée" >&2
+    echo "csp : FACTURX_S3_PUBLIC doit être une origine, ou une origine et le chemin d'un bucket (https://<id-compte>.eu.r2.cloudflarestorage.com/facturx-factures/), reçu « $url » — construction abandonnée" >&2
     exit 1
 }
 

@@ -1,5 +1,5 @@
 /**
- * Le transfert des données de Supabase vers la nouvelle base et Scaleway (spec § 13, tâche 16),
+ * Le transfert des données de Supabase vers la nouvelle base et Cloudflare R2 (spec § 13, tâche 16),
  * joué une fois, à la bascule, Supabase fermé aux écritures.
  *
  * Dans cet ordre :
@@ -39,7 +39,7 @@ export interface Deps {
   cible: Sql;
   /** Les buckets `factures` et `fichiers` de Supabase (point S3 de Supabase Storage). */
   s3Source: Stockage;
-  /** `facturx-factures` et `facturx-fichiers` chez Scaleway. */
+  /** `facturx-factures` et `facturx-fichiers` chez Cloudflare R2. */
   s3Cible: Stockage;
 }
 

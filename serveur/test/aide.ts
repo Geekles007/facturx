@@ -165,7 +165,7 @@ export const configDeTest = lireConfig({
   FACTURX_ORIGINE: 'http://localhost:3000',
   FACTURX_SECRET_AUTH: '0123456789abcdef0123456789abcdef-local',
   S3_ENDPOINT: PILE.s3,
-  S3_REGION: 'fr-par',
+  S3_REGION: 'auto',
   S3_CLE: 'facturx',
   S3_SECRET: 'facturx-local-secret',
   S3_BUCKET_FACTURES: 'facturx-factures',

@@ -1,4 +1,4 @@
-# La pile locale du serveur (serveur/) : Postgres, MinIO (le S3 de Scaleway ; image Chainguard, MinIO ne publie plus la sienne) et Mailpit.
+# La pile locale du serveur (serveur/) : Postgres, MinIO (le S3 de Cloudflare R2 ; image Chainguard, MinIO ne publie plus la sienne) et Mailpit.
 # Identifiants de développement seulement, sans valeur hors de cette machine.
 services:
   postgres:

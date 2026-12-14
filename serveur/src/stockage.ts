@@ -1,6 +1,6 @@
 /**
  * Les fichiers du serveur : PDF des factures et fichiers de l'entreprise (logo, police), chez
- * Scaleway par S3 (MinIO en local). Les chemins sont `{entreprise_id}/…` ; l'appelant les a validés.
+ * Cloudflare R2 par S3 (MinIO en local). Les chemins sont `{entreprise_id}/…` ; l'appelant les a validés.
  */
 import {
   DeleteObjectsCommand,
@@ -62,7 +62,7 @@ export function s3Stockage(config: ConfigS3): Stockage {
     endpoint: config.s3Endpoint,
     region: config.s3Region,
     credentials: { accessKeyId: config.s3Cle, secretAccessKey: config.s3Secret },
-    // MinIO et Scaleway acceptent tous deux l'adressage par chemin.
+    // MinIO et R2 acceptent tous deux l'adressage par chemin.
     forcePathStyle: true,
     // Depuis 2025, le SDK ajoute par défaut des sommes de contrôle CRC32 à chaque envoi et les
     // vérifie à chaque lecture ; les S3 qui ne sont pas AWS ne les connaissent pas tous. On s'en

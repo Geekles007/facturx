@@ -11,7 +11,7 @@ const ENV = {
   FACTURX_ORIGINE: 'http://localhost:3000',
   FACTURX_SECRET_AUTH: 'a'.repeat(32),
   S3_ENDPOINT: 'http://localhost:9000',
-  S3_REGION: 'fr-par',
+  S3_REGION: 'auto',
   S3_CLE: 'c',
   S3_SECRET: 's',
   S3_BUCKET_FACTURES: 'facturx-factures',

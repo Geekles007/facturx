@@ -2,7 +2,7 @@
 -- supabase/tests/06-suppression.test.sql, dont les 9 assertions essayaient toutes la règle
 -- `fichiers_ajout` de `storage.objects` (migration 20261104000700_fichiers_suppression.sql). Elles sont
 -- retirées au portage avec `storage.*`, que 0001_socle.sql ne reprend pas : les fichiers vont chez
--- Scaleway par S3, et le serveur applique cette règle lui-même (refus de dépôt quand la suppression de
+-- Cloudflare R2 par S3, et le serveur applique cette règle lui-même (refus de dépôt quand la suppression de
 -- l'entreprise est demandée, lecture et suppression permises), avec ses propres tests.
 --
 -- Ce que la règle du serveur lit dans la base reste vérifié ici : sous la RLS, un compte voit
