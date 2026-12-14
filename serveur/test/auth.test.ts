@@ -443,9 +443,28 @@ describe('sessions', () => {
     expect(statuts).toEqual([401, 401, 401, 429]);
     const lignes = await systeme(
       sql,
-      (q) => q`select compte from limites_debit where cle like ${`${ip}%`}`,
+      (q) => q`select compte from limites_debit where cle like ${`${ip}|%`}`,
     );
     expect(lignes).toHaveLength(1);
+
+    // L'adresse posée par le proxy (`X-Real-Ip`) prime : une autre adresse a son propre compteur.
+    const reelle = nouvelleIp();
+    const rep = await app.request('/serveur/auth/sign-in/email', {
+      method: 'POST',
+      headers: {
+        origin: ORIGINE,
+        'content-type': 'application/json',
+        'x-real-ip': reelle,
+        'x-forwarded-for': ip,
+      },
+      body: JSON.stringify({ email, password: 'motdepasse-1' }),
+    });
+    expect(rep.status).toBe(401);
+    const parReelle = await systeme(
+      sql,
+      (q) => q`select 1 from limites_debit where cle like ${`${reelle}|%`}`,
+    );
+    expect(parReelle).toHaveLength(1);
   });
 });
 
