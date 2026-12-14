@@ -6,7 +6,7 @@
 -- de lui l'utilisateur de la session le temps de l'essai.
 -- Comme dans 01 : psql n'interpole pas `:a` dans une chaîne `$$ … $$`, d'où `format($$ … %L … $$, :'a')`.
 begin;
-select plan(28);
+select plan(30);
 
 select tests.creer_utilisateur('a@test') as a \gset
 select tests.creer_utilisateur('b@test') as b \gset
@@ -73,7 +73,13 @@ select throws_ok($$ select 1 from comptes_auth $$, '42501', null, 'facturx_utili
 select throws_ok($$ select 1 from sessions $$, '42501', null, 'facturx_utilisateur : sessions illisibles');
 select throws_ok($$ select 1 from verifications $$, '42501', null, 'facturx_utilisateur : verifications illisibles');
 select throws_ok($$ select 1 from limites_debit $$, '42501', null, 'facturx_utilisateur : limites_debit illisibles');
+select throws_ok($$ select 1 from entreprises_purgees $$, '42501', null, 'facturx_utilisateur : entreprises_purgees illisible');
 reset role;
+select is(
+  (select has_any_column_privilege('facturx_utilisateur', 'public.entreprises_purgees', 'select, insert, update, references')
+       or has_table_privilege('facturx_utilisateur', 'public.entreprises_purgees', 'delete, truncate, trigger')),
+  false,
+  'facturx_utilisateur : aucun droit sur entreprises_purgees');
 select is(
   (select count(*)::int
      from (values ('utilisateurs'), ('comptes_auth'), ('sessions'), ('verifications'), ('limites_debit')) t(n)

@@ -8,7 +8,7 @@
  * 1. Les comptes échus. Pour chaque entreprise dont la suppression a été demandée il y a plus de 30
  *    jours (`DELAI_GRACE_JOURS`), en une seule transaction `systeme()` de purge (`facturx.purge`,
  *    spec § 6) :
- *    a. l'entreprise, par un `delete` qui redemande l'échéance (une demande retirée entre la liste et
+ *    a. l'entreprise (et sa pierre tombale, voir 2), par un `delete` qui redemande l'échéance (une demande retirée entre la liste et
  *       ce moment n'est pas purgée) et descend en cascade dans toutes ses tables, y compris celles que
  *       les déclencheurs figent hors purge ;
  *    b. ses utilisateurs, avec leurs `sessions` et `comptes_auth` (en cascade) et leurs `verifications`.
@@ -19,17 +19,25 @@
  *    entreprise vivante sans ses fichiers. Dans cet ordre, l'échec est du bon côté : des fichiers sans
  *    entreprise.
  *
- * 2. Les orphelins, sans compte à désigner. Une entreprise supprimée n'est plus dans la liste des
- *    échues : si l'effacement de ses fichiers échoue après la validation, c'est ce balayage qui les
- *    retrouve la nuit suivante, de lui-même :
- *    - un objet de l'un des deux buckets dont le premier dossier est un identifiant qui n'est celui
- *      d'aucune entreprise est effacé ;
- *    - un PDF de `factures` qui n'est le `pdf_chemin` d'aucune facture et dont la dernière modification
- *      remonte à plus d'un jour (`AGE_ORPHELIN_JOURS`) est effacé. Un PDF est déposé avant la facture
- *      qui le désigne (`emettre`, `importer`) : s'il reste seul, l'enregistrement a échoué. Les traces du
- *      simulateur de `relancer` (`simule/…`), qui ne sont rattachées à rien, partent de même ;
- *    - rien ne s'efface dans `fichiers` hors d'un dossier d'entreprise disparue ; un PDF rattaché à une
- *      facture n'est jamais effacé, quel que soit son âge.
+ * 2. Les fichiers, sans compte à désigner. Une entreprise supprimée n'est plus dans la liste des
+ *    échues : si l'effacement de ses fichiers échoue après la validation, elle ne se retrouve que par sa
+ *    pierre tombale (`entreprises_purgees`, migration 0002), posée dans la transaction qui la supprime.
+ *    Ce balayage n'est pas un port de l'Edge Function : celle-ci n'efface que des PDF sans facture. Il
+ *    n'efface jamais parce que la base « ne connaît pas » un dossier (une base vide, mauvaise ou
+ *    restaurée d'une sauvegarde ancienne viderait les buckets) :
+ *    - le dossier d'une pierre tombale est vidé dans les deux buckets ; la pierre n'est retirée qu'une
+ *      fois les deux dossiers confirmés vides. Un dossier d'une entreprise absente de la base, sans
+ *      pierre, n'est pas touché ;
+ *    - un PDF de `factures` qui n'est le `pdf_chemin` d'aucune facture, dont l'entreprise existe et dont
+ *      la dernière modification a plus d'un jour (`AGE_ORPHELIN_JOURS`) et moins de sept
+ *      (`AGE_SUSPECT_JOURS`) est effacé. Un PDF est déposé avant la facture qui le désigne (`emettre`,
+ *      `importer`) : s'il reste seul, l'enregistrement a échoué. Au-delà de sept jours, un PDF sans
+ *      facture est suspect (base restaurée en arrière, par exemple) : il est compté (`suspects`), jamais
+ *      effacé. Les traces du simulateur de `relancer` (`simule/…`) ne sont d'aucune entreprise : elles
+ *      restent ;
+ *    - rien ne s'efface dans `fichiers` hors du dossier d'une pierre tombale ;
+ *    - disjoncteur : sans une seule ligne dans `entreprises`, aucun balayage n'a lieu, la passe compte
+ *      un échec et le journal dit pourquoi.
  *
  * Les `verifications` de Better Auth (1.7.30) ne portent pas l'adresse : l'identifiant d'une
  * réinitialisation est `reset-password:{jeton}` et sa valeur l'identifiant de l'utilisateur ; celui d'une
@@ -50,6 +58,9 @@ import type { Bucket, Stockage } from './stockage.ts';
 
 /** Âge à partir duquel un PDF sans facture est un orphelin (spec § 7), en jours. */
 const AGE_ORPHELIN_JOURS = 1;
+
+/** Au-delà, un PDF sans facture est suspect, jamais effacé (voir l'en-tête), en jours. */
+const AGE_SUSPECT_JOURS = 7;
 
 /** Objets examinés (ou effacés) par lot. */
 const LOT = 100;
@@ -73,8 +84,10 @@ export interface DepsPurge {
 export interface BilanPurge {
   /** Entreprises supprimées par cette passe. */
   comptes: number;
-  /** Objets sans maître effacés : PDF sans facture, restes de dossiers d'entreprises disparues. */
+  /** Objets effacés par le balayage : PDF sans facture, restes de dossiers d'entreprises purgées. */
   orphelins: number;
+  /** PDF sans facture de plus de sept jours : comptés, jamais effacés. */
+  suspects: number;
   /** Étapes en échec (entreprise ou balayage) ; la commande sort en erreur si > 0. */
   echecs: number;
 }
@@ -143,6 +156,8 @@ function supprimerEnBase(sql: Sql, id: string): Promise<boolean> {
     const supprimees = await q`
       delete from public.entreprises where id = ${id} and ${echue(q)} returning id`;
     if (supprimees.length === 0) return false;
+    // La pierre tombale, dans la même transaction : l'entreprise ne disparaît pas sans elle.
+    await q`insert into public.entreprises_purgees (id) values (${id}) on conflict do nothing`;
     if (utilisateurs.length > 0) {
       const ids = utilisateurs.map((u) => u.id);
       const adresses = utilisateurs.map((u) => u.email);
@@ -157,16 +172,6 @@ function supprimerEnBase(sql: Sql, id: string): Promise<boolean> {
   });
 }
 
-/** Parmi ces identifiants, ceux d'une entreprise qui existe. */
-async function entreprisesExistantes(sql: Sql, ids: string[]): Promise<Set<string>> {
-  if (ids.length === 0) return new Set();
-  const lignes = await systeme(
-    sql,
-    (q) => q<{ id: string }[]>`select id from public.entreprises where id = any(${ids}::uuid[])`,
-  );
-  return new Set(lignes.map((l) => l.id));
-}
-
 /** Parmi ces chemins, ceux qui sont le `pdf_chemin` d'une facture. */
 async function pdfRattaches(sql: Sql, chemins: string[]): Promise<Set<string>> {
   if (chemins.length === 0) return new Set();
@@ -179,48 +184,57 @@ async function pdfRattaches(sql: Sql, chemins: string[]): Promise<Set<string>> {
   return new Set(lignes.map((l) => l.pdf_chemin));
 }
 
+/** Parmi ces identifiants, ceux d'une entreprise qui existe. */
+async function entreprisesExistantes(sql: Sql, ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const lignes = await systeme(
+    sql,
+    (q) => q<{ id: string }[]>`select id from public.entreprises where id = any(${ids}::uuid[])`,
+  );
+  return new Set(lignes.map((l) => l.id));
+}
+
 /**
- * Le balayage d'un bucket, par lots dans l'ordre du stockage ; rend ce qui est effacé. Un lot dont
- * l'effacement échoue lève : l'appelant journalise et la passe suivante reprend.
+ * Les PDF de `factures` sans facture : effacés entre un et sept jours, comptés au-delà. Par lots dans
+ * l'ordre du stockage. Un PDF dont le dossier n'est pas celui d'une entreprise qui existe n'est pas
+ * touché.
  */
-async function balayer(deps: DepsPurge, bucket: Bucket, maintenant: Date): Promise<number> {
-  const limite = maintenant.getTime() - AGE_ORPHELIN_JOURS * 24 * 3_600_000;
+async function balayerPdf(
+  deps: DepsPurge,
+  maintenant: Date,
+): Promise<{ effaces: number; suspects: number }> {
+  const jour = 24 * 3_600_000;
+  const trop_recent = maintenant.getTime() - AGE_ORPHELIN_JOURS * jour;
+  const trop_vieux = maintenant.getTime() - AGE_SUSPECT_JOURS * jour;
   let effaces = 0;
+  let suspects = 0;
 
   const examiner = async (lot: { chemin: string; modifieLe: Date }[]) => {
-    const dossiers = lot.map((o) => o.chemin.split('/')[0] ?? '');
+    // Seuls les objets assez vieux comptent : un récent peut précéder sa facture.
+    const anciens = lot.filter((o) => o.modifieLe.getTime() < trop_recent);
+    if (anciens.length === 0) return;
+    const dossier = (chemin: string) => chemin.split('/')[0] ?? '';
     const existantes = await entreprisesExistantes(deps.sql, [
-      ...new Set(dossiers.filter((d) => UUID.test(d))),
+      ...new Set(anciens.map((o) => dossier(o.chemin)).filter((d) => UUID.test(d))),
     ]);
-    // Les PDF qui ne sont pas d'une entreprise disparue : ceux-là doivent désigner une facture.
-    const restants = lot.filter((_, i) => {
-      const d = dossiers[i] as string;
-      return !UUID.test(d) || existantes.has(d);
-    });
-    const rattaches =
-      bucket === 'factures'
-        ? await pdfRattaches(
-            deps.sql,
-            restants.map((o) => o.chemin),
-          )
-        : new Set<string>();
-    const aEffacer = lot.filter((o, i) => {
-      const d = dossiers[i] as string;
-      // Le dossier d'une entreprise qui n'existe plus : tout part, quel que soit l'âge.
-      if (UUID.test(d) && !existantes.has(d)) return true;
-      // Un PDF sans facture, vieux d'un jour au moins ; rien d'autre dans `fichiers`.
-      return bucket === 'factures' && !rattaches.has(o.chemin) && o.modifieLe.getTime() < limite;
-    });
+    const candidats = anciens.filter((o) => existantes.has(dossier(o.chemin)));
+    const rattaches = await pdfRattaches(
+      deps.sql,
+      candidats.map((o) => o.chemin),
+    );
+    const sansFacture = candidats.filter((o) => !rattaches.has(o.chemin));
+    suspects += sansFacture.filter((o) => o.modifieLe.getTime() <= trop_vieux).length;
+    const aEffacer = sansFacture.filter((o) => o.modifieLe.getTime() > trop_vieux);
     if (aEffacer.length === 0) return;
     await deps.stockage.supprimer(
-      bucket,
+      'factures',
       aEffacer.map((o) => o.chemin),
     );
     effaces += aEffacer.length;
   };
 
   let lot: { chemin: string; modifieLe: Date }[] = [];
-  for await (const objet of deps.stockage.lister(bucket, '')) {
+  for await (const objet of deps.stockage.lister('factures', '')) {
     lot.push(objet);
     if (lot.length >= LOT) {
       await examiner(lot);
@@ -228,6 +242,31 @@ async function balayer(deps: DepsPurge, bucket: Bucket, maintenant: Date): Promi
     }
   }
   await examiner(lot);
+  return { effaces, suspects };
+}
+
+/**
+ * Les dossiers des pierres tombales : vidés dans les deux buckets, puis la pierre est retirée quand les
+ * deux sont confirmés vides. Rend le nombre d'objets effacés ; lève au premier dossier qui résiste
+ * (après avoir essayé les autres).
+ */
+async function balayerDossiers(deps: DepsPurge): Promise<number> {
+  const pierres = await systeme(
+    deps.sql,
+    (q) => q<{ id: string }[]>`select id from public.entreprises_purgees order by purgee_le, id`,
+  );
+  let effaces = 0;
+  let echec: unknown;
+  for (const { id } of pierres) {
+    try {
+      for (const bucket of BUCKETS) effaces += await viderDossier(deps.stockage, bucket, id);
+      await systeme(deps.sql, (q) => q`delete from public.entreprises_purgees where id = ${id}`);
+    } catch (e) {
+      echec = e;
+      journaliser('dossier d’une entreprise purgée non vidé, repris la nuit suivante', e, id);
+    }
+  }
+  if (echec) throw echec;
   return effaces;
 }
 
@@ -266,21 +305,48 @@ export async function purger(deps: DepsPurge, maintenant = new Date()): Promise<
     // résistent, le balayage des orphelins ci-dessous (ou celui de la nuit suivante) les reprend.
     try {
       for (const bucket of BUCKETS) await viderDossier(deps.stockage, bucket, id);
+      // Les deux dossiers sont confirmés vides : la pierre tombale n'a plus de raison d'être.
+      await systeme(deps.sql, (q) => q`delete from public.entreprises_purgees where id = ${id}`);
     } catch (e) {
       echecs++;
-      journaliser('fichiers non effacés, repris par le balayage des orphelins', e, id);
+      journaliser('fichiers non effacés, repris par le balayage des dossiers', e, id);
     }
   }
 
   // Après les comptes : les fichiers qu'une passe précédente a laissés partent cette nuit.
-  for (const bucket of BUCKETS) {
-    try {
-      orphelins += await balayer(deps, bucket, maintenant);
-    } catch (e) {
+  let suspects = 0;
+  try {
+    // Disjoncteur : sans entreprise, la base est vide, mauvaise ou rétablie à zéro ; aucun fichier ne
+    // se juge d'après elle.
+    const [compte] = await systeme(
+      deps.sql,
+      (q) => q<{ n: number }[]>`select count(*)::int as n from public.entreprises`,
+    );
+    if (!compte || compte.n === 0) {
       echecs++;
-      journaliser(`orphelins de ${bucket} non effacés, repris à la prochaine passe`, e);
+      console.error(
+        JSON.stringify({ purger: 'aucune entreprise en base : balayage des fichiers suspendu' }),
+      );
+    } else {
+      try {
+        orphelins += await balayerDossiers(deps);
+      } catch (e) {
+        echecs++;
+        journaliser('dossiers des entreprises purgées non vidés', e);
+      }
+      try {
+        const pdf = await balayerPdf(deps, maintenant);
+        orphelins += pdf.effaces;
+        suspects = pdf.suspects;
+      } catch (e) {
+        echecs++;
+        journaliser('PDF sans facture non effacés, repris à la prochaine passe', e);
+      }
     }
+  } catch (e) {
+    echecs++;
+    journaliser('balayage des fichiers impossible', e);
   }
 
-  return { comptes, orphelins, echecs };
+  return { comptes, orphelins, suspects, echecs };
 }

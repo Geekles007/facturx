@@ -12,9 +12,10 @@ import { fileURLToPath } from 'node:url';
 import type { Sql } from 'postgres';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { aujourdhuiParis } from '../src/commun/dates.ts';
+import { systeme } from '../src/db.ts';
 import { purger } from '../src/purger.ts';
 import type { Bucket, Stockage } from '../src/stockage.ts';
-import { configDeTest, nouvelleIp, urlDe } from './aide.ts';
+import { baseDeTest, configDeTest, nouvelleIp, urlDe } from './aide.ts';
 import {
   app,
   arreter,
@@ -147,6 +148,25 @@ async function traces(compte: Compte) {
       ),
     };
   });
+}
+
+/** Les identifiants des pierres tombales (`entreprises_purgees`). */
+const pierres = (): Promise<string[]> =>
+  base(async (q) =>
+    (await q<{ id: string }[]>`select id from entreprises_purgees`).map((l) => l.id),
+  );
+
+/** Un stockage dont les objets paraissent plus vieux de `heuresDe(chemin)` heures. */
+function vieilli(heuresDe: (chemin: string) => number): Stockage {
+  const reel = stockage();
+  return {
+    ...reel,
+    async *lister(b, p) {
+      for await (const o of reel.lister(b, p)) {
+        yield { ...o, modifieLe: new Date(o.modifieLe.getTime() - heures(heuresDe(o.chemin))) };
+      }
+    },
+  };
 }
 
 const SANS_TRACE = { utilisateur: 0, sessions: 0, comptes: 0, verifications: 0 };
@@ -342,7 +362,7 @@ it('purger : compte échu, plus d’utilisateur, de session ni de fichier ; le v
   const tracesVoisine = await traces(voisine);
 
   const bilan = await passe();
-  expect(bilan).toEqual({ comptes: 1, orphelins: 0, echecs: 0 });
+  expect(bilan).toEqual({ comptes: 1, orphelins: 0, suspects: 0, echecs: 0 });
   expect(await etat(echue.entrepriseId)).toEqual(await etatVide());
   expect(await traces(echue)).toEqual(SANS_TRACE);
   expect(await seConnecte(echue)).toBe(false);
@@ -356,7 +376,7 @@ it('purger : repassée aussitôt, elle ne trouve plus rien ({ orphelins: 0, comp
   const echue = await entrepriseGarnie();
   await echoir(echue, 40);
   expect((await passe()).comptes).toBe(1);
-  expect(await passe()).toEqual({ comptes: 0, orphelins: 0, echecs: 0 });
+  expect(await passe()).toEqual({ comptes: 0, orphelins: 0, suspects: 0, echecs: 0 });
 });
 
 it('purger : une demande de moins de 30 jours ou sans demande n’est jamais purgée', async () => {
@@ -364,7 +384,7 @@ it('purger : une demande de moins de 30 jours ou sans demande n’est jamais pur
   const sansDemande = await entrepriseGarnie();
   await echoir(dansLeDelai, 29);
   const avant = [await etat(dansLeDelai.entrepriseId), await etat(sansDemande.entrepriseId)];
-  expect(await passe()).toEqual({ comptes: 0, orphelins: 0, echecs: 0 });
+  expect(await passe()).toEqual({ comptes: 0, orphelins: 0, suspects: 0, echecs: 0 });
   expect([await etat(dansLeDelai.entrepriseId), await etat(sansDemande.entrepriseId)]).toEqual(
     avant,
   );
@@ -423,7 +443,7 @@ it('compte/suppression : annuler après 30 jours est refusé (409 SUPPRESSION) e
 
   // La passe purge la demande refusée, et ne touche pas à celle qui a été annulée.
   const bilan = await passe();
-  expect(bilan).toEqual({ comptes: 1, orphelins: 0, echecs: 0 });
+  expect(bilan).toEqual({ comptes: 1, orphelins: 0, suspects: 0, echecs: 0 });
   expect(await etat(tardive.entrepriseId)).toEqual(await etatVide());
   expect((await traces(tardive)).utilisateur).toBe(0);
   expect(await etat(dansLesTemps.entrepriseId)).toEqual(avantDansLesTemps);
@@ -448,7 +468,7 @@ it('purger : une demande retirée à la main avant l’effacement n’est pas pu
   });
 
   const bilan = await enCours;
-  expect(bilan).toEqual({ comptes: 1, orphelins: 0, echecs: 0 });
+  expect(bilan).toEqual({ comptes: 1, orphelins: 0, suspects: 0, echecs: 0 });
   expect(await etat(ancienne.entrepriseId)).toEqual(await etatVide());
   // L'autre n'a rien perdu : ni ses lignes, ni ses objets, ni son utilisateur.
   expect(await etat(retiree.entrepriseId)).toEqual(avant);
@@ -470,7 +490,7 @@ it('purger : échec à la suppression en base, tout est resté (lignes, utilisat
 
   await avecRefus('public.entreprises', `old.id = '${bloquee.entrepriseId}'`, async () => {
     const bilan = await passe();
-    expect(bilan).toEqual({ comptes: 1, orphelins: 0, echecs: 1 });
+    expect(bilan).toEqual({ comptes: 1, orphelins: 0, suspects: 0, echecs: 1 });
     // Une seule transaction : le refus n'a laissé aucun état à demi, et les fichiers ne sont touchés
     // qu'après elle.
     expect(await etat(bloquee.entrepriseId)).toEqual(avant);
@@ -482,7 +502,7 @@ it('purger : échec à la suppression en base, tout est resté (lignes, utilisat
   });
 
   const suite = await passe();
-  expect(suite).toEqual({ comptes: 1, orphelins: 0, echecs: 0 });
+  expect(suite).toEqual({ comptes: 1, orphelins: 0, suspects: 0, echecs: 0 });
   expect(await etat(bloquee.entrepriseId)).toEqual(await etatVide());
   expect(await traces(bloquee)).toEqual(SANS_TRACE);
 });
@@ -494,13 +514,13 @@ it('purger : échec à la suppression de l’utilisateur, l’entreprise reste e
   const tracesAvant = await traces(compte);
 
   await avecRefus('public.utilisateurs', `old.id = '${compte.userId}'`, async () => {
-    expect(await passe()).toEqual({ comptes: 0, orphelins: 0, echecs: 1 });
+    expect(await passe()).toEqual({ comptes: 0, orphelins: 0, suspects: 0, echecs: 1 });
     // L'entreprise est supprimée dans la même transaction que l'utilisateur : rien n'a bougé.
     expect(await etat(compte.entrepriseId)).toEqual(avant);
     expect(await traces(compte)).toEqual(tracesAvant);
   });
 
-  expect(await passe()).toEqual({ comptes: 1, orphelins: 0, echecs: 0 });
+  expect(await passe()).toEqual({ comptes: 1, orphelins: 0, suspects: 0, echecs: 0 });
   expect(await etat(compte.entrepriseId)).toEqual(await etatVide());
   expect(await traces(compte)).toEqual(SANS_TRACE);
 });
@@ -520,13 +540,16 @@ it('purger : échec à l’effacement des fichiers après la base, le balayage d
   expect(apres.lignes).toEqual((await etatVide()).lignes);
   expect(apres.objets).toEqual({ factures: 1, fichiers: 2 });
   expect(await traces(compte)).toEqual(SANS_TRACE);
+  // La pierre tombale reste tant que les dossiers ne sont pas vides.
+  expect(await pierres()).toContain(compte.entrepriseId);
 
-  // L'entreprise n'est plus dans la liste des échues : le balayage seul retrouve ses fichiers, même
+  // L'entreprise n'est plus dans la liste des échues : sa pierre tombale ramène ses fichiers, même
   // tout récents.
   const suite = await passe();
-  expect(suite).toEqual({ comptes: 0, orphelins: 3, echecs: 0 });
+  expect(suite).toEqual({ comptes: 0, orphelins: 3, suspects: 0, echecs: 0 });
   expect(await etat(compte.entrepriseId)).toEqual(await etatVide());
-  expect(await passe()).toEqual({ comptes: 0, orphelins: 0, echecs: 0 });
+  expect(await pierres()).not.toContain(compte.entrepriseId);
+  expect(await passe()).toEqual({ comptes: 0, orphelins: 0, suspects: 0, echecs: 0 });
 });
 
 it('purger : une ligne tenue par une transaction fait attendre la suppression quelques secondes, pas davantage', async () => {
@@ -560,7 +583,7 @@ it('purger : une ligne tenue par une transaction fait attendre la suppression qu
     }),
   );
   // L'entreprise libre est purgée ; l'autre est reprise la nuit suivante.
-  expect(attente.bilan).toEqual({ comptes: 1, orphelins: 0, echecs: 1 });
+  expect(attente.bilan).toEqual({ comptes: 1, orphelins: 0, suspects: 0, echecs: 1 });
   const duree = attente.fin - attente.debut;
   expect(duree, `${duree} ms`).toBeGreaterThanOrEqual(4_000);
   expect(duree, `${duree} ms`).toBeLessThan(30_000);
@@ -568,7 +591,7 @@ it('purger : une ligne tenue par une transaction fait attendre la suppression qu
   expect(await etat(libre.entrepriseId)).toEqual(await etatVide());
 
   // La ligne rendue, la passe suivante achève.
-  expect(await passe()).toEqual({ comptes: 1, orphelins: 0, echecs: 0 });
+  expect(await passe()).toEqual({ comptes: 1, orphelins: 0, suspects: 0, echecs: 0 });
   expect(await etat(tenue.entrepriseId)).toEqual(await etatVide());
 });
 
@@ -590,13 +613,13 @@ it('purger : PDF orphelin de 23 h gardé, de 25 h supprimé ; rattaché, récent
 
   // Les objets viennent d'être déposés : à 23 h d'avance ils ont 23 h, aucun n'est orphelin.
   const tot = await passe(new Date(Date.now() + heures(23)));
-  expect(tot).toEqual({ comptes: 0, orphelins: 0, echecs: 0 });
+  expect(tot).toEqual({ comptes: 0, orphelins: 0, suspects: 0, echecs: 0 });
   expect(await existe('factures', vingtTroisHeures)).toBe(true);
 
   // À 25 h, tous ont 25 h. Le PDF de la facture, lui, est rattaché : il reste, comme un fichier de
   // l'utilisateur (autre bucket), quel que soit l'âge.
   const tard = await passe(new Date(Date.now() + heures(25)));
-  expect(tard).toEqual({ comptes: 0, orphelins: 3, echecs: 0 });
+  expect(tard).toEqual({ comptes: 0, orphelins: 3, suspects: 0, echecs: 0 });
   expect(await existe('factures', vingtTroisHeures)).toBe(false);
   expect(await existe('factures', vingtCinqHeures)).toBe(false);
   expect(await existe('factures', recent)).toBe(false);
@@ -608,6 +631,7 @@ it('purger : PDF orphelin de 23 h gardé, de 25 h supprimé ; rattaché, récent
   expect(await passe(new Date(Date.now() + heures(25)))).toEqual({
     comptes: 0,
     orphelins: 0,
+    suspects: 0,
     echecs: 0,
   });
 });
@@ -620,37 +644,89 @@ it('purger : plus d’une centaine d’orphelins sont tous effacés, par lots', 
     await Promise.all(noms.slice(i, i + 25).map((nom) => deposer('factures', nom)));
   }
   const bilan = await passe(new Date(Date.now() + heures(72)));
-  expect(bilan).toEqual({ comptes: 0, orphelins: 250, echecs: 0 });
+  expect(bilan).toEqual({ comptes: 0, orphelins: 250, suspects: 0, echecs: 0 });
   expect((await etat(compte.entrepriseId)).objets.factures).toBe(0);
 });
 
-it('purger : un dossier d’entreprise disparue est effacé, quel que soit l’âge ; simule/ suit la règle des PDF ; un autre dossier de fichiers reste', async () => {
+it('purger : un dossier d’entreprise absente de la base mais sans pierre tombale est gardé ; avec pierre tombale il est vidé et la pierre retirée', async () => {
   const vivante = await creerCompte();
-  const disparue = crypto.randomUUID();
-  await deposer('factures', `${disparue}/recent.pdf`);
-  await deposer('fichiers', `${disparue}/logo`, PNG);
-  await deposer('fichiers', `${disparue}/dossier/profond.png`, PNG);
+  const inconnue = crypto.randomUUID();
+  const purgee = crypto.randomUUID();
+  for (const dossier of [inconnue, purgee]) {
+    await deposer('factures', `${dossier}/recent.pdf`);
+    await deposer('fichiers', `${dossier}/logo`, PNG);
+    await deposer('fichiers', `${dossier}/dossier/profond.png`, PNG);
+  }
   await deposer('factures', 'simule/trace.eml');
   await deposer('fichiers', 'divers/note.txt');
   await deposer('fichiers', `${vivante.entrepriseId}/logo`, PNG);
+  await base((q) => q`insert into entreprises_purgees (id) values (${purgee})`);
 
-  // Rien n'a un jour : seul le dossier de l'entreprise disparue part.
-  expect(await passe()).toEqual({ comptes: 0, orphelins: 3, echecs: 0 });
-  expect(await lister('factures', `${disparue}/`)).toEqual([]);
-  expect(await lister('fichiers', `${disparue}/`)).toEqual([]);
+  // Même à 30 jours d'avance, l'inconnue n'est pas touchée (ses PDF sont de toute façon sans entreprise).
+  const bilan = await passe(new Date(Date.now() + heures(30 * 24)));
+  expect(bilan).toEqual({ comptes: 0, orphelins: 3, suspects: 0, echecs: 0 });
+  expect(await lister('factures', `${purgee}/`)).toEqual([]);
+  expect(await lister('fichiers', `${purgee}/`)).toEqual([]);
+  expect(await pierres()).not.toContain(purgee);
+  expect(await lister('factures', `${inconnue}/`)).toHaveLength(1);
+  expect(await lister('fichiers', `${inconnue}/`)).toHaveLength(2);
   expect(await lister('factures', 'simule/')).toEqual(['simule/trace.eml']);
   expect(await lister('fichiers', 'divers/')).toEqual(['divers/note.txt']);
   expect(await lister('fichiers', `${vivante.entrepriseId}/`)).toHaveLength(1);
+});
 
-  // Passé un jour, la trace du simulateur (rattachée à aucune facture) part aussi, mais pas `fichiers`.
-  expect(await passe(new Date(Date.now() + heures(25)))).toEqual({
+it('purger : un PDF sans facture de 25 h est effacé, de 8 jours gardé et compté (suspect), de 23 h gardé', async () => {
+  const compte = await creerCompte();
+  const e = compte.entrepriseId;
+  const ages = new Map([
+    [`${e}/a-23h.pdf`, 23],
+    [`${e}/a-25h.pdf`, 25],
+    [`${e}/a-8j.pdf`, 8 * 24],
+  ]);
+  for (const chemin of ages.keys()) await deposer('factures', chemin);
+  const vieux = vieilli((chemin) => ages.get(chemin) ?? 0);
+
+  const bilan = await passe(new Date(), vieux);
+  expect(bilan).toEqual({ comptes: 0, orphelins: 1, suspects: 1, echecs: 0 });
+  expect(await stockage().lire('factures', `${e}/a-25h.pdf`)).toBeUndefined();
+  expect(await stockage().lire('factures', `${e}/a-23h.pdf`)).toBeDefined();
+  expect(await stockage().lire('factures', `${e}/a-8j.pdf`)).toBeDefined();
+  // Le suspect reste compté à chaque passe, jamais effacé.
+  expect(await passe(new Date(), vieux)).toEqual({
     comptes: 0,
-    orphelins: 1,
+    orphelins: 0,
+    suspects: 1,
     echecs: 0,
   });
-  expect(await lister('factures', 'simule/')).toEqual([]);
-  expect(await lister('fichiers', 'divers/')).toEqual(['divers/note.txt']);
-  expect(await lister('fichiers', `${vivante.entrepriseId}/`)).toHaveLength(1);
+});
+
+it('purger : sans aucune entreprise en base, rien n’est effacé dans aucun bucket et la passe est un échec', async () => {
+  const vide = await baseDeTest();
+  const dossier = crypto.randomUUID();
+  await deposer('factures', `${dossier}/vieux.pdf`);
+  await deposer('fichiers', `${dossier}/logo`, PNG);
+  await deposer('fichiers', `${dossier}/dossier/profond.png`, PNG);
+  // Une base vide qui porte pourtant la pierre tombale du dossier : sans entreprise, rien n'est jugé.
+  await systeme(vide, (q) => q`insert into entreprises_purgees (id) values (${dossier})`);
+
+  const bilan = await purger(
+    { sql: vide, stockage: stockage() },
+    new Date(Date.now() + heures(72)),
+  );
+  expect(bilan).toEqual({ comptes: 0, orphelins: 0, suspects: 0, echecs: 1 });
+  expect(await lister('factures', `${dossier}/`)).toHaveLength(1);
+  expect(await lister('fichiers', `${dossier}/`)).toHaveLength(2);
+
+  // La commande sort en erreur de même, et n'efface rien.
+  const ko = lancerCommande(urlDe(vide));
+  expect(ko.status, ko.stderr).toBe(1);
+  expect(JSON.parse(ko.stdout.trim())).toEqual({
+    comptes: 0,
+    orphelins: 0,
+    suspects: 0,
+    echecs: 1,
+  });
+  expect(await lister('factures', `${dossier}/`)).toHaveLength(1);
 });
 
 // ---------------------------------------------------------------------------------------------
