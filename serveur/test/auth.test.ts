@@ -171,6 +171,37 @@ async function empreinte(id: string): Promise<string> {
 }
 
 describe('inscription', () => {
+  it('FACTURX_INSCRIPTIONS fermé : 403 INSCRIPTIONS_FERMEES, ni compte ni courriel ; la connexion reste', async () => {
+    const config = { ...configDeTest, databaseUrl: urlDe(sql), facturxInscriptions: false };
+    const fermee = creerAuth(config, sql, mailpitEnvoyeur);
+    const appFermee = creerApp({ config, sql, stockage: {} as Stockage, auth: fermee });
+    try {
+      const ip = nouvelleIp();
+      const email = adresse('fermee');
+      const rep = await appFermee.request('/serveur/auth/sign-up/email', {
+        method: 'POST',
+        headers: { origin: ORIGINE, 'x-real-ip': ip, 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password: 'motdepasse-1', name: '', cgu_version: '2026-11' }),
+      });
+      expect(rep.status).toBe(403);
+      expect(((await rep.json()) as { code: string }).code).toBe('INSCRIPTIONS_FERMEES');
+      expect(await utilisateur(email)).toBeUndefined();
+      expect(await nombreDeCourriels(email)).toBe(0);
+
+      // Un compte existant (repris de Supabase) se connecte toujours.
+      const migre = adresse('fermee-migre');
+      await compteMigre(migre, 'secret');
+      const connexion = await appFermee.request('/serveur/auth/sign-in/email', {
+        method: 'POST',
+        headers: { origin: ORIGINE, 'x-real-ip': ip, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: migre, password: 'secret' }),
+      });
+      expect(connexion.status).toBe(200);
+    } finally {
+      await fermerAuth(fermee);
+    }
+  });
+
   it('inscription sans CGU refusée', async () => {
     const ip = nouvelleIp();
     const email = adresse('sans-cgu');

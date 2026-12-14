@@ -20,6 +20,12 @@ export interface Config {
   relancesExpediteur: string;
   /** `FACTURX_TESTS=1` : les points d'appui des tests de bout en bout (horloge, courriels). */
   facturxTests: boolean;
+  /**
+   * `FACTURX_INSCRIPTIONS=1` : les inscriptions sont ouvertes. Toute autre valeur, ou son absence, les
+   * ferme (403 `INSCRIPTIONS_FERMEES`) : le serveur est joignable dès son premier déploiement, bien
+   * avant la bascule (docs/compte.md, 12.4). La connexion des comptes existants n'en dépend pas.
+   */
+  facturxInscriptions: boolean;
 }
 
 /** Les variables obligatoires, dans l'ordre où l'absence est signalée. */
@@ -62,5 +68,6 @@ export function lireConfig(env: Record<string, string | undefined> = process.env
     compteExpediteur: v('COMPTE_EXPEDITEUR'),
     relancesExpediteur: v('RELANCES_EXPEDITEUR'),
     facturxTests: env.FACTURX_TESTS === '1',
+    facturxInscriptions: env.FACTURX_INSCRIPTIONS === '1',
   };
 }

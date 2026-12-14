@@ -50,6 +50,9 @@ services:
       BREVO_API_KEY: ${BREVO_API_KEY:?}
       COMPTE_EXPEDITEUR: ${COMPTE_EXPEDITEUR:?}
       RELANCES_EXPEDITEUR: ${RELANCES_EXPEDITEUR:?}
+      # Les inscriptions : fermées (`0`) par défaut, jusqu'à la réouverture de la bascule
+      # (docs/compte.md, 12.4) ; `1` les ouvre. La connexion des comptes existants n'en dépend pas.
+      FACTURX_INSCRIPTIONS: ${FACTURX_INSCRIPTIONS:-0}
     expose:
       - '3000'
     # `/serveur/*` de l'origine du site, directement vers ce conteneur, sans `stripprefix` (le serveur

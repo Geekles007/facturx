@@ -330,6 +330,14 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
 
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        // Fermées tant que `FACTURX_INSCRIPTIONS` ne vaut pas `1` (config.ts) : avant tout le reste,
+        // pour qu'aucun compte ne se crée ni qu'aucun courriel ne parte.
+        if (ctx.path === '/sign-up/email' && !config.facturxInscriptions) {
+          throw new APIError('FORBIDDEN', {
+            code: 'INSCRIPTIONS_FERMEES',
+            message: 'Les inscriptions sont fermées pour le moment.',
+          });
+        }
         if (ctx.path === '/sign-up/email') {
           const version = (ctx.body as { cgu_version?: unknown } | undefined)?.cgu_version;
           if (typeof version !== 'string' || !VERSION_CGU.test(version)) {

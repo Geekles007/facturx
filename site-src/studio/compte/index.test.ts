@@ -417,6 +417,13 @@ describe('inscrire', () => {
       t.compte.errors.invalidEmail,
     );
   });
+
+  it('dit que les inscriptions sont fermées (403 INSCRIPTIONS_FERMEES, avant la réouverture)', async () => {
+    serveur.inscrire.mockRejectedValueOnce(refus(403, 'INSCRIPTIONS_FERMEES'));
+    await expect(inscrire('a@exemple.test', '12345678', CGU_VERSION)).rejects.toThrow(
+      t.compte.errors.signupClosed,
+    );
+  });
 });
 
 describe('connecter', () => {

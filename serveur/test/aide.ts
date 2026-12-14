@@ -174,6 +174,7 @@ export const configDeTest = lireConfig({
   COMPTE_EXPEDITEUR: 'compte@ibird.dev',
   RELANCES_EXPEDITEUR: 'relances@ibird.dev',
   FACTURX_TESTS: '1',
+  FACTURX_INSCRIPTIONS: '1',
 });
 
 const prefixes: string[] = [];

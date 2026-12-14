@@ -60,6 +60,7 @@ jobs:
             and (.services.migrer.command == ["node", "dist/migrer-cli.js"])
             and (.services.serveur.environment | has("DATABASE_URL_PROPRIETAIRE") | not)
             and (.services.serveur.environment | has("FACTURX_TESTS") | not)
+            and (.services.serveur.environment.FACTURX_INSCRIPTIONS == "0")
             and (.services.serveur.ports == null)
             and (.services.migrer.ports == null)
             and (.services.serveur.depends_on.migrer.condition == "service_completed_successfully")

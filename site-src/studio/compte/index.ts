@@ -232,6 +232,8 @@ const ERREURS: Record<string, keyof Strings['compte']['errors']> = {
   PASSWORD_TOO_SHORT: 'tooShort',
   PASSWORD_TOO_LONG: 'weak',
   INVALID_EMAIL: 'invalidEmail',
+  // Le serveur ferme les inscriptions jusqu'à la réouverture de la bascule (`FACTURX_INSCRIPTIONS`).
+  INSCRIPTIONS_FERMEES: 'signupClosed',
   // Le mot de passe actuel, au changement de mot de passe.
   INVALID_PASSWORD: 'currentWrong',
   // La session manque ou a expiré : seul ce code (jamais un mot de passe refusé) le dit.

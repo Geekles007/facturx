@@ -97,6 +97,13 @@ describe('lireConfig', () => {
     expect(() => lireConfig(reste)).toThrow('S3_CLE');
   });
 
+  it('FACTURX_INSCRIPTIONS : les inscriptions ne sont ouvertes qu’avec 1 exactement', () => {
+    expect(lireConfig(ENV).facturxInscriptions).toBe(false);
+    expect(lireConfig({ ...ENV, FACTURX_INSCRIPTIONS: '0' }).facturxInscriptions).toBe(false);
+    expect(lireConfig({ ...ENV, FACTURX_INSCRIPTIONS: 'oui' }).facturxInscriptions).toBe(false);
+    expect(lireConfig({ ...ENV, FACTURX_INSCRIPTIONS: '1' }).facturxInscriptions).toBe(true);
+  });
+
   it('refuse un secret de moins de 32 octets', () => {
     expect(() => lireConfig({ ...ENV, FACTURX_SECRET_AUTH: 'court' })).toThrow('32 octets');
   });
