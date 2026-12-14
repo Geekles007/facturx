@@ -23,6 +23,7 @@ import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import type { Context, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie } from 'hono/cookie';
+import { serialize } from 'hono/utils/cookie';
 import pg from 'pg';
 import type { Sql } from 'postgres';
 import type { CodeErreur, EnvServeur } from '../app.js';
@@ -41,6 +42,11 @@ const DUREE_SESSION = 7 * 24 * 60 * 60;
 /** Le cookie témoin, lisible du Studio : une session est ouverte, le code du compte peut se charger. */
 export const TEMOIN = 'facturx_connecte';
 const ATTRIBUTS_TEMOIN = { path: '/', sameSite: 'strict', secure: true, httpOnly: false } as const;
+
+/** Le `Set-Cookie` qui efface le cookie témoin (même ligne que `deleteCookie` en pose dans `session`). */
+export function effacerTemoin(): string {
+  return serialize(TEMOIN, '', { ...ATTRIBUTS_TEMOIN, maxAge: 0 });
+}
 
 /** Les routes dont la réponse perd le jeton de session (voir le crochet `after`). */
 const SANS_JETON = new Set(['/sign-in/email', '/sign-up/email', '/get-session']);

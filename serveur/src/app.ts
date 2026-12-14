@@ -1,10 +1,15 @@
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
+import { getCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { Sql } from 'postgres';
-import type { Auth, Utilisateur } from './auth/index.js';
+import { type Auth, effacerTemoin, lireSession, TEMOIN, type Utilisateur } from './auth/index.js';
 import type { Config } from './config.js';
 import { exigerOrigine } from './origine.js';
+import * as emettre from './routes/emettre.js';
+import * as importer from './routes/importer.js';
+import * as relancer from './routes/relancer.js';
+import * as suppression from './routes/suppression.js';
 import type { Stockage } from './stockage.js';
 
 /** Ce que les routes reçoivent ; les champs s'ajoutent tâche après tâche. */
@@ -91,6 +96,24 @@ export function erreurInterne(e: unknown): Response {
   );
 }
 
+/**
+ * Monte un gestionnaire `(req) => Response` des routes de comptes. Le gestionnaire lit lui-même la
+ * session (`contexte`) et ne peut rien poser sur sa réponse : c'est ici, une fois pour toutes, que les
+ * `Set-Cookie` de Better Auth (session prolongée) sont recopiés sur elle, et que le cookie témoin est
+ * effacé quand il n'y a plus de session, comme le fait `session(c)` pour les routes de données.
+ */
+function monter(deps: Dependances, gestionnaire: (req: Request) => Promise<Response>) {
+  return async (c: Context<EnvServeur>): Promise<Response> => {
+    const { utilisateur, cookies } = await lireSession(deps.auth, c.req.raw.headers);
+    const reponse = await gestionnaire(c.req.raw);
+    // Une copie : les en-têtes d'une `Response` rendue par un gestionnaire ne sont pas toujours modifiables.
+    const sortie = new Response(reponse.body, reponse);
+    for (const v of cookies) sortie.headers.append('set-cookie', v);
+    if (!utilisateur && getCookie(c, TEMOIN)) sortie.headers.append('set-cookie', effacerTemoin());
+    return sortie;
+  };
+}
+
 export function creerApp(deps: Dependances): Hono<EnvServeur> {
   const app = new Hono<EnvServeur>();
 
@@ -102,6 +125,12 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
 
   // Better Auth répond lui-même, à son format d'erreur (`{ code, message }`, ses codes).
   app.on(['GET', 'POST'], '/serveur/auth/*', (c) => deps.auth.handler(c.req.raw));
+
+  // Les routes de comptes (spec § 7, § 9, § 12), reprises des Edge Functions.
+  app.post('/serveur/emettre', monter(deps, emettre.gestionnaire(deps)));
+  app.post('/serveur/importer', monter(deps, importer.gestionnaire(deps)));
+  app.post('/serveur/relancer', monter(deps, relancer.gestionnaire(deps)));
+  app.post('/serveur/compte/suppression', monter(deps, suppression.gestionnaire(deps)));
 
   app.get('/serveur/sante', async (c) => {
     try {
