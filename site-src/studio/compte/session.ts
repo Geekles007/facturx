@@ -60,25 +60,43 @@ export function oublierSession(): void {
   }
 }
 
-/** Le fragment que Supabase met après le premier des deux liens d'un changement d'adresse. */
-const CONFIRMATION_PARTIELLE = /[#&]message=Confirmation(?:\+|%20)link(?:\+|%20)accepted/i;
+/** Les actions que portent les liens des courriels du serveur (`serveur/src/auth/index.ts`). */
+export type ActionDeLien = 'confirmer' | 'reinitialiser' | 'changer-adresse' | 'confirmer-adresse';
+
+/** Ce qu'un lien reçu par courriel apporte : l'action, son jeton, et la langue du courriel. */
+export interface RetourDeLien {
+  action: ActionDeLien;
+  jeton: string;
+  langue: 'fr' | 'en';
+}
+
+const ACTIONS: readonly string[] = [
+  'confirmer',
+  'reinitialiser',
+  'changer-adresse',
+  'confirmer-adresse',
+];
+
+/** Les noms que les liens des courriels mettent dans le fragment de l'adresse. */
+const PARAMETRES_DE_RETOUR = ['action', 'jeton', 'langue'];
 
 /**
- * Nature du retour d'un lien reçu par e-mail (confirmation, réinitialisation, changement
- * d'adresse) : `code` quand Supabase renvoie le code du flux PKCE, `erreur` quand le lien est
- * périmé ou invalide, `message` pour le premier des deux liens d'un changement d'adresse —
- * Supabase le dit, en anglais, dans le fragment (`#message=Confirmation link accepted…`) ; un
- * autre `message` n'en est pas un, et ne fait pas charger `supabase-js` —, rien pour une adresse
- * ordinaire. Le fragment `#access_token=…` du flux implicite n'en est pas un : le client n'accepte
- * que PKCE, qui lie la session au navigateur de la demande, et un lien fabriqué avec les jetons d'un
- * autre compte ne peut donc pas y ouvrir de session.
+ * Le retour d'un lien reçu par courriel : `#action=…&jeton=…&langue=…`. Le jeton est dans le
+ * fragment, que le navigateur n'envoie pas : il ne figure dans aucun journal d'accès du site. Rien
+ * pour une adresse ordinaire, ni pour une action inconnue ou sans jeton. Ne retire rien de l'adresse :
+ * `effacerRetourDeLien` le fait une fois le lien traité.
  */
-export function retourDeLien(): 'code' | 'erreur' | 'message' | undefined {
+export function retourDeLien(): RetourDeLien | undefined {
   try {
-    const { search, hash } = globalThis.location;
-    if (/[?#&]error_(?:code|description)=/.test(search + hash)) return 'erreur';
-    if (/[?&]code=/.test(search)) return 'code';
-    if (CONFIRMATION_PARTIELLE.test(hash)) return 'message';
+    const fragment = new URLSearchParams(globalThis.location.hash.slice(1));
+    const action = fragment.get('action');
+    const jeton = fragment.get('jeton');
+    if (!action || !ACTIONS.includes(action) || !jeton) return undefined;
+    return {
+      action: action as ActionDeLien,
+      jeton,
+      langue: fragment.get('langue') === 'en' ? 'en' : 'fr',
+    };
   } catch {
     // Hors d'un navigateur : aucun lien n'a ramené ici.
   }
@@ -104,21 +122,21 @@ export function creationDemandee(): boolean {
   }
 }
 
-/** Les paramètres que Supabase ajoute à l'adresse de retour. */
-const PARAMETRES_DE_RETOUR = ['code', 'error', 'error_code', 'error_description', 'message'];
-
 /**
- * Retire de l'adresse le code ou l'erreur du retour de lien, une fois traités : un rechargement
- * ne les rejoue pas. Une ancre ordinaire du fragment reste ; le fragment d'une erreur s'en va.
+ * Retire de l'adresse l'action, le jeton et la langue du lien, une fois traités : un rechargement, un
+ * favori ou l'historique ne les rejouent pas, et le jeton ne reste pas affiché. Une ancre ordinaire du
+ * fragment reste.
  */
 export function effacerRetourDeLien(): void {
   try {
     const url = new URL(globalThis.location.href);
-    for (const nom of PARAMETRES_DE_RETOUR) url.searchParams.delete(nom);
     const fragment = new URLSearchParams(url.hash.slice(1));
-    if (PARAMETRES_DE_RETOUR.some((nom) => fragment.has(nom))) url.hash = '';
+    if (!PARAMETRES_DE_RETOUR.some((nom) => fragment.has(nom))) return;
+    for (const nom of PARAMETRES_DE_RETOUR) fragment.delete(nom);
+    const reste = fragment.toString();
+    url.hash = reste;
     globalThis.history.replaceState(globalThis.history.state, '', url.href);
   } catch {
-    // Hors d'un navigateur, ou historique indisponible : l'adresse garde ses paramètres.
+    // Hors d'un navigateur, ou historique indisponible : l'adresse garde son fragment.
   }
 }

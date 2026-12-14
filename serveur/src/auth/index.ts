@@ -7,7 +7,8 @@
  * Better Auth ne sait pas poser `set local role` à chaque transaction.
  *
  * Les liens des courriels mènent au Studio, qui appelle ensuite l'API de Better Auth :
- *   `{FACTURX_ORIGINE}/studio/?action=…&jeton=…` (ou `/en/studio/` en anglais), où `action` vaut
+ *   `{FACTURX_ORIGINE}/studio/#action=…&jeton=…&langue=…` (ou `/en/studio/` en anglais ; le jeton est
+ * dans le fragment, hors des journaux du site), où `action` vaut
  *   - `confirmer` : confirmer l'adresse d'inscription, `GET /serveur/auth/verify-email?token=jeton` ;
  *   - `reinitialiser` : choisir un nouveau mot de passe,
  *     `POST /serveur/auth/reset-password { token: jeton, newPassword }` ;
@@ -61,8 +62,9 @@ const VERSION_CGU = /^[0-9]{4}-[0-9]{2}$/;
 /** Le lien du Studio pour `action`, dans la langue du courriel. */
 function lienStudio(config: Config, langue: 'fr' | 'en', action: string, jeton: string): string {
   const url = new URL(`${langue === 'en' ? '/en' : ''}/studio/`, config.facturxOrigine);
-  url.searchParams.set('action', action);
-  url.searchParams.set('jeton', jeton);
+  // Dans le fragment, que le navigateur n'envoie jamais : le jeton n'entre pas dans les journaux
+  // d'accès du site (nginx, GoAccess). C'est le Studio qui le lit, puis le retire de l'adresse.
+  url.hash = new URLSearchParams({ action, jeton, langue }).toString();
   return url.href;
 }
 

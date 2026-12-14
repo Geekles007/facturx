@@ -86,11 +86,19 @@ function enTeteCookie(rep: Response): string {
     .join('; ');
 }
 
-/** Le lien vers le Studio d'un courriel, et ses paramètres. */
-function lien(texte: string): URL {
-  const trouve = texte.match(/http:\/\/localhost:3000\/(?:en\/)?studio\/\?[^\s"<>]+/);
+/** Les paramètres du lien vers le Studio d'un courriel : ils sont dans le fragment, jamais dans la requête. */
+interface LienStudio {
+  chemin: string;
+  requete: string;
+  param(nom: string): string | null;
+}
+
+function lien(texte: string): LienStudio {
+  const trouve = texte.match(/http:\/\/localhost:3000\/(?:en\/)?studio\/[^\s"<>]*/);
   if (!trouve) throw new Error(`aucun lien vers le Studio dans :\n${texte}`);
-  return new URL(trouve[0]);
+  const url = new URL(trouve[0]);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  return { chemin: url.pathname, requete: url.search, param: (nom) => fragment.get(nom) };
 }
 
 async function inscrire(email: string, ip: string, motDePasse = 'motdepasse-1', langue?: string) {
@@ -108,7 +116,7 @@ async function connecter(email: string, motDePasse: string, ip: string) {
 async function compteConnecte(email: string, ip: string, motDePasse = 'motdepasse-1') {
   expect((await inscrire(email, ip, motDePasse)).status).toBe(200);
   const [c] = await courriels(email);
-  const jeton = lien(c?.texte ?? '').searchParams.get('jeton');
+  const jeton = lien(c?.texte ?? '').param('jeton');
   const conf = await appeler(`/serveur/auth/verify-email?token=${jeton}`, { methode: 'GET', ip });
   expect(conf.status).toBe(200);
   const rep = await connecter(email, motDePasse, ip);
@@ -182,17 +190,17 @@ describe('inscription', () => {
     const [c] = await courriels(email);
     expect(c?.objet).toMatch(/Confirmez/);
     const url = lien(c?.texte ?? '');
-    expect(url.pathname).toBe('/studio/');
-    expect(url.searchParams.get('action')).toBe('confirmer');
-    expect(c?.html).toContain(url.searchParams.get('jeton'));
+    expect(url.chemin).toBe('/studio/');
+    // Le jeton n'est jamais dans la requête : elle arrive dans les journaux d'accès du site.
+    expect(url.requete).toBe('');
+    expect(url.param('langue')).toBe('fr');
+    expect(url.param('action')).toBe('confirmer');
+    expect(c?.html).toContain(url.param('jeton'));
 
-    const conf = await appeler(
-      `/serveur/auth/verify-email?token=${url.searchParams.get('jeton')}`,
-      {
-        methode: 'GET',
-        ip,
-      },
-    );
+    const conf = await appeler(`/serveur/auth/verify-email?token=${url.param('jeton')}`, {
+      methode: 'GET',
+      ip,
+    });
     expect(conf.status).toBe(200);
     expect((await utilisateur(email))?.email_verifie).toBe(true);
 
@@ -243,7 +251,9 @@ describe('inscription', () => {
     expect((await inscrire(email, ip, 'motdepasse-1', 'en')).status).toBe(200);
     const [c] = await courriels(email);
     expect(c?.objet).toMatch(/Confirm/);
-    expect(lien(c?.texte ?? '').pathname).toBe('/en/studio/');
+    const url = lien(c?.texte ?? '');
+    expect(url.chemin).toBe('/en/studio/');
+    expect(url.param('langue')).toBe('en');
   });
 
   it('mot de passe de 7 caractères refusé à l’inscription', async () => {
@@ -320,8 +330,8 @@ describe('réinitialisation', () => {
     const [c] = await courriels(email);
     expect(c?.objet).toMatch(/mot de passe/i);
     const url = lien(c?.texte ?? '');
-    expect(url.searchParams.get('action')).toBe('reinitialiser');
-    const jeton = url.searchParams.get('jeton');
+    expect(url.param('action')).toBe('reinitialiser');
+    const jeton = url.param('jeton');
 
     const court = await appeler('/serveur/auth/reset-password', {
       ip,
@@ -367,27 +377,28 @@ describe('changement d’adresse', () => {
     expect(premier?.objet).toMatch(/adresse/i);
     expect(premier?.texte).toContain(nouvelle);
     const url1 = lien(premier?.texte ?? '');
-    expect(url1.searchParams.get('action')).toBe('changer-adresse');
+    expect(url1.param('action')).toBe('changer-adresse');
     expect(await nombreDeCourriels(nouvelle)).toBe(0);
     expect((await utilisateur(ancienne))?.id).toBe(id);
 
     // 2. L'ancienne confirme : la nouvelle reçoit son lien ; rien n'a changé.
-    const conf1 = await appeler(
-      `/serveur/auth/verify-email?token=${url1.searchParams.get('jeton')}`,
-      { methode: 'GET', ip, cookie },
-    );
+    const conf1 = await appeler(`/serveur/auth/verify-email?token=${url1.param('jeton')}`, {
+      methode: 'GET',
+      ip,
+      cookie,
+    });
     expect(conf1.status).toBe(200);
     expect((await utilisateur(ancienne))?.id).toBe(id);
     expect(await utilisateur(nouvelle)).toBeUndefined();
     const [second] = await courriels(nouvelle);
     const url2 = lien(second?.texte ?? '');
-    expect(url2.searchParams.get('action')).toBe('confirmer-adresse');
+    expect(url2.param('action')).toBe('confirmer-adresse');
 
     // 3. La nouvelle confirme : l'adresse change, en minuscules, toujours confirmée.
-    const conf2 = await appeler(
-      `/serveur/auth/verify-email?token=${url2.searchParams.get('jeton')}`,
-      { methode: 'GET', ip },
-    );
+    const conf2 = await appeler(`/serveur/auth/verify-email?token=${url2.param('jeton')}`, {
+      methode: 'GET',
+      ip,
+    });
     expect(conf2.status).toBe(200);
     expect(await utilisateur(ancienne)).toBeUndefined();
     const apres = await utilisateur(nouvelle);

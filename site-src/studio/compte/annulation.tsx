@@ -19,7 +19,6 @@ import { useStudio } from '../store.js';
 import { Button, Toasts } from '../ui.js';
 import { Connexion } from './connexion.js';
 import { deconnecter } from './index.js';
-import { DialogueRecuperation } from './motdepasse.js';
 import { aujourdhuiParis } from './suivi.js';
 import { annulerSuppression, DELAI_GRACE_JOURS, datePurge } from './suppression.js';
 
@@ -114,7 +113,6 @@ export function EcranSuppression() {
         </div>
       </main>
       <Connexion />
-      <DialogueRecuperation />
       <Toasts />
     </div>
   );

@@ -1,8 +1,7 @@
 /**
- * Le nouveau mot de passe : le formulaire de la page Entreprise, et le dialogue qui s'ouvre de
- * lui-même quand un lien de réinitialisation a ouvert la session (`PASSWORD_RECOVERY`,
- * `ui.recuperation`). Le dialogue est monté par la navigation du compte et par l'écran d'un compte en
- * suppression : le lien peut arriver sur l'un ou l'autre.
+ * Le changement de mot de passe : le formulaire de la page Entreprise. Le mot de passe choisi après
+ * un lien de réinitialisation passe par le dialogue de connexion (`connexion.tsx`, volet `nouveau`) :
+ * ce lien arrive sans session.
  *
  * Chargé par `import()` avec le reste du compte.
  */
@@ -10,12 +9,14 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { t } from '../i18n.js';
-import { toast, ui, useStudio } from '../store.js';
-import { Button, Dialog, Field, Input } from '../ui.js';
+import { toast } from '../store.js';
+import { Button, Field, Input } from '../ui.js';
 import { changerMotDePasse } from './index.js';
 
 /**
- * Deux saisies du nouveau mot de passe, puis `auth.updateUser`. Les erreurs sont dites sous le
+ * Le mot de passe actuel, deux saisies du nouveau, puis `changerMotDePasse` (le serveur demande l'actuel,
+ * et ferme les autres sessions). Les 8 caractères au moins sont contrôlés par `changerMotDePasse` : rien
+ * ne part en dessous. Les erreurs sont dites sous le
  * formulaire ; une fois changé, le message le dit, les champs se vident, et `apres` est appelé.
  */
 export function FormulaireMotDePasse({
@@ -27,6 +28,7 @@ export function FormulaireMotDePasse({
   autres?: ComponentChildren;
 }) {
   const phrases = t.compte.motDePasse;
+  const [actuel, setActuel] = useState('');
   const [nouveau, setNouveau] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [occupe, setOccupe] = useState(false);
@@ -35,6 +37,10 @@ export function FormulaireMotDePasse({
   const envoyer = async (event: Event): Promise<void> => {
     event.preventDefault();
     if (occupe) return;
+    if (!actuel) {
+      setErreur(phrases.actuelManquant);
+      return;
+    }
     if (!nouveau || !confirmation) {
       setErreur(phrases.manquant);
       return;
@@ -46,7 +52,8 @@ export function FormulaireMotDePasse({
     setErreur(undefined);
     setOccupe(true);
     try {
-      await changerMotDePasse(nouveau);
+      await changerMotDePasse(nouveau, actuel);
+      setActuel('');
       setNouveau('');
       setConfirmation('');
       toast(phrases.change);
@@ -61,6 +68,18 @@ export function FormulaireMotDePasse({
   return (
     <form class="compte-form" noValidate onSubmit={envoyer}>
       <div class="grid">
+        <Field label={phrases.actuel} span={6}>
+          {(id) => (
+            <Input
+              id={id}
+              type="password"
+              value={actuel}
+              onValue={setActuel}
+              autoComplete="current-password"
+              aria-invalid={erreur !== undefined && actuel === '' ? true : undefined}
+            />
+          )}
+        </Field>
         <Field label={phrases.nouveau} span={3}>
           {(id) => (
             <Input
@@ -102,25 +121,5 @@ export function FormulaireMotDePasse({
         </Button>
       </div>
     </form>
-  );
-}
-
-/** Après un lien de réinitialisation : choisir le nouveau mot de passe, ou le remettre à plus tard. */
-export function DialogueRecuperation() {
-  const phrases = t.compte.motDePasse;
-  const ouvert = useStudio((s) => s.ui.recuperation && s.ui.compte !== undefined);
-  const fermer = () => ui({ recuperation: false });
-  return (
-    <Dialog open={ouvert} onClose={fermer} title={phrases.recuperationTitre}>
-      <p class="field-hint">{phrases.recuperationIntro}</p>
-      <FormulaireMotDePasse
-        apres={fermer}
-        autres={
-          <Button variant="ghost" onClick={fermer}>
-            {phrases.plusTard}
-          </Button>
-        }
-      />
-    </Dialog>
   );
 }

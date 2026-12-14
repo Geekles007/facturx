@@ -30,10 +30,12 @@ import { issueInvoice, messageEnAttente } from '../workflows.js';
 import { emettreSurServeur, PLAFOND_CORPS } from './emission.js';
 import type { PersistenceCompte } from './persistence.js';
 
-/** Le client Supabase simulé : `functions.invoke` pour l'émission, `auth.resend` pour la confirmation. */
+/** Le client Supabase simulé : `functions.invoke` pour l'émission, `renvoyerConfirmation` du serveur pour la confirmation. */
 const faux = vi.hoisted(() => ({ invoke: vi.fn(), resend: vi.fn() }));
-vi.mock('./client.js', () => ({
-  client: () => ({ functions: { invoke: faux.invoke }, auth: { resend: faux.resend } }),
+vi.mock('./client.js', () => ({ client: () => ({ functions: { invoke: faux.invoke } }) }));
+vi.mock('./serveur.js', async (original) => ({
+  ...(await original<typeof import('./serveur.js')>()),
+  serveurHttp: () => ({ renvoyerConfirmation: faux.resend }),
 }));
 
 type Brouillon = NonNullable<Loaded['draft']>;
@@ -494,13 +496,9 @@ describe('emettreSurServeur', () => {
     const message = store.get().ui.toast;
     expect(message?.text).toBe(`${t.compte.erreurs.nonConfirme} ${t.compte.emission.aucunNumero}`);
     expect(message?.action?.label).toBe(t.compte.emission.renvoyer);
-    faux.resend.mockResolvedValue({ data: {}, error: null });
+    faux.resend.mockResolvedValue(undefined);
     await message?.action?.run();
-    expect(faux.resend).toHaveBeenCalledWith({
-      type: 'signup',
-      email: COMPTE.email,
-      options: { emailRedirectTo: 'http://localhost:8080/studio/' },
-    });
+    expect(faux.resend).toHaveBeenCalledWith(COMPTE.email, 'fr');
     expect(texteDuMessage()).toBe(t.compte.emission.confirmationRenvoyee(COMPTE.email));
   });
 

@@ -62,6 +62,11 @@ import {
 /** Le client de l'essai en cours : `importerSurServeur` l'emploie par `client()`. */
 const session = vi.hoisted(() => ({ sb: undefined as unknown }));
 vi.mock('./client.js', () => ({ client: () => session.sb }));
+const serveur = vi.hoisted(() => ({ deconnecter: vi.fn() }));
+vi.mock('./serveur.js', async (original) => ({
+  ...(await original<typeof import('./serveur.js')>()),
+  serveurHttp: () => serveur,
+}));
 
 const phrases = t.compte.importation;
 
@@ -1073,12 +1078,11 @@ describe('la proposition d’import à la première connexion', () => {
   test('se déconnecter puis se reconnecter : ni reproposé (fait, refusé), ni second brouillon (Ruling 61)', async () => {
     await remplirLocal();
     compteQuiRetient({ oui: true });
-    const signOut = vi.fn().mockResolvedValue({ error: null });
+    const signOut = serveur.deconnecter.mockResolvedValue(undefined);
     session.sb = {
       functions: {
         invoke: vi.fn().mockResolvedValue({ data: { id: 'f', numero: 'x' }, error: null }),
       },
-      auth: { signOut },
     };
     vi.stubGlobal('location', { reload: vi.fn() });
     const reconnecter = () =>

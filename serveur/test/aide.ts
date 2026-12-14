@@ -295,7 +295,7 @@ export async function ouvrirSession(
   });
   if (inscription.status !== 200) throw new Error(`inscription : ${inscription.status}`);
   const [courriel] = await courriels(email);
-  const jeton = /[?&]jeton=([^&\s"<>]+)/.exec(courriel?.texte ?? '')?.[1];
+  const jeton = /[#&]jeton=([^&\s"<>]+)/.exec(courriel?.texte ?? '')?.[1];
   if (!jeton) throw new Error(`aucun lien de confirmation pour ${email}`);
   const confirmation = await appeler(`/serveur/auth/verify-email?token=${jeton}`, 'GET');
   if (confirmation.status !== 200) throw new Error(`confirmation : ${confirmation.status}`);

@@ -1,20 +1,16 @@
 /**
  * Le compte, côté navigateur : restaurer la session au démarrage, créer un compte, se connecter,
- * réinitialiser le mot de passe, changer d'adresse ou de mot de passe, se déconnecter.
+ * réinitialiser le mot de passe, changer d'adresse ou de mot de passe, se déconnecter. Tout passe par
+ * le serveur du compte (`serveur.ts`, `/serveur/*`) ; la session est un cookie `HttpOnly` que le
+ * script ne voit pas, et que révèle seul le cookie témoin `facturx_connecte` (`session.ts`).
  *
- * Ce module et `client.ts` sont les seuls à tirer `supabase-js` : on n'y arrive que par `import()`
- * (main.tsx quand une session est probable, le dialogue de connexion sinon). Les erreurs de
- * l'authentification sont traduites en phrases de l'interface ; `connecter`, `inscrire` (quand la
- * session s'ouvre sans confirmation) et `deconnecter` rechargent la page, qui repart d'une
+ * On n'arrive ici que par `import()` (main.tsx quand une session est probable ou qu'un lien de
+ * courriel ramène, le dialogue de connexion sinon). Les erreurs du serveur sont traduites en phrases
+ * de l'interface ; `connecter`, `inscrire` et `deconnecter` rechargent la page, qui repart d'une
  * session propre — sauf la reconnexion au même compte après une session expirée, qui garde la
  * saisie en cours là où elle est.
  */
 
-import {
-  type AuthError,
-  isAuthRetryableFetchError,
-  isAuthSessionMissingError,
-} from '@supabase/supabase-js';
 import { type Strings, t } from '../i18n.js';
 import { estDuCompte } from '../persistence.js';
 import { indexedDbPersistence as local, storage, utiliser } from '../storage.js';
@@ -28,11 +24,22 @@ import {
   ui,
 } from '../store.js';
 import { client } from './client.js';
+import { estReseau } from './erreurs.js';
 import { clesDuNavigateur, type Miroir, supabasePersistence } from './persistence.js';
-import { effacerRetourDeLien, oublierSession, retourDeLien } from './session.js';
+import { ErreurServeur, type Serveur, serveurHttp } from './serveur.js';
+import {
+  effacerRetourDeLien,
+  oublierSession,
+  type RetourDeLien,
+  retourDeLien,
+  sessionProbable,
+} from './session.js';
 
 /** Version des CGU que l'utilisateur accepte en s'inscrivant ; le serveur refuse l'inscription sans elle. */
 export const CGU_VERSION = '2026-11' as const;
+
+/** Longueur minimale d'un mot de passe, à l'inscription et au changement (pas à la connexion). */
+export const MOT_DE_PASSE_MIN = 8;
 
 /** Au-delà, le démarrage renonce au compte plutôt que de retenir l'affichage du Studio. */
 const DELAI_DEMARRAGE_MS = 10_000;
@@ -46,11 +53,15 @@ const ATTENTE_ENVOIS_MS = 10_000;
 /** Le message d'une saisie mise de côté reste le temps de lire, et de choisir de la rouvrir. */
 const DUREE_MISE_DE_COTE_MS = 30_000;
 
-/** Ce que `membres` donne de l'entreprise du compte, avec la date de suppression demandée. */
-interface LigneMembre {
-  entreprise_id: string;
-  entreprises: { suppression_demandee_le: string | null } | null;
-}
+/** Le client du serveur, créé au premier appel (un seul, sur l'origine du site). */
+let instance: Serveur | undefined;
+const serveur = (): Serveur => {
+  instance ??= serveurHttp();
+  return instance;
+};
+
+/** La langue des courriels que le serveur envoie : celle de la page. */
+const langue = (): 'fr' | 'en' => (t.lang === 'en' ? 'en' : 'fr');
 
 /** Ce que le démarrage a appris en route : la session existe-t-elle, a-t-il renoncé à attendre ? */
 interface Etat {
@@ -58,63 +69,78 @@ interface Etat {
   expire: boolean;
 }
 
+/**
+ * Le compte de la session en cours, ou rien. Le cookie témoin présent mais la session refusée
+ * (401) : le témoin est périmé, il est effacé et le Studio démarre sans compte. Une panne du serveur
+ * ne dit rien de la session : le témoin reste.
+ */
 async function lire(etat: Etat): Promise<CompteUi | undefined> {
-  const sb = client();
-  // Un lien de réinitialisation ramène ici avec un code, que `supabase-js` échange contre la session
-  // en annonçant `PASSWORD_RECOVERY` : le formulaire du nouveau mot de passe s'ouvre alors. L'écoute
-  // est posée avant l'échange, que `getSession` attend.
-  sb.auth.onAuthStateChange((evenement) => {
-    if (evenement === 'PASSWORD_RECOVERY') ui({ recuperation: true });
-  });
-  // Restaure la session (et la renouvelle si son jeton est périmé). Au retour d'un lien reçu par
-  // e-mail, `supabase-js` échange d'abord le code de l'adresse contre la session, s'il le peut.
-  const { data } = await sb.auth.getSession();
-  const user = data.session?.user;
-  if (!user) return undefined;
+  if (!sessionProbable()) return undefined;
+  let compte: Awaited<ReturnType<Serveur['lireCompte']>>;
+  try {
+    compte = await serveur().lireCompte();
+  } catch (e) {
+    if (e instanceof ErreurServeur && e.status === 401) oublierSession();
+    return undefined;
+  }
   etat.session = true;
-  const { data: membre, error } = await sb
-    .from('membres')
-    .select('entreprise_id, entreprises(suppression_demandee_le)')
-    .eq('user_id', user.id)
-    .limit(1)
-    .maybeSingle<LigneMembre>();
-  if (error || !membre) return undefined;
   return {
-    email: user.email ?? '',
-    confirme: Boolean(user.email_confirmed_at),
-    entrepriseId: membre.entreprise_id,
-    suppressionDemandeeLe: membre.entreprises?.suppression_demandee_le ?? undefined,
+    email: compte.email,
+    confirme: compte.confirme,
+    entrepriseId: compte.entrepriseId,
+    suppressionDemandeeLe: compte.suppressionDemandeeLe ?? undefined,
     session: 'active',
   };
 }
 
-/**
- * Après un retour de lien : retire le code, l'erreur ou le message de l'adresse, qu'un rechargement
- * ne doit pas rejouer, et dit pourquoi aucune session ne s'est ouverte, le cas échéant. Un lien
- * ouvert dans un autre navigateur que celui de la demande n'a pas de vérificateur à échanger :
- * l'adresse n'en est pas moins confirmée côté serveur, d'où l'invitation à se connecter. Le premier
- * des deux liens d'un changement d'adresse ne fait que le dire : il reste à ouvrir l'autre.
- */
-function expliquerRetour(retour: 'code' | 'erreur' | 'message', etat: Etat): void {
-  effacerRetourDeLien();
-  const phrases = t.compte.link;
-  // Le premier des deux liens d'un changement d'adresse, ouvert ici ou ailleurs : il reste l'autre.
-  if (retour === 'message') {
-    toast(phrases.autreAdresse, 'info', DUREE_MESSAGE_LIEN_MS);
-    return;
-  }
-  if (etat.session || etat.expire) return;
-  if (retour === 'erreur') toast(phrases.expired, 'error', DUREE_MESSAGE_LIEN_MS);
-  else toast(phrases.noSession, 'info', DUREE_MESSAGE_LIEN_MS);
+/** Le jeton du lien de réinitialisation, gardé en mémoire le temps de choisir le nouveau mot de passe. */
+let jetonDeReinitialisation: string | undefined;
+
+/** Dit pourquoi un lien n'a rien fait : périmé ou déjà servi, ou un serveur qui ne répond pas. */
+function direLienEnEchec(e: unknown): void {
+  const phrases = t.compte;
+  if (estReseau(e)) toast(phrases.errors.network, 'error', DUREE_MESSAGE_LIEN_MS);
+  else if (e instanceof ErreurServeur && e.status >= 400 && e.status < 500) {
+    toast(phrases.link.expired, 'error', DUREE_MESSAGE_LIEN_MS);
+  } else toast(phrases.errors.other, 'error', DUREE_MESSAGE_LIEN_MS);
 }
 
 /**
- * Restaure la session, relève l'entreprise du compte, met la conservation du serveur derrière
- * `storage` et renseigne `ui.compte`. Sans session, ou si le serveur ne répond pas, ne renvoie
- * rien : le Studio démarre alors en mode local. Ne lève jamais.
+ * Traite le lien d'un courriel (le jeton vient du fragment de l'adresse, jamais d'une requête) :
+ * confirmer l'adresse, faire les deux temps d'un changement d'adresse, ou ouvrir le formulaire du nouveau
+ * mot de passe. Le jeton part au serveur par `fetch` ; aucune navigation ne le porte. Ne lève jamais.
+ */
+async function suivreLien(retour: RetourDeLien): Promise<void> {
+  const phrases = t.compte.link;
+  if (retour.action === 'reinitialiser') {
+    jetonDeReinitialisation = retour.jeton;
+    ui({ connexion: 'nouveau' });
+    return;
+  }
+  try {
+    await serveur().confirmerAdresse(
+      retour.jeton,
+      retour.action === 'changer-adresse' ? retour.langue : undefined,
+    );
+  } catch (e) {
+    direLienEnEchec(e);
+    return;
+  }
+  const dit = {
+    confirmer: phrases.confirmee,
+    'changer-adresse': phrases.autreAdresse,
+    'confirmer-adresse': phrases.adresseChangee,
+  }[retour.action];
+  toast(dit, 'info', DUREE_MESSAGE_LIEN_MS);
+}
+
+/**
+ * Relève la session, l'entreprise du compte, met la conservation du serveur derrière `storage` et
+ * renseigne `ui.compte`. Sans session, ou si le serveur ne répond pas, ne renvoie rien : le Studio
+ * démarre alors en mode local. Un lien de courriel est traité d'abord, puis effacé de l'adresse. Ne
+ * lève jamais.
  */
 export async function demarrer(): Promise<CompteUi | undefined> {
-  // Lu avant que `supabase-js` ne touche à l'adresse.
   const retour = retourDeLien();
   const etat: Etat = { session: false, expire: false };
   let minuterie: ReturnType<typeof setTimeout> | undefined;
@@ -125,9 +151,16 @@ export async function demarrer(): Promise<CompteUi | undefined> {
     }, DELAI_DEMARRAGE_MS);
   });
   try {
-    const compte = await Promise.race([lire(etat), delai]);
+    const compte = await Promise.race([
+      (async () => {
+        if (retour) await suivreLien(retour);
+        return lire(etat);
+      })(),
+      delai,
+    ]);
     if (compte) {
       // Entreprise, brouillons, clients, catalogue, fichiers : tout va désormais au serveur.
+      // TODO(tâche 13) : la conservation parle encore à supabase-js ; elle passera au `Serveur`.
       utiliser(
         supabasePersistence(client(), compte.entrepriseId, {
           surSaisieMiseDeCote: direSaisieMiseDeCote,
@@ -140,7 +173,7 @@ export async function demarrer(): Promise<CompteUi | undefined> {
     return undefined;
   } finally {
     clearTimeout(minuterie);
-    if (retour) expliquerRetour(retour, etat);
+    if (retour) effacerRetourDeLien();
   }
 }
 
@@ -159,113 +192,138 @@ export function direSaisieMiseDeCote(): void {
 
 // ---------- authentification ----------
 
+/** Le code d'erreur de Better Auth (ou du serveur) → la phrase de l'interface. */
 const ERREURS: Record<string, keyof Strings['compte']['errors']> = {
-  invalid_credentials: 'credentials',
-  email_not_confirmed: 'notConfirmed',
-  user_already_exists: 'exists',
-  email_exists: 'exists',
-  weak_password: 'weak',
-  same_password: 'samePassword',
-  email_address_invalid: 'invalidEmail',
-  over_request_rate_limit: 'rateLimit',
-  over_email_send_rate_limit: 'rateLimit',
-  signup_disabled: 'signupClosed',
-  session_not_found: 'session',
-  session_expired: 'session',
-  // `secure_password_change` : GoTrue demande une session de moins de 24 heures, ou un code.
-  reauthentication_needed: 'reauth',
+  INVALID_EMAIL_OR_PASSWORD: 'credentials',
+  EMAIL_NOT_VERIFIED: 'notConfirmed',
+  USER_ALREADY_EXISTS: 'exists',
+  USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: 'exists',
+  PASSWORD_TOO_SHORT: 'tooShort',
+  PASSWORD_TOO_LONG: 'weak',
+  INVALID_EMAIL: 'invalidEmail',
+  // Le mot de passe actuel, au changement de mot de passe.
+  INVALID_PASSWORD: 'currentWrong',
+  // La session manque ou a expiré : seul ce code (jamais un mot de passe refusé) le dit.
+  SESSION: 'session',
+  UNAUTHORIZED: 'session',
+  SESSION_EXPIRED: 'session',
+  // Better Auth demande une connexion récente pour une opération sensible.
+  SESSION_NOT_FRESH: 'reauth',
 };
 
-/** Une phrase de l'interface pour l'erreur de l'authentification (jamais le texte anglais du serveur). */
-function erreur(cause: AuthError): Error {
+/**
+ * Une phrase de l'interface pour l'erreur du serveur (jamais son texte). Un mot de passe refusé à la
+ * connexion (401 `INVALID_EMAIL_OR_PASSWORD`) n'est pas une session expirée : seul le code `SESSION` en est une.
+ */
+function erreur(cause: unknown): Error {
   const phrases = t.compte.errors;
-  if (isAuthRetryableFetchError(cause)) return new Error(phrases.network);
-  if (isAuthSessionMissingError(cause)) return new Error(phrases.session);
-  const cle = cause.code ? ERREURS[cause.code] : undefined;
-  return new Error(phrases[cle ?? 'other']);
+  if (!(cause instanceof ErreurServeur)) return new Error(phrases.other);
+  if (cause.code === 'RESEAU') return new Error(phrases.network);
+  if (cause.code === 'INVALID_TOKEN' || cause.code === 'TOKEN_EXPIRED') {
+    return new Error(t.compte.link.expired);
+  }
+  const cle = ERREURS[cause.code];
+  if (cle) return new Error(phrases[cle]);
+  if (cause.status === 429) return new Error(phrases.rateLimit);
+  return new Error(phrases.other);
 }
 
-/** Où ramènent les liens de l'e-mail (confirmation, réinitialisation) : le Studio, dans sa langue. */
-function adresseDeRetour(): string {
-  return `${location.origin}${t.lang === 'en' ? '/en/studio/' : '/studio/'}`;
+/** Refuse un mot de passe de moins de 8 caractères, avant que rien ne parte au serveur. */
+function exigerLongueur(motDePasse: string): void {
+  if (motDePasse.length < MOT_DE_PASSE_MIN) throw new Error(t.compte.errors.tooShort);
 }
 
 /**
- * Crée le compte. Le serveur refuse l'inscription sans `cgu` dans les métadonnées. Renvoie
- * `confirmation` quand un e-mail est parti (le cas normal, y compris pour une adresse déjà connue,
- * afin de ne pas révéler qui a un compte) ; si la session s'ouvre sans confirmation, recharge.
+ * Crée le compte. Le serveur refuse l'inscription sans la version des CGU. Renvoie `confirmation` :
+ * un courriel est parti (y compris pour une adresse déjà connue, afin de ne pas révéler qui a un
+ * compte) et la session ne s'ouvre qu'après la confirmation. 8 caractères au moins pour le mot de passe.
  */
 export async function inscrire(
   email: string,
   motDePasse: string,
   cguVersion: typeof CGU_VERSION,
 ): Promise<'confirmation' | 'connecte'> {
-  const { data, error } = await client().auth.signUp({
-    email,
-    password: motDePasse,
-    options: { data: { cgu: cguVersion }, emailRedirectTo: adresseDeRetour() },
-  });
-  if (error) throw erreur(error);
-  if (!data.session) return 'confirmation';
-  location.reload();
-  return 'connecte';
-}
-
-/** Vrai si l'utilisateur est membre de cette entreprise. */
-async function membreDe(userId: string, entrepriseId: string): Promise<boolean> {
-  const { data, error } = await client()
-    .from('membres')
-    .select('entreprise_id')
-    .eq('user_id', userId)
-    .eq('entreprise_id', entrepriseId)
-    .maybeSingle();
-  return !error && data !== null;
+  exigerLongueur(motDePasse);
+  try {
+    await serveur().inscrire({ email, motDePasse, cguVersion }, langue());
+  } catch (e) {
+    throw erreur(e);
+  }
+  return 'confirmation';
 }
 
 /**
  * Ouvre la session, puis recharge la page. Après une session expirée, la reconnexion au même compte
  * ne recharge rien : la session redevient active, et `store.ts` envoie ce que le serveur avait
- * refusé, saisie comprise. Un autre compte recharge, et repart avec ses propres données.
+ * refusé, saisie comprise. Un autre compte recharge, et repart avec ses propres données. Aucune
+ * longueur minimale ici : un compte repris de Supabase peut avoir un mot de passe de 6 caractères.
  */
 export async function connecter(email: string, motDePasse: string): Promise<void> {
-  const { data, error } = await client().auth.signInWithPassword({ email, password: motDePasse });
-  if (error) throw erreur(error);
+  try {
+    await serveur().connecter({ email, motDePasse });
+  } catch (e) {
+    throw erreur(e);
+  }
   const compte = store.get().ui.compte;
-  const userId = data.user?.id;
-  if (compte?.session === 'expiree' && userId && (await membreDe(userId, compte.entrepriseId))) {
-    ui({ compte: { ...compte, session: 'active' }, connexion: undefined });
-    return;
+  if (compte?.session === 'expiree') {
+    const memeCompte = await serveur()
+      .lireCompte()
+      .then(
+        (c) => c.entrepriseId === compte.entrepriseId,
+        () => false,
+      );
+    if (memeCompte) {
+      ui({ compte: { ...compte, session: 'active' }, connexion: undefined });
+      return;
+    }
   }
   location.reload();
 }
 
-/**
- * Renvoie l'e-mail de confirmation de l'adresse du compte (spec § 13, `NON_CONFIRME`), avec le même
- * lien de retour que l'inscription.
- */
+/** Renvoie le courriel de confirmation de l'adresse du compte (spec § 13, `NON_CONFIRME`). */
 export async function renvoyerConfirmation(email: string): Promise<void> {
-  const { error } = await client().auth.resend({
-    type: 'signup',
-    email,
-    options: { emailRedirectTo: adresseDeRetour() },
-  });
-  if (error) throw erreur(error);
+  try {
+    await serveur().renvoyerConfirmation(email, langue());
+  } catch (e) {
+    throw erreur(e);
+  }
 }
 
 /** Envoie le lien de réinitialisation ; la réponse est la même que l'adresse ait un compte ou non. */
 export async function reinitialiser(email: string): Promise<void> {
-  const { error } = await client().auth.resetPasswordForEmail(email, {
-    redirectTo: adresseDeRetour(),
-  });
-  if (error) throw erreur(error);
+  try {
+    await serveur().demanderReinitialisation(email, langue());
+  } catch (e) {
+    throw erreur(e);
+  }
+}
+
+/**
+ * Enregistre le nouveau mot de passe choisi après un lien de réinitialisation (le jeton du lien, gardé
+ * en mémoire par `demarrer`). Le jeton ne sert qu'une fois : réussi, il est oublié ; un jeton refusé
+ * (périmé, déjà servi) dit qu'il faut redemander un lien. Les sessions du compte sont fermées.
+ */
+export async function reinitialiserAvecLien(motDePasse: string): Promise<void> {
+  const jeton = jetonDeReinitialisation;
+  if (!jeton) throw new Error(t.compte.link.expired);
+  exigerLongueur(motDePasse);
+  try {
+    await serveur().reinitialiser(jeton, motDePasse);
+  } catch (e) {
+    if (e instanceof ErreurServeur && e.status >= 400 && e.status < 500) {
+      jetonDeReinitialisation = undefined;
+    }
+    throw erreur(e);
+  }
+  jetonDeReinitialisation = undefined;
 }
 
 // ---------- adresse et mot de passe ----------
 
 /**
- * Demande le changement d'adresse du compte. Rien ne change tant qu'il n'est pas confirmé : Supabase
- * envoie un lien à la nouvelle adresse et à l'actuelle (`double_confirm_changes`), qui ramènent au
- * Studio ; l'adresse affichée reste celle d'aujourd'hui. Lève avec une phrase de l'interface.
+ * Demande le changement d'adresse du compte. Rien ne change tant qu'il n'est pas confirmé : le serveur
+ * envoie un lien à l'adresse actuelle, qui en envoie un second à la nouvelle ; l'adresse affichée reste
+ * celle d'aujourd'hui. Lève avec une phrase de l'interface.
  */
 export async function changerAdresse(email: string): Promise<void> {
   const nouvelle = email.trim();
@@ -274,17 +332,24 @@ export async function changerAdresse(email: string): Promise<void> {
   if (nouvelle.toLowerCase() === actuelle.toLowerCase()) {
     throw new Error(t.compte.motDePasse.memeAdresse);
   }
-  const { error } = await client().auth.updateUser(
-    { email: nouvelle },
-    { emailRedirectTo: adresseDeRetour() },
-  );
-  if (error) throw erreur(error);
+  try {
+    await serveur().demanderChangementAdresse(nouvelle, langue());
+  } catch (e) {
+    throw erreur(e);
+  }
 }
 
-/** Change le mot de passe du compte connecté. Lève avec une phrase de l'interface. */
-export async function changerMotDePasse(motDePasse: string): Promise<void> {
-  const { error } = await client().auth.updateUser({ password: motDePasse });
-  if (error) throw erreur(error);
+/**
+ * Change le mot de passe du compte connecté (il faut donner l'actuel) ; les autres sessions du compte
+ * sont fermées. 8 caractères au moins : en dessous, rien n'est envoyé. Lève avec une phrase de l'interface.
+ */
+export async function changerMotDePasse(motDePasse: string, actuel: string): Promise<void> {
+  exigerLongueur(motDePasse);
+  try {
+    await serveur().changerMotDePasse(actuel, motDePasse);
+  } catch (e) {
+    throw erreur(e);
+  }
 }
 
 // ---------- déconnexion ----------
@@ -355,10 +420,9 @@ async function oublierCeNavigateur(entrepriseId: string): Promise<void> {
  * la conservation s'arrête et les données du compte quittent ce navigateur. Ce qui n'a pas atteint
  * le serveur est d'abord dit : sans l'accord de l'utilisateur, rien n'est effacé et la session reste
  * ouverte. Puis la session de ce navigateur seulement se termine (les autres appareils restent
- * connectés), et la page se recharge, quoi que réponde le serveur. `supabase-js` retire la session
- * locale avant de rendre l'erreur d'un serveur injoignable : sortir à moitié (menu du compte
- * affiché, session perdue) serait pire que de ne pas avoir révoqué le jeton côté serveur, qui
- * expire seul. Rien ne lève.
+ * connectés), et la page se recharge, quoi que réponde le serveur : le cookie témoin est effacé
+ * d'ici même. Sortir à moitié (menu du compte affiché, session perdue) serait pire que de ne pas
+ * avoir révoqué la session côté serveur, qui expire seule. Rien ne lève.
  */
 export async function deconnecter(): Promise<void> {
   const entrepriseId = store.get().ui.compte?.entrepriseId;
@@ -382,9 +446,9 @@ export async function deconnecter(): Promise<void> {
     await oublierCeNavigateur(entrepriseId);
   }
   try {
-    await client().auth.signOut({ scope: 'local' });
+    await serveur().deconnecter();
   } catch {
-    // Verrou ou stockage indisponible : le nettoyage ci-dessous suffit.
+    // Serveur injoignable : la session n'est pas révoquée, elle expirera seule ; on sort quand même.
   } finally {
     oublierSession();
     location.reload();

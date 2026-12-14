@@ -1,4 +1,3 @@
-import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { t } from '../i18n.js';
 import { indexedDbPersistence, storage, utiliser } from '../storage.js';
@@ -12,39 +11,59 @@ import {
   demarrer,
   inscrire,
   reinitialiser,
+  reinitialiserAvecLien,
+  renvoyerConfirmation,
 } from './index.js';
 import { estPersistenceCompte } from './persistence.js';
+import { ErreurServeur } from './serveur.js';
 
-// Un client Supabase factice : seuls les appels que `compte/index.ts` fait existent.
-const { auth, from, maybeSingle } = vi.hoisted(() => {
-  const maybeSingle = vi.fn();
-  const requete = { select: vi.fn(), eq: vi.fn(), limit: vi.fn(), maybeSingle };
-  requete.select.mockReturnValue(requete);
-  requete.eq.mockReturnValue(requete);
-  requete.limit.mockReturnValue(requete);
-  return {
-    maybeSingle,
-    from: vi.fn(() => requete),
-    auth: {
-      getSession: vi.fn(),
-      signUp: vi.fn(),
-      signInWithPassword: vi.fn(),
-      resetPasswordForEmail: vi.fn(),
-      signOut: vi.fn(),
-      updateUser: vi.fn(),
-      onAuthStateChange: vi.fn(),
-    },
-  };
-});
-vi.mock('./client.js', () => ({ client: () => ({ auth, from }) }));
+// Un `Serveur` factice : seules les méthodes que `compte/index.ts` appelle existent.
+const { serveur } = vi.hoisted(() => ({
+  serveur: {
+    lireCompte: vi.fn(),
+    inscrire: vi.fn(),
+    connecter: vi.fn(),
+    deconnecter: vi.fn(),
+    confirmerAdresse: vi.fn(),
+    renvoyerConfirmation: vi.fn(),
+    demanderReinitialisation: vi.fn(),
+    reinitialiser: vi.fn(),
+    changerMotDePasse: vi.fn(),
+    demanderChangementAdresse: vi.fn(),
+  },
+}));
+vi.mock('./serveur.js', async (original) => ({
+  ...(await original<typeof import('./serveur.js')>()),
+  serveurHttp: () => serveur,
+}));
+// La conservation passe encore par supabase-js jusqu'à la tâche 13 : un client creux suffit ici.
+vi.mock('./client.js', () => ({ client: () => ({}) }));
 
 const reload = vi.fn();
 const replaceState = vi.fn();
-const utilisateur = {
-  id: 'user-1',
+const compteDuServeur = {
+  userId: 'user-1',
   email: 'a@exemple.test',
-  email_confirmed_at: '2026-11-04T10:00:00Z',
+  confirme: true,
+  entrepriseId: 'e-1',
+  suppressionDemandeeLe: null,
 };
+
+/** Un `document` réduit à son cookie, avec ou sans le témoin de session. */
+function poserCookie(connecte: boolean): { ecrits: string[] } {
+  const ecrits: string[] = [];
+  let lu = connecte ? 'facturx_connecte=1' : '';
+  vi.stubGlobal('document', {
+    get cookie() {
+      return lu;
+    },
+    set cookie(ligne: string) {
+      ecrits.push(ligne);
+      if (/Max-Age=0/.test(ligne)) lu = '';
+    },
+  });
+  return { ecrits };
+}
 
 /** Pose `location` sur `chemin` (relatif à https://exemple.test), avec ce que le code lit. */
 function poserAdresse(chemin = '/studio/'): void {
@@ -58,10 +77,16 @@ function poserAdresse(chemin = '/studio/'): void {
   });
 }
 
+/** Le refus du serveur, au format de Better Auth ou de l'API. */
+const refus = (status: number, code: string) => new ErreurServeur(status, code, 'texte du serveur');
+
 beforeEach(() => {
   poserAdresse();
+  poserCookie(true);
   vi.stubGlobal('history', { state: null, replaceState });
-  store.set((s) => ({ ui: { ...s.ui, compte: undefined, toast: undefined } }));
+  store.set((s) => ({
+    ui: { ...s.ui, compte: undefined, toast: undefined, connexion: undefined },
+  }));
 });
 
 afterEach(() => {
@@ -69,25 +94,37 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.clearAllMocks();
+  vi.resetAllMocks();
 });
 
 describe('demarrer', () => {
-  it('ne renvoie rien sans session', async () => {
-    auth.getSession.mockResolvedValue({ data: { session: null } });
+  it('ne renvoie rien sans cookie témoin, et n’interroge pas le serveur', async () => {
+    poserCookie(false);
     expect(await demarrer()).toBeUndefined();
-    expect(from).not.toHaveBeenCalled();
+    expect(serveur.lireCompte).not.toHaveBeenCalled();
     expect(store.get().ui.compte).toBeUndefined();
     expect(storage).toBe(indexedDbPersistence);
   });
 
+  it('témoin présent mais session refusée (401) : déconnecté, et le témoin est effacé', async () => {
+    const { ecrits } = poserCookie(true);
+    serveur.lireCompte.mockRejectedValue(refus(401, 'SESSION'));
+    expect(await demarrer()).toBeUndefined();
+    expect(ecrits).toEqual(['facturx_connecte=; Max-Age=0; Path=/; SameSite=Strict; Secure']);
+    expect(store.get().ui.compte).toBeUndefined();
+  });
+
+  it('un serveur en panne ne dit rien de la session : le témoin reste', async () => {
+    const { ecrits } = poserCookie(true);
+    serveur.lireCompte.mockRejectedValue(refus(502, 'INCONNU'));
+    expect(await demarrer()).toBeUndefined();
+    expect(ecrits).toEqual([]);
+  });
+
   it('relève l’entreprise du compte et renseigne ui.compte', async () => {
-    auth.getSession.mockResolvedValue({ data: { session: { user: utilisateur } } });
-    maybeSingle.mockResolvedValue({
-      data: {
-        entreprise_id: 'e-1',
-        entreprises: { suppression_demandee_le: '2026-11-03T08:00:00Z' },
-      },
-      error: null,
+    serveur.lireCompte.mockResolvedValue({
+      ...compteDuServeur,
+      suppressionDemandeeLe: '2026-11-03T08:00:00Z',
     });
     const attendu = {
       email: 'a@exemple.test',
@@ -98,168 +135,170 @@ describe('demarrer', () => {
     };
     expect(await demarrer()).toEqual(attendu);
     expect(store.get().ui.compte).toEqual(attendu);
-    expect(from).toHaveBeenCalledWith('membres');
   });
 
   it('met la conservation du serveur derrière storage, à l’entreprise du compte', async () => {
-    auth.getSession.mockResolvedValue({ data: { session: { user: utilisateur } } });
-    maybeSingle.mockResolvedValue({
-      data: { entreprise_id: 'e-1', entreprises: { suppression_demandee_le: null } },
-      error: null,
-    });
+    serveur.lireCompte.mockResolvedValue(compteDuServeur);
     await demarrer();
     expect(estPersistenceCompte(storage) && storage.entrepriseId).toBe('e-1');
   });
 
-  it('sans suppression demandée, la date est absente', async () => {
-    auth.getSession.mockResolvedValue({
-      data: { session: { user: { ...utilisateur, email_confirmed_at: null } } },
-    });
-    maybeSingle.mockResolvedValue({
-      data: { entreprise_id: 'e-1', entreprises: { suppression_demandee_le: null } },
-      error: null,
-    });
+  it('sans suppression demandée, la date est absente ; l’adresse non confirmée est dite', async () => {
+    serveur.lireCompte.mockResolvedValue({ ...compteDuServeur, confirme: false });
     const compte = await demarrer();
     expect(compte?.suppressionDemandeeLe).toBeUndefined();
     expect(compte?.confirme).toBe(false);
   });
 
-  it('ne renvoie rien quand les lignes du compte sont illisibles', async () => {
-    auth.getSession.mockResolvedValue({ data: { session: { user: utilisateur } } });
-    maybeSingle.mockResolvedValue({ data: null, error: { message: 'JWT expired' } });
-    expect(await demarrer()).toBeUndefined();
-    maybeSingle.mockResolvedValue({ data: null, error: null });
-    expect(await demarrer()).toBeUndefined();
-    expect(store.get().ui.compte).toBeUndefined();
-  });
-
   it('ne lève jamais : un échec du client vaut « pas de compte »', async () => {
-    auth.getSession.mockRejectedValue(new Error('réseau coupé'));
+    serveur.lireCompte.mockRejectedValue(new Error('réseau coupé'));
     await expect(demarrer()).resolves.toBeUndefined();
   });
 
   it('renonce au compte plutôt que de retenir le démarrage', async () => {
     vi.useFakeTimers();
-    auth.getSession.mockReturnValue(new Promise(() => {}));
+    serveur.lireCompte.mockReturnValue(new Promise(() => {}));
     const demarrage = demarrer();
     await vi.advanceTimersByTimeAsync(10_000);
     await expect(demarrage).resolves.toBeUndefined();
   });
 });
 
-describe('demarrer, au retour d’un lien reçu par e-mail', () => {
-  const membre = {
-    data: { entreprise_id: 'e-1', entreprises: { suppression_demandee_le: null } },
-    error: null,
-  };
-
-  it('ouvre la session quand le code a pu être échangé, et retire le code de l’adresse', async () => {
-    poserAdresse('/studio/?code=abc123');
-    auth.getSession.mockResolvedValue({ data: { session: { user: utilisateur } } });
-    maybeSingle.mockResolvedValue(membre);
-    expect((await demarrer())?.email).toBe('a@exemple.test');
-    expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
-    expect(store.get().ui.toast).toBeUndefined();
-  });
-
-  it('dit que l’adresse est confirmée quand le lien a été ouvert dans un autre navigateur', async () => {
-    // Sans le vérificateur du navigateur d'origine, `supabase-js` n'échange rien : pas de session.
-    poserAdresse('/studio/?code=abc123');
-    auth.getSession.mockResolvedValue({ data: { session: null } });
+describe('demarrer, au retour d’un lien reçu par courriel (jeton dans le fragment)', () => {
+  it('confirme l’adresse par fetch avec le jeton du fragment, le dit, et efface le fragment', async () => {
+    poserCookie(false);
+    poserAdresse('/studio/#action=confirmer&jeton=jeton-1&langue=fr');
+    serveur.confirmerAdresse.mockResolvedValue(undefined);
     expect(await demarrer()).toBeUndefined();
-    expect(store.get().ui.toast).toMatchObject({ kind: 'info', text: t.compte.link.noSession });
-    expect(t.compte.link.noSession).toMatch(/confirmée.*connectez-vous/);
+    expect(serveur.confirmerAdresse).toHaveBeenCalledWith('jeton-1', undefined);
+    expect(store.get().ui.toast).toMatchObject({ kind: 'info', text: t.compte.link.confirmee });
     expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
   });
 
-  it('signale un lien expiré ou invalide, et en retire les paramètres', async () => {
-    poserAdresse(
-      '/studio/?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid#error_code=otp_expired',
-    );
-    auth.getSession.mockResolvedValue({ data: { session: null } });
-    expect(await demarrer()).toBeUndefined();
+  it('signale un lien expiré ou déjà servi, et efface le fragment', async () => {
+    poserCookie(false);
+    poserAdresse('/studio/#action=confirmer&jeton=vieux&langue=fr');
+    serveur.confirmerAdresse.mockRejectedValue(refus(401, 'TOKEN_EXPIRED'));
+    await demarrer();
     expect(store.get().ui.toast).toMatchObject({ kind: 'error', text: t.compte.link.expired });
     expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
   });
 
+  it('un serveur injoignable n’est pas un lien périmé', async () => {
+    poserCookie(false);
+    poserAdresse('/studio/#action=confirmer&jeton=j&langue=fr');
+    serveur.confirmerAdresse.mockRejectedValue(new ErreurServeur(0, 'RESEAU', 'coupure'));
+    await demarrer();
+    expect(store.get().ui.toast).toMatchObject({ kind: 'error', text: t.compte.errors.network });
+  });
+
+  it('le premier des deux liens d’un changement d’adresse : la langue du lien, et ouvrir l’autre', async () => {
+    poserAdresse('/en/studio/#action=changer-adresse&jeton=j1&langue=en');
+    serveur.confirmerAdresse.mockResolvedValue(undefined);
+    serveur.lireCompte.mockResolvedValue(compteDuServeur);
+    expect((await demarrer())?.email).toBe('a@exemple.test');
+    expect(serveur.confirmerAdresse).toHaveBeenCalledWith('j1', 'en');
+    expect(store.get().ui.toast).toMatchObject({ kind: 'info', text: t.compte.link.autreAdresse });
+  });
+
+  it('le second lien fait changer l’adresse, que le compte relevé ensuite montre', async () => {
+    poserAdresse('/studio/#action=confirmer-adresse&jeton=j2&langue=fr');
+    serveur.confirmerAdresse.mockResolvedValue(undefined);
+    serveur.lireCompte.mockResolvedValue({ ...compteDuServeur, email: 'b@exemple.test' });
+    expect((await demarrer())?.email).toBe('b@exemple.test');
+    expect(serveur.confirmerAdresse).toHaveBeenCalledWith('j2', undefined);
+    expect(store.get().ui.toast?.text).toBe(t.compte.link.adresseChangee);
+  });
+
+  it('la réinitialisation n’appelle rien : le formulaire du nouveau mot de passe s’ouvre, jeton gardé', async () => {
+    poserCookie(false);
+    poserAdresse('/studio/#action=reinitialiser&jeton=jeton-r&langue=fr');
+    await demarrer();
+    expect(serveur.confirmerAdresse).not.toHaveBeenCalled();
+    expect(store.get().ui.connexion).toBe('nouveau');
+    expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
+    serveur.reinitialiser.mockResolvedValue(undefined);
+    await reinitialiserAvecLien('nouveau-secret');
+    expect(serveur.reinitialiser).toHaveBeenCalledWith('jeton-r', 'nouveau-secret');
+  });
+
   it('laisse le message assez longtemps pour être lu', async () => {
     vi.useFakeTimers();
-    poserAdresse('/studio/?code=abc123');
-    auth.getSession.mockResolvedValue({ data: { session: null } });
+    poserCookie(false);
+    poserAdresse('/studio/#action=confirmer&jeton=j');
+    serveur.confirmerAdresse.mockResolvedValue(undefined);
     await demarrer();
     await vi.advanceTimersByTimeAsync(8_000);
-    expect(store.get().ui.toast?.text).toBe(t.compte.link.noSession);
+    expect(store.get().ui.toast?.text).toBe(t.compte.link.confirmee);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(store.get().ui.toast).toBeUndefined();
   });
 
-  it('le premier des deux liens d’un changement d’adresse : ouvrir l’autre, et l’adresse nettoyée', async () => {
-    // Supabase confirme une adresse sur deux, et le dit en anglais dans l'adresse de retour.
-    poserAdresse(
-      '/studio/?message=Confirmation+link+accepted.+Please+proceed+to+confirm+link+sent+to+the+other+email#message=Confirmation+link+accepted&sb=',
-    );
-    auth.getSession.mockResolvedValue({ data: { session: { user: utilisateur } } });
-    maybeSingle.mockResolvedValue(membre);
-    expect((await demarrer())?.email).toBe('a@exemple.test');
-    expect(store.get().ui.toast).toMatchObject({ kind: 'info', text: t.compte.link.autreAdresse });
-    expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
-  });
-
-  it('ne dit rien d’une session déjà ouverte, ni d’une adresse ordinaire', async () => {
-    auth.getSession.mockResolvedValue({ data: { session: null } });
+  it('ne dit rien d’une adresse ordinaire, et ne l’efface pas', async () => {
+    serveur.lireCompte.mockResolvedValue(compteDuServeur);
     await demarrer();
     expect(store.get().ui.toast).toBeUndefined();
     expect(replaceState).not.toHaveBeenCalled();
   });
-
-  it('ne conclut pas à l’absence de session quand le serveur tarde', async () => {
-    vi.useFakeTimers();
-    poserAdresse('/studio/?code=abc123');
-    auth.getSession.mockReturnValue(new Promise(() => {}));
-    const demarrage = demarrer();
-    await vi.advanceTimersByTimeAsync(10_000);
-    await demarrage;
-    expect(store.get().ui.toast).toBeUndefined();
-  });
 });
 
 describe('inscrire', () => {
-  it('transmet l’acceptation des CGU, sans quoi la base refuse le compte', async () => {
-    auth.signUp.mockResolvedValue({ data: { session: null }, error: null });
-    expect(await inscrire('a@exemple.test', 'secret', CGU_VERSION)).toBe('confirmation');
-    expect(auth.signUp).toHaveBeenCalledWith({
-      email: 'a@exemple.test',
-      password: 'secret',
-      options: { data: { cgu: '2026-11' }, emailRedirectTo: 'https://exemple.test/studio/' },
-    });
+  it('transmet l’acceptation des CGU et la langue de la page, sans quoi le serveur refuse le compte', async () => {
+    serveur.inscrire.mockResolvedValue(undefined);
+    expect(await inscrire('a@exemple.test', 'secret-long', CGU_VERSION)).toBe('confirmation');
+    expect(serveur.inscrire).toHaveBeenCalledWith(
+      { email: 'a@exemple.test', motDePasse: 'secret-long', cguVersion: '2026-11' },
+      'fr',
+    );
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('recharge la page quand la session s’ouvre sans confirmation', async () => {
-    auth.signUp.mockResolvedValue({ data: { session: { user: utilisateur } }, error: null });
-    expect(await inscrire('a@exemple.test', 'secret', CGU_VERSION)).toBe('connecte');
-    expect(reload).toHaveBeenCalledOnce();
+  it('mot de passe de 7 caractères : message, rien n’est envoyé', async () => {
+    await expect(inscrire('a@exemple.test', '1234567', CGU_VERSION)).rejects.toThrow(
+      t.compte.errors.tooShort,
+    );
+    expect(serveur.inscrire).not.toHaveBeenCalled();
+    // 8 caractères passent.
+    serveur.inscrire.mockResolvedValue(undefined);
+    await inscrire('a@exemple.test', '12345678', CGU_VERSION);
+    expect(serveur.inscrire).toHaveBeenCalledOnce();
   });
 
-  it('traduit un mot de passe trop faible', async () => {
-    auth.signUp.mockResolvedValue({
-      data: { session: null },
-      error: new AuthApiError('Password should be at least 6 characters', 422, 'weak_password'),
-    });
-    await expect(inscrire('a@exemple.test', '1', CGU_VERSION)).rejects.toThrow(
-      t.compte.errors.weak,
+  it('le message du minimum existe en français et en anglais, et cite 8', () => {
+    expect(t.compte.errors.tooShort).toMatch(/8/);
+  });
+
+  it('traduit un refus du serveur sur la longueur, une adresse déjà prise, une adresse invalide', async () => {
+    serveur.inscrire.mockRejectedValueOnce(refus(400, 'PASSWORD_TOO_SHORT'));
+    await expect(inscrire('a@exemple.test', '12345678', CGU_VERSION)).rejects.toThrow(
+      t.compte.errors.tooShort,
+    );
+    serveur.inscrire.mockRejectedValueOnce(refus(422, 'USER_ALREADY_EXISTS'));
+    await expect(inscrire('a@exemple.test', '12345678', CGU_VERSION)).rejects.toThrow(
+      t.compte.errors.exists,
+    );
+    serveur.inscrire.mockRejectedValueOnce(refus(400, 'INVALID_EMAIL'));
+    await expect(inscrire('a', '12345678', CGU_VERSION)).rejects.toThrow(
+      t.compte.errors.invalidEmail,
     );
   });
 });
 
 describe('connecter', () => {
   it('recharge la page une fois connecté', async () => {
-    auth.signInWithPassword.mockResolvedValue({ data: {}, error: null });
+    serveur.connecter.mockResolvedValue(undefined);
     await connecter('a@exemple.test', 'secret');
-    expect(auth.signInWithPassword).toHaveBeenCalledWith({
+    expect(serveur.connecter).toHaveBeenCalledWith({
       email: 'a@exemple.test',
-      password: 'secret',
+      motDePasse: 'secret',
     });
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('n’impose pas 8 caractères : un compte repris de Supabase a pu garder 6', async () => {
+    serveur.connecter.mockResolvedValue(undefined);
+    await connecter('a@exemple.test', 'abcdef');
+    expect(serveur.connecter).toHaveBeenCalledOnce();
     expect(reload).toHaveBeenCalledOnce();
   });
 
@@ -281,80 +320,84 @@ describe('connecter', () => {
 
   it('après une session expirée, au même compte : la session reprend, sans recharger', async () => {
     sessionExpiree();
-    auth.signInWithPassword.mockResolvedValue({ data: { user: utilisateur }, error: null });
-    maybeSingle.mockResolvedValue({ data: { entreprise_id: 'e-1' }, error: null });
+    serveur.connecter.mockResolvedValue(undefined);
+    serveur.lireCompte.mockResolvedValue(compteDuServeur);
     await connecter('a@exemple.test', 'secret');
     expect(reload).not.toHaveBeenCalled();
     expect(store.get().ui.compte?.session).toBe('active');
     expect(store.get().ui.connexion).toBeUndefined();
-    expect(from).toHaveBeenCalledWith('membres');
   });
 
   it('après une session expirée, avec un autre compte : recharge', async () => {
     sessionExpiree();
-    auth.signInWithPassword.mockResolvedValue({
-      data: { user: { ...utilisateur, id: 'user-2' } },
-      error: null,
-    });
-    maybeSingle.mockResolvedValue({ data: null, error: null });
+    serveur.connecter.mockResolvedValue(undefined);
+    serveur.lireCompte.mockResolvedValue({ ...compteDuServeur, entrepriseId: 'e-2' });
     await connecter('b@exemple.test', 'secret');
     expect(reload).toHaveBeenCalledOnce();
     expect(store.get().ui.compte?.session).toBe('expiree');
   });
 
-  it('dit « identifiants incorrects » sans citer le texte du serveur', async () => {
-    auth.signInWithPassword.mockResolvedValue({
-      data: {},
-      error: new AuthApiError('Invalid login credentials', 400, 'invalid_credentials'),
-    });
+  it('dit « identifiants incorrects » (401 de Better Auth) sans y voir une session expirée', async () => {
+    serveur.connecter.mockRejectedValue(refus(401, 'INVALID_EMAIL_OR_PASSWORD'));
     await expect(connecter('a@exemple.test', 'faux')).rejects.toThrow(t.compte.errors.credentials);
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it('401 `SESSION` : seul ce code dit que la session a expiré', async () => {
+    serveur.connecter.mockRejectedValue(refus(401, 'SESSION'));
+    await expect(connecter('a@exemple.test', 'secret')).rejects.toThrow(t.compte.errors.session);
+  });
+
+  it('une adresse non confirmée est dite, avec le renvoi à faire', async () => {
+    serveur.connecter.mockRejectedValue(refus(403, 'EMAIL_NOT_VERIFIED'));
+    await expect(connecter('a@exemple.test', 'secret')).rejects.toThrow(
+      t.compte.errors.notConfirmed,
+    );
+  });
+
   it('distingue un serveur injoignable d’un refus', async () => {
-    auth.signInWithPassword.mockResolvedValue({
-      data: {},
-      error: new AuthRetryableFetchError('Failed to fetch', 0),
-    });
+    serveur.connecter.mockRejectedValue(new ErreurServeur(0, 'RESEAU', 'coupure'));
     await expect(connecter('a@exemple.test', 'secret')).rejects.toThrow(t.compte.errors.network);
   });
 
-  it('ramène tout code inconnu à une phrase générale', async () => {
-    auth.signInWithPassword.mockResolvedValue({
-      data: {},
-      error: new AuthApiError('boom', 500, 'unexpected_failure'),
-    });
+  it('dit trop de tentatives (429), et ramène tout code inconnu à une phrase générale', async () => {
+    serveur.connecter.mockRejectedValueOnce(refus(429, 'INCONNU'));
+    await expect(connecter('a@exemple.test', 'secret')).rejects.toThrow(t.compte.errors.rateLimit);
+    serveur.connecter.mockRejectedValueOnce(refus(500, 'INTERNE'));
     await expect(connecter('a@exemple.test', 'secret')).rejects.toThrow(t.compte.errors.other);
   });
 });
 
-describe('reinitialiser', () => {
-  it('ramène sur le Studio de la langue de la page', async () => {
-    auth.resetPasswordForEmail.mockResolvedValue({ data: {}, error: null });
+describe('renvoyer la confirmation et réinitialiser', () => {
+  it('le renvoi part avec la langue de la page', async () => {
+    serveur.renvoyerConfirmation.mockResolvedValue(undefined);
+    await renvoyerConfirmation('a@exemple.test');
+    expect(serveur.renvoyerConfirmation).toHaveBeenCalledWith('a@exemple.test', 'fr');
+  });
+
+  it('la demande de réinitialisation part avec la langue de la page', async () => {
+    serveur.demanderReinitialisation.mockResolvedValue(undefined);
     await reinitialiser('a@exemple.test');
-    expect(auth.resetPasswordForEmail).toHaveBeenCalledWith('a@exemple.test', {
-      redirectTo: 'https://exemple.test/studio/',
-    });
+    expect(serveur.demanderReinitialisation).toHaveBeenCalledWith('a@exemple.test', 'fr');
     expect(reload).not.toHaveBeenCalled();
   });
-});
 
-describe('après un lien de réinitialisation', () => {
-  it('l’évènement PASSWORD_RECOVERY ouvre le formulaire du nouveau mot de passe', async () => {
-    store.set((s) => ({ ui: { ...s.ui, recuperation: false } }));
-    auth.getSession.mockResolvedValue({ data: { session: { user: utilisateur } } });
-    maybeSingle.mockResolvedValue({
-      data: { entreprise_id: 'e-1', entreprises: { suppression_demandee_le: null } },
-      error: null,
-    });
+  it('le nouveau mot de passe : 8 caractères au moins, rien n’est envoyé en dessous', async () => {
+    poserCookie(false);
+    poserAdresse('/studio/#action=reinitialiser&jeton=jeton-r');
     await demarrer();
-    // L'écoute est posée avant que `supabase-js` n'échange le code du lien.
-    expect(auth.onAuthStateChange).toHaveBeenCalledBefore(auth.getSession);
-    const ecoute = auth.onAuthStateChange.mock.calls[0]?.[0] as (evenement: string) => void;
-    ecoute('SIGNED_IN');
-    expect(store.get().ui.recuperation).toBe(false);
-    ecoute('PASSWORD_RECOVERY');
-    expect(store.get().ui.recuperation).toBe(true);
+    await expect(reinitialiserAvecLien('1234567')).rejects.toThrow(t.compte.errors.tooShort);
+    expect(serveur.reinitialiser).not.toHaveBeenCalled();
+  });
+
+  it('un jeton refusé (périmé, déjà servi) dit de redemander un lien, et ne se rejoue pas', async () => {
+    poserCookie(false);
+    poserAdresse('/studio/#action=reinitialiser&jeton=jeton-r');
+    await demarrer();
+    serveur.reinitialiser.mockRejectedValue(refus(400, 'INVALID_TOKEN'));
+    await expect(reinitialiserAvecLien('nouveau-secret')).rejects.toThrow(t.compte.link.expired);
+    await expect(reinitialiserAvecLien('nouveau-secret')).rejects.toThrow(t.compte.link.expired);
+    expect(serveur.reinitialiser).toHaveBeenCalledOnce();
   });
 });
 
@@ -374,54 +417,39 @@ describe('changer d’adresse et de mot de passe', () => {
     }));
   });
 
-  it('la nouvelle adresse attend sa confirmation : le lien ramène au Studio, rien ne change avant', async () => {
-    auth.updateUser.mockResolvedValue({ data: { user: utilisateur }, error: null });
+  it('la nouvelle adresse attend sa confirmation : rien ne change avant', async () => {
+    serveur.demanderChangementAdresse.mockResolvedValue(undefined);
     await changerAdresse('  b@exemple.test ');
-    expect(auth.updateUser).toHaveBeenCalledWith(
-      { email: 'b@exemple.test' },
-      { emailRedirectTo: 'https://exemple.test/studio/' },
-    );
+    expect(serveur.demanderChangementAdresse).toHaveBeenCalledWith('b@exemple.test', 'fr');
     expect(store.get().ui.compte?.email).toBe('a@exemple.test');
   });
 
   it('la même adresse, ou une adresse déjà prise, est refusée et dite', async () => {
     await expect(changerAdresse('A@exemple.test')).rejects.toThrow(t.compte.motDePasse.memeAdresse);
-    expect(auth.updateUser).not.toHaveBeenCalled();
-    auth.updateUser.mockResolvedValue({
-      data: { user: null },
-      error: new AuthApiError(
-        'A user with this email address has already been registered',
-        422,
-        'email_exists',
-      ),
-    });
+    expect(serveur.demanderChangementAdresse).not.toHaveBeenCalled();
+    serveur.demanderChangementAdresse.mockRejectedValue(refus(422, 'USER_ALREADY_EXISTS'));
     await expect(changerAdresse('b@exemple.test')).rejects.toThrow(t.compte.errors.exists);
   });
 
-  it('le mot de passe change ; un mot de passe identique ou trop faible est dit', async () => {
-    auth.updateUser.mockResolvedValue({ data: { user: utilisateur }, error: null });
-    await changerMotDePasse('un-nouveau-secret');
-    expect(auth.updateUser).toHaveBeenCalledWith({ password: 'un-nouveau-secret' });
-    auth.updateUser.mockResolvedValue({
-      data: { user: null },
-      error: new AuthApiError('New password should be different', 422, 'same_password'),
-    });
-    await expect(changerMotDePasse('le-meme')).rejects.toThrow(t.compte.errors.samePassword);
-    auth.updateUser.mockResolvedValue({
-      data: { user: null },
-      error: new AuthApiError('Password should be at least 6 characters', 422, 'weak_password'),
-    });
-    await expect(changerMotDePasse('1')).rejects.toThrow(t.compte.errors.weak);
-    // `secure_password_change` (si la production l'active) : une connexion récente est demandée.
-    auth.updateUser.mockResolvedValue({
-      data: { user: null },
-      error: new AuthApiError(
-        'Password update requires reauthentication',
-        400,
-        'reauthentication_needed',
-      ),
-    });
-    await expect(changerMotDePasse('un-autre-secret')).rejects.toThrow(t.compte.errors.reauth);
+  it('le mot de passe change avec l’actuel ; un actuel faux, une session perdue sont dits', async () => {
+    serveur.changerMotDePasse.mockResolvedValue(undefined);
+    await changerMotDePasse('un-nouveau-secret', 'ancien-secret');
+    expect(serveur.changerMotDePasse).toHaveBeenCalledWith('ancien-secret', 'un-nouveau-secret');
+    serveur.changerMotDePasse.mockRejectedValueOnce(refus(400, 'INVALID_PASSWORD'));
+    await expect(changerMotDePasse('un-nouveau-secret', 'faux')).rejects.toThrow(
+      t.compte.errors.currentWrong,
+    );
+    serveur.changerMotDePasse.mockRejectedValueOnce(refus(401, 'SESSION'));
+    await expect(changerMotDePasse('un-nouveau-secret', 'ancien-secret')).rejects.toThrow(
+      t.compte.errors.session,
+    );
+  });
+
+  it('mot de passe de 7 caractères : message, rien n’est envoyé', async () => {
+    await expect(changerMotDePasse('1234567', 'ancien-secret')).rejects.toThrow(
+      t.compte.errors.tooShort,
+    );
+    expect(serveur.changerMotDePasse).not.toHaveBeenCalled();
   });
 });
 
@@ -442,17 +470,19 @@ describe('deconnecter', () => {
     return contenu;
   }
 
-  it('ne ferme que la session de ce navigateur, puis recharge', async () => {
+  it('ferme la session de ce navigateur, efface le témoin, puis recharge', async () => {
     poserStockage();
-    auth.signOut.mockResolvedValue({ error: null });
+    const { ecrits } = poserCookie(true);
+    serveur.deconnecter.mockResolvedValue(undefined);
     await deconnecter();
-    expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+    expect(serveur.deconnecter).toHaveBeenCalledOnce();
+    expect(ecrits).toEqual(['facturx_connecte=; Max-Age=0; Path=/; SameSite=Strict; Secure']);
     expect(reload).toHaveBeenCalledOnce();
   });
 
   it('recharge aussi quand le serveur refuse ou ne répond pas : on sort de l’état connecté', async () => {
     const contenu = poserStockage();
-    auth.signOut.mockResolvedValue({ error: new AuthRetryableFetchError('Failed to fetch', 0) });
+    serveur.deconnecter.mockRejectedValue(new ErreurServeur(0, 'RESEAU', 'coupure'));
     await expect(deconnecter()).resolves.toBeUndefined();
     expect(reload).toHaveBeenCalledOnce();
     // Même si le client n'avait pas retiré la session, elle ne survit pas au rechargement.
@@ -461,7 +491,7 @@ describe('deconnecter', () => {
 
   it('recharge encore quand le client lève une exception', async () => {
     const contenu = poserStockage();
-    auth.signOut.mockRejectedValue(new Error('verrou indisponible'));
+    serveur.deconnecter.mockRejectedValue(new Error('verrou indisponible'));
     await expect(deconnecter()).resolves.toBeUndefined();
     expect(reload).toHaveBeenCalledOnce();
     expect([...contenu.keys()]).toEqual(['draft']);

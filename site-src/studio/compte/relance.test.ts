@@ -2,7 +2,7 @@
  * Le dialogue de relance et le bouton « Relancer » de la fiche, sans DOM : les crochets de Preact
  * sont remplacés par un petit moteur qui garde l'état d'un rendu à l'autre et joue les effets dont
  * les dépendances changent ; les composants sont appelés comme des fonctions, et leurs gestionnaires
- * repris dans l'arbre rendu. Le client Supabase est un faux (`functions.invoke`, `auth.resend`), et
+ * repris dans l'arbre rendu. Le client Supabase est un faux (`functions.invoke`), le serveur aussi (`renvoyerConfirmation`), et
  * les lectures du suivi rendent ce que le test leur donne.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -58,8 +58,10 @@ vi.mock('preact/hooks', () => {
 });
 
 const faux = vi.hoisted(() => ({ invoke: vi.fn(), resend: vi.fn() }));
-vi.mock('./client.js', () => ({
-  client: () => ({ functions: { invoke: faux.invoke }, auth: { resend: faux.resend } }),
+vi.mock('./client.js', () => ({ client: () => ({ functions: { invoke: faux.invoke } }) }));
+vi.mock('./serveur.js', async (original) => ({
+  ...(await original<typeof import('./serveur.js')>()),
+  serveurHttp: () => ({ renvoyerConfirmation: faux.resend }),
 }));
 
 const lectures = vi.hoisted(() => ({
@@ -441,7 +443,7 @@ describe('le formulaire de relance', () => {
     vi.stubGlobal('location', { origin: 'http://localhost:8080' });
     const props = accessoires();
     faux.invoke.mockResolvedValueOnce(refusDe(403, { code: 'NON_CONFIRME', message: '' }));
-    faux.resend.mockResolvedValueOnce({ error: null });
+    faux.resend.mockResolvedValueOnce(undefined);
     soumettre(rendre(FormulaireRelance, props));
     await vi.waitFor(() => expect(props.apres).toHaveBeenCalled());
     let arbre = rendre(FormulaireRelance, props);
@@ -449,11 +451,7 @@ describe('le formulaire de relance', () => {
     const renvoyer = arbre.find((v) => v.type === Button && v.props.children === phrases.renvoyer);
     gestionnaire(renvoyer, 'onClick')();
     await vi.waitFor(() => expect(faux.resend).toHaveBeenCalled());
-    expect(faux.resend).toHaveBeenCalledWith({
-      type: 'signup',
-      email: 'moi@atelier.fr',
-      options: { emailRedirectTo: 'http://localhost:8080/studio/' },
-    });
+    expect(faux.resend).toHaveBeenCalledWith('moi@atelier.fr', 'fr');
     await attendre();
     arbre = rendre(FormulaireRelance, props);
     expect(texte(arbre)).toContain(phrases.confirmationRenvoyee('moi@atelier.fr'));

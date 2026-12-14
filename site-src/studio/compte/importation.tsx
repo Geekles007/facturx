@@ -77,7 +77,8 @@ export function DialogueImport() {
   const demande = useStudio((s) => s.ui.importation);
   // Après un lien de réinitialisation, le nouveau mot de passe passe d'abord : la proposition attend.
   const pret = useStudio(
-    (s) => s.ui.storage === 'ok' && s.ui.compte?.session === 'active' && !s.ui.recuperation,
+    (s) =>
+      s.ui.storage === 'ok' && s.ui.compte?.session === 'active' && s.ui.connexion === undefined,
   );
   const [etat, setEtat] = useState<Etat>({ kind: 'lecture' });
   const verifiee = useRef(false);

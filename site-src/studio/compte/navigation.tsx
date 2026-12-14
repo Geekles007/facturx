@@ -28,7 +28,6 @@ import { Entreprise } from './entreprise.js';
 import { Factures } from './factures.js';
 import { Fiche } from './fiche.js';
 import { DialogueImport } from './importation.js';
-import { DialogueRecuperation } from './motdepasse.js';
 import type { TypePeriode } from './periode.js';
 import { DialogueRelance } from './relance.js';
 import type { FiltresSuivi } from './suivi.js';
@@ -119,7 +118,6 @@ export function Navigation({ nouvelleFacture }: { nouvelleFacture: () => Promise
         }}
       />
       <DialogueImport />
-      <DialogueRecuperation />
     </>
   );
 }

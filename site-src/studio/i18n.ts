@@ -622,6 +622,7 @@ const fr = {
       connexion: 'Se connecter',
       inscription: 'Créer un compte gratuit',
       oubli: 'Mot de passe oublié',
+      nouveau: 'Choisissez un nouveau mot de passe',
     },
     signUpIntro:
       'Avec un compte, vos factures, clients et réglages sont conservés sur un serveur en Europe, et vous les retrouvez sur tous vos appareils. Sans compte, rien ne change : tout reste dans ce navigateur.',
@@ -636,6 +637,7 @@ const fr = {
       connexion: 'Se connecter',
       inscription: 'Créer mon compte',
       oubli: 'Envoyer le lien',
+      nouveau: 'Enregistrer le mot de passe',
     },
     missingFields: "Renseignez l'adresse e-mail et le mot de passe.",
     missingEmail: "Renseignez l'adresse e-mail.",
@@ -647,8 +649,8 @@ const fr = {
     link: {
       expired:
         'Ce lien a expiré ou a déjà servi. Connectez-vous ; sinon, demandez un nouveau lien avec « Mot de passe oublié ? ».',
-      noSession:
-        "Ce lien n'a pas pu ouvrir de session dans ce navigateur : il a sans doute été ouvert ailleurs que là où vous l'aviez demandé, ou il a déjà servi. Si c'était la confirmation de votre adresse, elle est confirmée : connectez-vous. S'il s'agissait d'un nouveau mot de passe, redemandez un lien avec « Mot de passe oublié ? ».",
+      confirmee: 'Adresse confirmée : vous pouvez vous connecter.',
+      adresseChangee: "L'adresse du compte a changé : utilisez la nouvelle pour vous connecter.",
       autreAdresse:
         "Lien accepté. Pour terminer le changement d'adresse, ouvrez aussi le lien envoyé à l'autre adresse : jusque-là, l'adresse du compte ne change pas.",
     },
@@ -662,6 +664,8 @@ const fr = {
       rateLimit: "Trop de tentatives ou d'e-mails envoyés : réessayez dans quelques minutes.",
       signupClosed: 'Les inscriptions sont fermées pour le moment.',
       network: 'Le serveur est injoignable : vérifiez votre connexion, puis réessayez.',
+      tooShort: 'Le mot de passe doit compter au moins 8 caractères.',
+      currentWrong: 'Le mot de passe actuel est incorrect.',
       samePassword: "Choisissez un mot de passe différent de l'actuel.",
       reauth:
         'Changer le mot de passe demande une connexion récente : déconnectez-vous, reconnectez-vous, puis recommencez.',
@@ -1258,16 +1262,16 @@ const fr = {
       adresseEnvoyee: (actuelle: string, nouvelle: string) =>
         `Pour terminer, ouvrez le lien envoyé à ${nouvelle}, puis celui envoyé à ${actuelle}. Jusque-là, l'adresse du compte reste ${actuelle}.`,
       titre: 'Mot de passe',
+      actuel: 'Mot de passe actuel',
+      actuelManquant: 'Saisissez le mot de passe actuel.',
       nouveau: 'Nouveau mot de passe',
       confirmation: 'Retapez-le',
       changer: 'Changer le mot de passe',
       manquant: 'Saisissez le nouveau mot de passe, deux fois.',
       differents: 'Les deux saisies diffèrent : retapez le nouveau mot de passe.',
       change: 'Mot de passe changé.',
-      recuperationTitre: 'Choisissez un nouveau mot de passe',
       recuperationIntro:
-        'Le lien reçu par e-mail vous a connecté : choisissez maintenant le mot de passe que vous utiliserez désormais.',
-      plusTard: 'Plus tard',
+        'Choisissez le mot de passe que vous utiliserez désormais (8 caractères au moins) : vous pourrez ensuite vous connecter.',
     },
     /** Supprimer le compte en deux temps, et l'écran d'un compte dont la suppression est demandée (spec § 12). */
     suppression: {
@@ -1939,6 +1943,7 @@ const en: Strings = {
       connexion: 'Sign in',
       inscription: 'Create a free account',
       oubli: 'Forgot your password',
+      nouveau: 'Choose a new password',
     },
     signUpIntro:
       'With an account, your invoices, customers and settings are kept on a server in Europe, and you find them on all your devices. Without one, nothing changes: everything stays in this browser.',
@@ -1952,6 +1957,7 @@ const en: Strings = {
       connexion: 'Sign in',
       inscription: 'Create my account',
       oubli: 'Send the link',
+      nouveau: 'Save the password',
     },
     missingFields: 'Enter your email address and password.',
     missingEmail: 'Enter your email address.',
@@ -1963,8 +1969,8 @@ const en: Strings = {
     link: {
       expired:
         'This link has expired or has already been used. Sign in; otherwise, request a new link with “Forgot your password?”.',
-      noSession:
-        'This link could not open a session in this browser: it was probably opened somewhere other than where you requested it, or it has already been used. If it was to confirm your address, the address is confirmed: sign in. If it was for a new password, request another link with “Forgot your password?”.',
+      confirmee: 'Address confirmed: you can now sign in.',
+      adresseChangee: 'The address of the account has changed: use the new one to sign in.',
       autreAdresse:
         'Link accepted. To finish changing your address, also open the link sent to the other address: until then, the address of the account does not change.',
     },
@@ -1977,6 +1983,8 @@ const en: Strings = {
       rateLimit: 'Too many attempts or emails sent: try again in a few minutes.',
       signupClosed: 'Sign-ups are closed for the moment.',
       network: 'The server cannot be reached: check your connection, then try again.',
+      tooShort: 'The password must be at least 8 characters long.',
+      currentWrong: 'The current password is incorrect.',
       samePassword: 'Choose a password different from the current one.',
       reauth:
         'Changing the password requires a recent sign-in: sign out, sign in again, then start over.',
@@ -2537,16 +2545,16 @@ const en: Strings = {
       adresseEnvoyee: (actuelle: string, nouvelle: string) =>
         `To finish, open the link sent to ${nouvelle}, then the one sent to ${actuelle}. Until then, the address of the account remains ${actuelle}.`,
       titre: 'Password',
+      actuel: 'Current password',
+      actuelManquant: 'Enter the current password.',
       nouveau: 'New password',
       confirmation: 'Type it again',
       changer: 'Change the password',
       manquant: 'Enter the new password, twice.',
       differents: 'The two entries differ: type the new password again.',
       change: 'Password changed.',
-      recuperationTitre: 'Choose a new password',
       recuperationIntro:
-        'The link you received by email signed you in: now choose the password you will use from now on.',
-      plusTard: 'Later',
+        'Choose the password you will use from now on (at least 8 characters): you can then sign in.',
     },
     suppression: {
       titre: 'Delete the account',

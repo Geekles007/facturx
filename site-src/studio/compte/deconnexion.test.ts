@@ -19,8 +19,12 @@ import { conservationEnMemoire } from './test-aide.js';
  * lui, rien ne change, et la session reste ouverte.
  */
 
-const auth = vi.hoisted(() => ({ signOut: vi.fn(), onAuthStateChange: vi.fn() }));
-vi.mock('./client.js', () => ({ client: () => ({ auth }) }));
+const serveur = vi.hoisted(() => ({ deconnecter: vi.fn() }));
+vi.mock('./serveur.js', async (original) => ({
+  ...(await original<typeof import('./serveur.js')>()),
+  serveurHttp: () => serveur,
+}));
+vi.mock('./client.js', () => ({ client: () => ({}) }));
 
 const E = 'e-ce-compte';
 const AUTRE = 'e-autre-compte';
@@ -63,7 +67,7 @@ const lire = (cles: string[]) => Promise.all(cles.map((cle) => local.get(cle)));
 beforeEach(() => {
   vi.stubGlobal('location', { reload });
   vi.stubGlobal('confirm', confirmer);
-  auth.signOut.mockResolvedValue({ error: null });
+  serveur.deconnecter.mockResolvedValue(undefined);
   store.set((s) => ({
     ui: {
       ...s.ui,
@@ -105,7 +109,7 @@ describe('se déconnecter efface de ce navigateur les données du compte', () =>
     expect(await local.getFile('logo-local')).toBeDefined();
     // Un autre compte de ce navigateur aussi.
     expect((await lire(clesDuCompte(AUTRE))).every((v) => v !== undefined)).toBe(true);
-    expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+    expect(serveur.deconnecter).toHaveBeenCalledOnce();
     expect(reload).toHaveBeenCalledOnce();
   });
 
@@ -119,7 +123,7 @@ describe('se déconnecter efface de ce navigateur les données du compte', () =>
     // Refusé : la session reste ouverte, et rien ne quitte ce navigateur.
     expect((await lire(clesDuCompte(E))).every((v) => v !== undefined)).toBe(true);
     expect(await local.get(`import-local-${E}`)).toEqual(MARQUE);
-    expect(auth.signOut).not.toHaveBeenCalled();
+    expect(serveur.deconnecter).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
 
     confirmer.mockReturnValue(true);
@@ -127,7 +131,7 @@ describe('se déconnecter efface de ce navigateur les données du compte', () =>
     expect(await lire(clesDuCompte(E))).toEqual([undefined, undefined, undefined, undefined]);
     expect(await local.get(`import-local-${E}`)).toEqual(MARQUE);
     expect((await lire(clesDuCompte(AUTRE))).every((v) => v !== undefined)).toBe(true);
-    expect(auth.signOut).toHaveBeenCalledOnce();
+    expect(serveur.deconnecter).toHaveBeenCalledOnce();
     expect(reload).toHaveBeenCalledOnce();
   });
 
@@ -141,7 +145,7 @@ describe('se déconnecter efface de ce navigateur les données du compte', () =>
       t.compte.deconnexion.nonEnvoye([t.compte.deconnexion.elements.miseDeCote]),
     );
     expect(await local.get(abri)).toBeDefined();
-    expect(auth.signOut).not.toHaveBeenCalled();
+    expect(serveur.deconnecter).not.toHaveBeenCalled();
 
     confirmer.mockReturnValue(true);
     await deconnecter();

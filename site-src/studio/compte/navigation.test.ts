@@ -28,7 +28,6 @@ const { ListeDesRetards, TableauDeBord, relancer } = await import('./tableau.js'
 const { Fiche } = await import('./fiche.js');
 const { DialogueRelance } = await import('./relance.js');
 const { Entreprise } = await import('./entreprise.js');
-const { DialogueRecuperation } = await import('./motdepasse.js');
 const { t } = await import('../i18n.js');
 const { store } = await import('../store.js');
 
@@ -229,11 +228,6 @@ describe('le tableau de bord dans la navigation du compte', () => {
       t.compte.entreprise.titre,
     );
     expect(rendue.some((v) => v.type === Entreprise)).toBe(true);
-  });
-
-  test('le formulaire du nouveau mot de passe est monté, une fois, avec la navigation', () => {
-    const arbre = [...parcourir(Navigation({ nouvelleFacture: async () => undefined }))];
-    expect(arbre.filter((v) => v.type === DialogueRecuperation)).toHaveLength(1);
   });
 
   test('la page du tableau de bord dit ce que montrent ses chiffres (une devise à la fois)', () => {

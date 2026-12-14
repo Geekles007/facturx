@@ -51,7 +51,7 @@ export interface CompteUi {
 }
 
 /** Volet du dialogue de connexion. */
-export type VoletConnexion = 'connexion' | 'inscription' | 'oubli';
+export type VoletConnexion = 'connexion' | 'inscription' | 'oubli' | 'nouveau';
 
 export interface UiState {
   tab: Tab;
@@ -114,11 +114,6 @@ export interface UiState {
    * connexion (`proposee` : le refuser est retenu), ou demandé depuis « Mon compte ».
    */
   importation: 'proposee' | 'demandee' | undefined;
-  /**
-   * Le lien de réinitialisation du mot de passe vient d'ouvrir la session (mode compte) : le
-   * formulaire du nouveau mot de passe s'ouvre, jusqu'à ce qu'il soit choisi ou remis à plus tard.
-   */
-  recuperation: boolean;
 }
 
 /** Ce que le serveur a refusé d'émettre, et pourquoi (des `Issue` du SDK, et les siennes). */
@@ -207,7 +202,6 @@ const initialUi = (): UiState => ({
   emissionEnCours: false,
   relance: undefined,
   importation: undefined,
-  recuperation: false,
 });
 
 let state: StudioState = {

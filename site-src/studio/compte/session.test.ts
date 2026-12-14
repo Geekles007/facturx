@@ -90,62 +90,37 @@ function poserAdresse(adresse: string): void {
   vi.stubGlobal('location', { href: url.href, search: url.search, hash: url.hash });
 }
 
-describe('retourDeLien', () => {
+describe('retourDeLien : les liens des courriels du serveur, jeton dans le fragment', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('reconnaît le code que Supabase ajoute au retour d’un lien reçu par e-mail (flux PKCE)', () => {
-    poserAdresse('https://exemple.test/studio/?code=abc123');
-    expect(retourDeLien()).toBe('code');
-    poserAdresse('https://exemple.test/en/studio/?utm=x&code=abc123#contenu');
-    expect(retourDeLien()).toBe('code');
+  it('lit l’action, le jeton et la langue du fragment', () => {
+    poserAdresse('https://exemple.test/studio/#action=confirmer&jeton=abc.def-1&langue=fr');
+    expect(retourDeLien()).toEqual({ action: 'confirmer', jeton: 'abc.def-1', langue: 'fr' });
+    poserAdresse('https://exemple.test/en/studio/#action=reinitialiser&jeton=xyz&langue=en');
+    expect(retourDeLien()).toEqual({ action: 'reinitialiser', jeton: 'xyz', langue: 'en' });
+    poserAdresse('https://exemple.test/studio/#action=changer-adresse&jeton=j');
+    expect(retourDeLien()).toEqual({ action: 'changer-adresse', jeton: 'j', langue: 'fr' });
+    poserAdresse('https://exemple.test/studio/#action=confirmer-adresse&jeton=j&langue=en');
+    expect(retourDeLien()).toMatchObject({ action: 'confirmer-adresse', langue: 'en' });
   });
 
-  it('reconnaît une erreur de lien, dans la requête comme dans le fragment', () => {
-    poserAdresse(
-      'https://exemple.test/studio/#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired',
-    );
-    expect(retourDeLien()).toBe('erreur');
-    poserAdresse(
-      'https://exemple.test/studio/?error=access_denied&error_code=otp_expired&error_description=expired',
-    );
-    expect(retourDeLien()).toBe('erreur');
-  });
-
-  it('donne le pas à l’erreur quand le code l’accompagne', () => {
-    poserAdresse('https://exemple.test/studio/?code=abc&error_code=otp_expired');
-    expect(retourDeLien()).toBe('erreur');
-  });
-
-  it('reconnaît le premier des deux liens d’un changement d’adresse, tel que Supabase le rend', () => {
-    poserAdresse(
-      'https://exemple.test/studio/?message=Confirmation+link+accepted.+Please+proceed+to+confirm+link+sent+to+the+other+email#message=Confirmation+link+accepted.+Please+proceed+to+confirm+link+sent+to+the+other+email&sb=',
-    );
-    expect(retourDeLien()).toBe('message');
-  });
-
-  it('un autre `message` dans l’adresse n’en est pas un : supabase-js ne se charge pas pour lui', () => {
-    poserAdresse('https://exemple.test/studio/?message=x');
-    expect(retourDeLien()).toBeUndefined();
-    poserAdresse('https://exemple.test/studio/#message=bonjour');
-    expect(retourDeLien()).toBeUndefined();
-    // Le texte de Supabase dans la requête seule, sans son fragment : pas un retour de lien non plus.
-    poserAdresse('https://exemple.test/studio/?message=Confirmation+link+accepted');
+  it('ne lit pas la requête : un jeton qui y serait ne compte pas', () => {
+    poserAdresse('https://exemple.test/studio/?action=confirmer&jeton=abc');
     expect(retourDeLien()).toBeUndefined();
   });
 
-  it('ignore le fragment du flux implicite : un lien fabriqué n’ouvre aucune session', () => {
-    poserAdresse(
-      'https://exemple.test/studio/#access_token=celui-de-l-attaquant&refresh_token=r&type=signup',
-    );
+  it('refuse une action inconnue ou sans jeton, et une adresse ordinaire', () => {
+    poserAdresse('https://exemple.test/studio/#action=supprimer&jeton=abc');
     expect(retourDeLien()).toBeUndefined();
-  });
-
-  it('ne prend pas une adresse ordinaire pour un retour de lien', () => {
+    poserAdresse('https://exemple.test/studio/#action=confirmer');
+    expect(retourDeLien()).toBeUndefined();
+    poserAdresse('https://exemple.test/studio/#action=confirmer&jeton=');
+    expect(retourDeLien()).toBeUndefined();
     poserAdresse('https://exemple.test/studio/');
     expect(retourDeLien()).toBeUndefined();
-    poserAdresse('https://exemple.test/studio/?lang=en&barcode=1#contenu');
+    poserAdresse('https://exemple.test/studio/?lang=en#contenu');
     expect(retourDeLien()).toBeUndefined();
   });
 
@@ -163,34 +138,26 @@ describe('effacerRetourDeLien', () => {
     replaceState.mockClear();
   });
 
-  it('retire le code de l’adresse, sans toucher au reste ni recharger la page', () => {
-    poserAdresse('https://exemple.test/studio/?code=abc123&lang=en#contenu');
+  it('retire le fragment du lien (jeton compris), sans toucher à la requête ni recharger', () => {
+    poserAdresse('https://exemple.test/studio/?lang=en#action=confirmer&jeton=abc&langue=fr');
     vi.stubGlobal('history', { state: { n: 1 }, replaceState });
     effacerRetourDeLien();
     expect(replaceState).toHaveBeenCalledOnce();
-    expect(replaceState).toHaveBeenCalledWith(
-      { n: 1 },
-      '',
-      'https://exemple.test/studio/?lang=en#contenu',
-    );
+    expect(replaceState).toHaveBeenCalledWith({ n: 1 }, '', 'https://exemple.test/studio/?lang=en');
   });
 
-  it('retire les paramètres d’erreur, y compris ceux du fragment', () => {
-    poserAdresse(
-      'https://exemple.test/studio/?error_code=otp_expired&error_description=x#error=access_denied&error_code=otp_expired',
-    );
+  it('garde une ancre ordinaire du fragment', () => {
+    poserAdresse('https://exemple.test/studio/#contenu=1&action=reinitialiser&jeton=abc');
     vi.stubGlobal('history', { state: null, replaceState });
     effacerRetourDeLien();
-    expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
+    expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/#contenu=1');
   });
 
-  it('retire le message d’un changement d’adresse, et son fragment', () => {
-    poserAdresse(
-      'https://exemple.test/studio/?message=Confirmation+link+accepted#message=Confirmation+link+accepted&sb=',
-    );
+  it('ne touche pas à une adresse sans lien', () => {
+    poserAdresse('https://exemple.test/studio/#contenu');
     vi.stubGlobal('history', { state: null, replaceState });
     effacerRetourDeLien();
-    expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
+    expect(replaceState).not.toHaveBeenCalled();
   });
 
   it('ne lève pas hors d’un navigateur', () => {
