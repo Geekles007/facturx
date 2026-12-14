@@ -106,7 +106,7 @@ export const VIRGULES_MAX = 150_000;
  * lignes (150 000 virgules), 20 000 par les conteneurs. La profondeur utile (corps, facture, lignes,
  * ligne, taxe, …) tient en une dizaine de niveaux.
  */
-function examinerJson(texte: string): string | undefined {
+export function examinerJson(texte: string): string | undefined {
   let profondeur = 0;
   let ouvrants = 0;
   let virgules = 0;

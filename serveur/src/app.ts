@@ -3,9 +3,22 @@ import { getCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { Sql } from 'postgres';
-import { type Auth, effacerTemoin, lireSession, TEMOIN, type Utilisateur } from './auth/index.js';
+import {
+  type Auth,
+  effacerTemoin,
+  exigerSession,
+  lireSession,
+  TEMOIN,
+  type Utilisateur,
+} from './auth/index.js';
 import type { Config } from './config.js';
 import { exigerOrigine } from './origine.js';
+import { brouillons } from './routes/donnees/brouillons.js';
+import { catalogue } from './routes/donnees/catalogue.js';
+import { compte, entreprise } from './routes/donnees/entreprise.js';
+import { exporter } from './routes/donnees/export.js';
+import { factures } from './routes/donnees/factures.js';
+import { suivi } from './routes/donnees/suivi.js';
 import * as emettre from './routes/emettre.js';
 import * as importer from './routes/importer.js';
 import * as relancer from './routes/relancer.js';
@@ -44,7 +57,9 @@ export type CodeErreur =
   | 'DOUBLON'
   | 'PDF_DEJA_DEPOSE'
   | 'ANOMALIES'
-  | 'ENVOI';
+  | 'ENVOI'
+  // Une règle de la base refuse l'écriture (routes de données : paiement excessif, recul de la numérotation…).
+  | 'REGLE';
 
 /** Le code d'une `HTTPException` de Hono (un corps trop gros, par exemple), selon son statut. */
 function codeDuStatut(statut: number): CodeErreur {
@@ -131,6 +146,13 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
   app.post('/serveur/importer', monter(deps, importer.gestionnaire(deps)));
   app.post('/serveur/relancer', monter(deps, relancer.gestionnaire(deps)));
   app.post('/serveur/compte/suppression', monter(deps, suppression.gestionnaire(deps)));
+
+  // Les routes de données : la session exigée, puis chaque requête sous la RLS (`enTantQue`).
+  app.get('/serveur/compte', exigerSession, compte(deps));
+  app.use('/serveur/donnees/*', exigerSession);
+  for (const routes of [entreprise, brouillons, catalogue, factures, suivi, exporter]) {
+    app.route('/serveur/donnees', routes(deps));
+  }
 
   app.get('/serveur/sante', async (c) => {
     try {
