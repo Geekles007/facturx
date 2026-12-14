@@ -15,7 +15,8 @@
  * La marque qui reste est retirée des pages publiées. Sans compte, les pages `cgu/` et
  * `sous-traitance/` (français et anglais) ne sont pas publiées non plus, et la publication échoue si
  * une page publiée y mène encore. `site/README.md` n'est jamais publié. Le dossier `site/` n'est
- * jamais modifié.
+ * jamais modifié. Avec le compte, la commande refuse de publier tant qu'un marqueur `[[…]]` reste
+ * dans `site/` (`exigerSansMarqueur`).
  */
 
 import {
@@ -117,6 +118,40 @@ export function liensVersLeCompte(html) {
     );
 }
 
+/**
+ * Un marqueur laissé pour l'éditeur (`[[HÉBERGEUR, PAYS]]`, `[[DATE]]`…) : deux capitales au moins
+ * entre doubles crochets, la règle de `scripts/verifier-marqueurs.mjs`. Les bundles écrivent les
+ * lettres accentuées en échappements (`[[H\xC9BERGEUR, PAYS]]`), qui comptent comme des lettres. Ne
+ * sont pas des marqueurs : les tableaux imbriqués des bundles (`[[1, 2]]`, `[[Fe,"PDFFont"]]`) ni la
+ * lettre seule de SaxonJS (`[[P]]`, `validateur/vendor/`).
+ */
+const LETTRE = String.raw`(?:[A-ZÀ-Ý]|\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4})`;
+const MARQUEUR = new RegExp(String.raw`\[\[${LETTRE}(?:${LETTRE}|[0-9 ,.+_'-])+\]\]`, 'u');
+
+/** Les fichiers où un marqueur peut se lire : du texte. */
+const TEXTE = /\.(html|md|ts|tsx|mjs|js|css|json|txt|xml|svg)$/;
+
+/**
+ * Refuse de publier `source` si un de ses fichiers texte (hors `README.md`, jamais publié) porte
+ * encore un marqueur `[[…]]` : des pages légales « en vigueur depuis le [[DATE]] » ne doivent pas
+ * partir. Appelée par la commande seule, pas par `publier` : la branche de la bascule porte des
+ * marqueurs par construction, et `pnpm check` comme les tests publient `site/` tel quel (ruling R35).
+ */
+export function exigerSansMarqueur(source) {
+  const fautifs = fichiers(source).filter(
+    (chemin) =>
+      chemin !== 'README.md' &&
+      TEXTE.test(chemin) &&
+      MARQUEUR.test(readFileSync(join(source, chemin), 'utf8')),
+  );
+  if (fautifs.length > 0) {
+    throw new Error(
+      `publication refusée : des marqueurs [[…]] restent dans ${fautifs.join(', ')}. ` +
+        'Les remplacer, puis vérifier avec `pnpm verifier:marqueurs` (docs/compte.md, 12.1).',
+    );
+  }
+}
+
 /** Publie `source` dans `cible` (vidé d'abord) ; rend la liste des pages publiées. */
 export function publier(source, cible, avecCompte) {
   if (resolve(cible) === resolve(source) || resolve(cible).startsWith(`${resolve(source)}/`)) {
@@ -157,6 +192,18 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const avecCompte = compteOffert();
   const source = join(racine, 'site');
   if (!existsSync(source)) throw new Error('site/ introuvable');
+  // Avec le compte seulement : c'est la publication du site de production à partir de la fusion du
+  // jour J (docs/compte.md, 12.4, 6), celle qui met les pages légales en vigueur. L'image construite
+  // par la CI (image.yml) est sans compte : elle se construit encore sur la branche de la bascule,
+  // dont les marqueurs attendent l'éditeur.
+  if (avecCompte) {
+    try {
+      exigerSansMarqueur(source);
+    } catch (e) {
+      console.error(`publier-site : ${e.message}`);
+      process.exit(1);
+    }
+  }
   const pages = publier(source, resolve(cible), avecCompte);
   console.log(
     `publier-site — ${pages.length} pages dans ${cible}, ${avecCompte ? 'avec' : 'sans'} le compte${

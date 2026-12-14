@@ -1,10 +1,19 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   compteOffert,
+  exigerSansMarqueur,
   liensVersLeCompte,
   PAGES_DU_COMPTE,
   pagePubliee,
@@ -183,5 +192,48 @@ describe('les pages du site, publiées', () => {
       expect(readFileSync(join(site, page), 'utf8'), page).toBe(html);
     }
     expect(() => publier(site, join(site, 'publie'), false)).toThrow('hors de site/');
+  });
+});
+
+describe('la garde des marqueurs, avant de publier', () => {
+  let dossier;
+  beforeAll(() => {
+    dossier = mkdtempSync(join(tmpdir(), 'publier-site-marqueurs-'));
+  });
+  afterAll(() => rmSync(dossier, { recursive: true, force: true }));
+
+  /** Un faux `site/` : `fichiers` (chemin → contenu) dans un dossier neuf. */
+  const fauxSite = (nom, fichiers) => {
+    const racineFausse = join(dossier, nom);
+    for (const [chemin, contenu] of Object.entries(fichiers)) {
+      mkdirSync(dirname(join(racineFausse, chemin)), { recursive: true });
+      writeFileSync(join(racineFausse, chemin), contenu);
+    }
+    return racineFausse;
+  };
+
+  it('refuse un site dont une page ou un bundle porte un marqueur, en citant pnpm verifier:marqueurs', () => {
+    const source = fauxSite('avec', {
+      'index.html': '<p>ok</p>',
+      'cgu/index.html': '<p>Hébergé par [[HÉBERGEUR, PAYS]].</p>',
+      'studio/chunk.js': 'const t = "depuis le [[DATE]]";',
+      // Un bundle écrit les lettres accentuées en échappements : `[[HÉBERGEUR, PAYS]]` devient ceci.
+      'studio/accents.js': 'const p = "chez [[H\\xC9BERGEUR, PAYS]]";',
+    });
+    expect(() => exigerSansMarqueur(source)).toThrow(/verifier:marqueurs/);
+    expect(() => exigerSansMarqueur(source)).toThrow(/cgu\/index\.html/);
+    expect(() => exigerSansMarqueur(source)).toThrow(/studio\/chunk\.js/);
+    expect(() => exigerSansMarqueur(source)).toThrow(/studio\/accents\.js/);
+  });
+
+  it('laisse passer un site sans marqueur, les tableaux imbriqués du code et le README', () => {
+    const source = fauxSite('sans', {
+      'index.html': '<p>ok</p>',
+      'studio/chunk.js': 'const a = [[1, 2], [3]]; const b = [["x"]]; const c = [[Fe,"PDFFont"]];',
+      // SaxonJS (validateur/vendor) porte `[[P]]` : une lettre seule n'est pas un marqueur.
+      'validateur/vendor/saxon.js': 'x[[P]]=1',
+      'README.md': 'Le [[DATE]] reste ici : le README n’est jamais publié.',
+    });
+    expect(() => exigerSansMarqueur(source)).not.toThrow();
   });
 });
