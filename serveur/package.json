@@ -12,7 +12,7 @@
     "dev": "tsup --watch --onSuccess \"node --env-file-if-exists=.env dist/index.js\"",
     "build": "tsup",
     "test": "vitest run",
-    "migrer": "node --env-file-if-exists=.env --experimental-strip-types src/migrer.ts"
+    "migrer": "node --env-file-if-exists=.env --experimental-strip-types src/migrer-cli.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.0",
