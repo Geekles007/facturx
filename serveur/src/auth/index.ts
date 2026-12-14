@@ -56,6 +56,36 @@ export function effacerTemoin(): string {
   return serialize(TEMOIN, '', { ...ATTRIBUTS_TEMOIN, maxAge: 0 });
 }
 
+/**
+ * Les routes de Better Auth (1.7.30) dont ni le Studio ni le serveur ne se servent : elles répondent
+ * 404 (`disabledPaths`, comparé au chemin exact). Gardées : `sign-up/email`, `sign-in/email`,
+ * `sign-out`, `get-session`, `verify-email` (appelée en interne par `/serveur/auth/verifier` ; ses
+ * `GET` directs sont en 404 dans `app.ts`), `send-verification-email`, `request-password-reset`,
+ * `reset-password`, `change-password`, `change-email` et `update-user`. `list-sessions` rendrait au
+ * script de la page les jetons des autres sessions. Les routes à paramètre (`callback/:id`,
+ * `reset-password/:token`) ne se coupent pas ainsi : aucun fournisseur social n'est configuré, et la
+ * seconde est en 404 dans `app.ts`.
+ */
+const ROUTES_COUPEES = [
+  '/list-sessions',
+  '/list-accounts',
+  '/revoke-session',
+  '/revoke-sessions',
+  '/revoke-other-sessions',
+  '/link-social',
+  '/unlink-account',
+  '/get-access-token',
+  '/refresh-token',
+  '/account-info',
+  '/sign-in/social',
+  '/delete-user',
+  '/delete-user/callback',
+  '/update-session',
+  '/verify-password',
+  '/ok',
+  '/error',
+];
+
 /** Les routes dont la réponse perd le jeton de session (voir le crochet `after`). */
 const SANS_JETON = new Set(['/sign-in/email', '/sign-up/email', '/get-session']);
 
@@ -155,6 +185,7 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
     trustedOrigins: [config.facturxOrigine],
     database: pool,
     telemetry: { enabled: false },
+    disabledPaths: ROUTES_COUPEES,
     // Une ligne JSON par erreur, le message seul : les arguments de Better Auth peuvent porter une
     // requête SQL et ses valeurs (adresse, empreinte, jeton).
     logger: {
@@ -341,8 +372,10 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
         if (ctx.path === '/sign-out') {
           ctx.setCookie(TEMOIN, '', { ...ATTRIBUTS_TEMOIN, maxAge: 0 });
         }
-        // Le jeton de session ne vit que dans le cookie `HttpOnly` : Better Auth le recopie dans le
-        // corps de la connexion et de `get-session`, où le JavaScript de la page le lirait.
+        // Le jeton de session ne vit que dans le cookie `HttpOnly`. Better Auth le recopie dans le
+        // corps de trois routes ouvertes (`SANS_JETON` : l'inscription, quand elle ouvre une session,
+        // la connexion et `get-session`), où le JavaScript de la page le lirait : il en est retiré.
+        // `list-sessions`, qui rend les jetons de toutes les sessions, est coupée (`ROUTES_COUPEES`).
         const rendu = ctx.context.returned;
         if (SANS_JETON.has(ctx.path) && estObjet(rendu)) {
           const { token: _, ...reste } = rendu;

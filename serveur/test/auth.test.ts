@@ -592,6 +592,44 @@ describe('sessions', () => {
     );
   });
 
+  it('les routes de Better Auth dont le Studio ne se sert pas répondent 404, même connecté', async () => {
+    const ip = nouvelleIp();
+    const cookie = await compteConnecte(adresse('routes'), ip);
+    // `list-sessions` rendrait au script de la page les jetons de session des autres appareils.
+    const liste = await appeler('/serveur/auth/list-sessions', { methode: 'GET', ip, cookie });
+    expect(liste.status).toBe(404);
+    expect(await liste.text()).not.toMatch(/token/i);
+    for (const [methode, chemin] of [
+      ['GET', 'list-accounts'],
+      ['POST', 'revoke-session'],
+      ['POST', 'revoke-sessions'],
+      ['POST', 'revoke-other-sessions'],
+      ['POST', 'link-social'],
+      ['POST', 'unlink-account'],
+      ['POST', 'get-access-token'],
+      ['POST', 'refresh-token'],
+      ['GET', 'account-info'],
+      ['POST', 'sign-in/social'],
+      ['POST', 'delete-user'],
+      ['GET', 'delete-user/callback'],
+      ['POST', 'update-session'],
+      ['POST', 'verify-password'],
+      ['GET', 'ok'],
+      ['GET', 'error'],
+    ] as const) {
+      const rep = await appeler(`/serveur/auth/${chemin}`, {
+        methode,
+        ip,
+        cookie,
+        ...(methode === 'POST' ? { corps: {} } : {}),
+      });
+      expect(`${chemin} ${rep.status}`).toBe(`${chemin} 404`);
+    }
+    // Celles dont il se sert répondent toujours.
+    const session = await appeler('/serveur/auth/get-session', { methode: 'GET', ip, cookie });
+    expect(session.status).toBe(200);
+  });
+
   it('déconnexion efface les deux cookies', async () => {
     const ip = nouvelleIp();
     const cookie = await compteConnecte(adresse('sortie'), ip);
