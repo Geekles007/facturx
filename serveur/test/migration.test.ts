@@ -4,11 +4,12 @@
  * `FACTURX_MIGRATION_TESTS=1` : `pnpm serveur:test` tourne sans Supabase.
  *
  * La source n'est pas la base `postgres` de Supabase, que les tests du Studio remplissent par
- * milliers de comptes : c'est une base neuve sur le même serveur Postgres de Supabase, avec le schéma
- * exact de la base `postgres` (`auth`, `public`, `tests`, par `pg_dump -s` dans son conteneur), remplie
- * en SQL comme le ferait GoTrue (empreinte bcrypt `$2a$10$` tirée par `crypt()` de Supabase). Les
- * fichiers passent par le vrai point S3 de Supabase Storage, confinés à un préfixe propre au fichier
- * de test ; les clés S3 sont lues à l'exécution dans `supabase status -o env`.
+ * milliers de comptes : c'est une base neuve sur le même serveur Postgres de Supabase, avec le
+ * schéma exact de la base `postgres` (`auth`, `public`, `tests`, par `pg_dump -s` dans son
+ * conteneur), remplie en SQL comme le ferait GoTrue (empreinte bcrypt `$2a$10$` tirée par `crypt()`
+ * de Supabase). Les fichiers passent par le vrai point S3 de Supabase Storage, confinés à un
+ * préfixe propre au fichier de test ; les clés S3 sont lues à l'exécution dans `supabase status -o
+ * env`.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -95,6 +96,8 @@ function schemaSupabase(): string {
       'public',
       '-n',
       'tests',
+      '-n',
+      'storage',
       'postgres',
     ],
     { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
@@ -206,7 +209,9 @@ async function viderSupabase(): Promise<void> {
   }
 }
 
-/** L'URL du propriétaire d'une base de `baseDeTest` (même mot de passe local que `facturx_serveur`). */
+/**
+ * L'URL du propriétaire d'une base de `baseDeTest` (même mot de passe local que `facturx_serveur`).
+ */
 const urlProprietaire = (sql: Sql) =>
   urlDe(sql).replace('//facturx_serveur:', '//facturx_proprietaire:');
 
@@ -217,12 +222,14 @@ function proprietaire(sql: Sql): Sql {
   return p;
 }
 
-// --------------------------------------------------------------------------------------------------
+// -------------------------------------------------------------------------------------------------
 // Le jeu de données de la source
-// --------------------------------------------------------------------------------------------------
+// -------------------------------------------------------------------------------------------------
 
 interface Jeu {
-  /** Confirmé, adresse rangée en majuscules, mot de passe de 6 caractères (le minimum de Supabase). */
+  /**
+   * Confirmé, adresse rangée en majuscules, mot de passe de 6 caractères (le minimum de Supabase).
+   */
   a: { id: string; email: string; motDePasse: string; entreprise: string; brouillon: string };
   /** Non confirmé. */
   b: { id: string; email: string; motDePasse: string; entreprise: string; brouillon: string };
@@ -284,8 +291,9 @@ async function semer(src: Sql, s3: Stockage): Promise<Jeu> {
             ${json(apparenceDeTest())}::text::jsonb)
     returning id`;
 
-  // Trois factures : F1 payée en entier, puis F2, puis l'avoir F3 qui corrige F1. L'avoir, émis après
-  // le paiement, fait que le contrôle des paiements refuserait de rejouer ce paiement à l'import.
+  // Trois factures : F1 payée en entier, puis F2, puis l'avoir F3 qui corrige F1. L'avoir, émis
+  // après le paiement, fait que le contrôle des paiements refuserait de rejouer ce paiement à
+  // l'import.
   const facture = factureDeTest();
   const factures: Jeu['factures'] = [];
   const pdf: Record<string, Uint8Array> = {};
@@ -324,6 +332,10 @@ async function semer(src: Sql, s3: Stockage): Promise<Jeu> {
   await src`
     insert into relances (entreprise_id, facture_id, niveau, destinataire, objet, corps, message_id, etat)
     values (${E}, ${(factures[1] as Jeu['factures'][number]).id}, 1, 'client@exemple.fr', 'Rappel', 'Bonjour', 'm-1', 'envoyee')`;
+  // C n'a pas d'entreprise (le Rapport le compte) ; Supabase a un bucket `polices`, sans cible.
+  await src`delete from membres where user_id = ${cc.id}`;
+  await src`insert into storage.buckets (id, name) values ('polices', 'polices')`;
+  await src`insert into storage.objects (bucket_id, name) values ('polices', 'geist.ttf')`;
   await s3.deposer(
     'fichiers',
     `${E}/logo.png`,
@@ -341,9 +353,9 @@ async function semer(src: Sql, s3: Stockage): Promise<Jeu> {
   };
 }
 
-// --------------------------------------------------------------------------------------------------
+// -------------------------------------------------------------------------------------------------
 // Le nouveau serveur, sur la cible
-// --------------------------------------------------------------------------------------------------
+// -------------------------------------------------------------------------------------------------
 
 interface Serveur {
   app: Hono<EnvServeur>;
@@ -393,7 +405,7 @@ async function jetonRecu(email: string, n = 1): Promise<string> {
   return jeton;
 }
 
-// --------------------------------------------------------------------------------------------------
+// -------------------------------------------------------------------------------------------------
 
 describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
   let src: Sql;
@@ -445,11 +457,13 @@ describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
     expect(rapport.utilisateurs).toBe(3);
     expect(rapport.nonConfirmes).toBe(1);
     expect(rapport.sansMotDePasse).toEqual([jeu.c.id]);
+    expect(rapport.sansEntreprise).toBe(1);
+    expect(rapport.sansCible.bucket_polices).toBe(1);
     expect(rapport.lignes).toEqual({
       utilisateurs: 3,
       comptes_auth: 3,
       entreprises: 3,
-      membres: 3,
+      membres: 2,
       numerotation: 3,
       clients: 1,
       produits: 1,
@@ -562,6 +576,91 @@ describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
     expect(JSON.stringify(controle)).not.toContain('$2a$');
   });
 
+  it('une empreinte remplacée par autre chose qu’un scrypt : écart, pas une conversion', async () => {
+    const [avant] = await cible<{ h: string }[]>`
+      select mot_de_passe as h from comptes_auth where utilisateur_id = ${jeu.a.id}`;
+    for (const mauvaise of ['x', '', `${'a'.repeat(32)}:${'b'.repeat(127)}`]) {
+      await cible`update comptes_auth set mot_de_passe = ${mauvaise} where utilisateur_id = ${jeu.a.id}`;
+      let controle: Controle;
+      try {
+        controle = await controler(deps);
+      } finally {
+        await cible`update comptes_auth set mot_de_passe = ${avant?.h as string}
+                     where utilisateur_id = ${jeu.a.id}`;
+      }
+      expect(controle.ecarts).toEqual([
+        {
+          table: 'comptes_auth',
+          cle: `${jeu.a.id}/credential`,
+          champ: 'mot_de_passe',
+          source: '(masqué)',
+          cible: '(masqué)',
+        },
+      ]);
+      expect(controle.empreintesConverties).toBe(0);
+    }
+  });
+
+  it('une clé en double dans la cible : écart, rien n’est replié', async () => {
+    await cible`
+      insert into comptes_auth (utilisateur_id, compte_id, fournisseur, mot_de_passe)
+      select utilisateur_id, compte_id, fournisseur, mot_de_passe from comptes_auth
+       where utilisateur_id = ${jeu.a.id}`;
+    let controle: Controle;
+    try {
+      controle = await controler(deps);
+    } finally {
+      await cible`
+        delete from comptes_auth where utilisateur_id = ${jeu.a.id}
+           and id <> (select min(id::text)::uuid from comptes_auth where utilisateur_id = ${jeu.a.id})`;
+    }
+    expect(controle.ecarts).toEqual([
+      { table: 'comptes_auth', cle: '*', champ: 'nombre de lignes', source: '3', cible: '4' },
+      {
+        table: 'comptes_auth',
+        cle: `${jeu.a.id}/credential`,
+        champ: 'clé en double',
+        source: null,
+        cible: 'plusieurs lignes',
+      },
+    ]);
+    expect(controle.lignes.comptes_auth).toEqual({ source: 3, cible: 4 });
+  });
+
+  it('un texte libre différent (relances.objet) : écart masqué', async () => {
+    const [r] = await cible<{ id: string }[]>`select id from relances`;
+    const modifier = (objet: string) =>
+      cible.begin(async (q) => {
+        await q`set local facturx.purge = 'on'`;
+        await q`update relances set objet = ${objet} where id = ${r?.id as string}`;
+      });
+    await modifier('Rappel à Marie Dupont, marie@exemple.fr');
+    let controle: Controle;
+    try {
+      controle = await controler(deps);
+    } finally {
+      await modifier('Rappel');
+    }
+    expect(controle.ecarts).toEqual([
+      { table: 'relances', cle: r?.id, champ: 'objet', source: '(masqué)', cible: '(masqué)' },
+    ]);
+    expect(JSON.stringify(controle)).not.toMatch(/Marie|@|Rappel/);
+  });
+
+  it('une vérification déjà en base juste après le transfert : écart', async () => {
+    await cible`insert into verifications (identifiant, valeur, expire_le)
+                values ('essai', 'x', now() + interval '1 hour')`;
+    let controle: Controle;
+    try {
+      controle = await controler(deps);
+    } finally {
+      await cible`delete from verifications where identifiant = 'essai'`;
+    }
+    expect(controle.ecarts).toEqual([
+      { table: 'verifications', cle: '*', champ: 'nombre de lignes', source: '0', cible: '1' },
+    ]);
+  });
+
   it('un PDF manquant : écart signalé', async () => {
     const f2 = jeu.factures[1] as Jeu['factures'][number];
     const chemin = `${jeu.a.entreprise}/${f2.id}.pdf`;
@@ -575,7 +674,13 @@ describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
       });
     }
     expect(controle.ecarts).toEqual([
-      { table: 'bucket:factures', cle: chemin, champ: 'objet', source: 'présent', cible: 'absent' },
+      {
+        table: 'bucket:factures',
+        cle: chemin,
+        champ: 'présence',
+        source: 'présent',
+        cible: 'absent',
+      },
     ]);
 
     // Et un PDF altéré : l'empreinte diffère.
@@ -596,7 +701,7 @@ describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
       });
     }
     expect(controle.ecarts).toEqual([
-      expect.objectContaining({ table: 'bucket:factures', cle: chemin, champ: 'sha256' }),
+      expect.objectContaining({ table: 'bucket:factures', cle: chemin, champ: 'empreinte sha256' }),
     ]);
     expect((await controler(deps)).ecarts).toEqual([]);
   });
@@ -619,9 +724,12 @@ describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
     const [h] = await cible<{ h: string }[]>`
       select mot_de_passe as h from comptes_auth where utilisateur_id = ${jeu.a.id}`;
     expect(estBcrypt(h?.h as string)).toBe(false);
-    // Le contrôle admet l'empreinte convertie, et la compte.
+    // Le contrôle admet l'empreinte convertie, et la compte ; la session ouverte, elle, est un
+    // écart : le contrôle se lance avant toute connexion.
     const controle = await controler(deps);
-    expect(controle.ecarts).toEqual([]);
+    expect(controle.ecarts).toEqual([
+      { table: 'sessions', cle: '*', champ: 'nombre de lignes', source: '0', cible: '1' },
+    ]);
     expect(controle.empreintesConverties).toBe(1);
     // Et l'adresse telle que Supabase la gardait, en majuscules, trouve aussi le compte.
     expect((await connecter(app, jeu.a.email, jeu.a.motDePasse)).status).toBe(200);
@@ -856,11 +964,15 @@ describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
         S3_BUCKET_FACTURES: seaux.cf,
         S3_BUCKET_FICHIERS: seaux.cp,
       } as Record<string, string>;
-      const cli = (commande: string) => {
+      const cli = (commande: string, autre: Record<string, string> = {}) => {
         const r = spawnSync(
           process.execPath,
           ['--experimental-strip-types', '--no-warnings', 'src/migration/cli.ts', commande],
-          { cwd: fileURLToPath(new URL('../', import.meta.url)), env, encoding: 'utf8' },
+          {
+            cwd: fileURLToPath(new URL('../', import.meta.url)),
+            env: { ...env, ...autre },
+            encoding: 'utf8',
+          },
         );
         const lignes = r.stdout.trim().split('\n');
         expect(lignes).toHaveLength(1);
@@ -894,6 +1006,18 @@ describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
         code: 1,
         sortie: { erreur: { nom: 'MigrationRefusee' } },
       });
+      // Une erreur de la base : son nom et son code, un message fixe ; ni hôte ni rôle.
+      const refus = cli('controler', {
+        MIGRATION_CIBLE_URL: urlProprietaire(vide).replace(':facturx@', ':mauvais@'),
+      });
+      expect(refus.code).toBe(1);
+      expect(refus.sortie.erreur).toMatchObject({
+        code: '28P01',
+        message: 'Erreur inattendue (base ou stockage) : voir son nom et son code.',
+      });
+      expect(JSON.stringify(refus.sortie)).not.toMatch(
+        /facturx_proprietaire|localhost|127\.0\.0\.1/,
+      );
     } finally {
       await autre.end({ timeout: 5 });
       for (const [client, b, s] of [

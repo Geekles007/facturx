@@ -1,14 +1,14 @@
 /**
- * `node dist/migration-cli.js transferer|controler` : la migration depuis Supabase, jouée à la bascule
- * (docs/compte.md, « Migration depuis Supabase »), dans le conteneur du serveur.
+ * `node dist/migration-cli.js transferer|controler` : la migration depuis Supabase, jouée à la
+ * bascule (docs/compte.md, « Migration depuis Supabase »), dans le conteneur du serveur.
  *
  *   transferer  copie les comptes, les tables et les fichiers (`transferer.ts`) ;
  *   controler   compare la source et la cible (`controler.ts`) ; code 1 au premier écart.
  *
  * Les bases : `--source <url>` et `--cible <url>`, ou, mieux (une option se lit dans la liste des
- * processus), `MIGRATION_SOURCE_URL` et `MIGRATION_CIBLE_URL`. La source est la connexion directe de
- * Supabase avec le rôle `postgres` (pas le pooler : `copy` y passe mal) ; la cible, la nouvelle base
- * avec le rôle `facturx_proprietaire`.
+ * processus), `MIGRATION_SOURCE_URL` et `MIGRATION_CIBLE_URL`. La source est la connexion directe
+ * de Supabase avec le rôle `postgres` (pas le pooler : `copy` y passe mal) ; la cible, la nouvelle
+ * base avec le rôle `facturx_proprietaire`.
  *
  * Les buckets : la source par `SOURCE_S3_ENDPOINT`, `SOURCE_S3_REGION`, `SOURCE_S3_CLE`,
  * `SOURCE_S3_SECRET` (les clés S3 de Supabase Storage), et `SOURCE_S3_BUCKET_FACTURES`,
@@ -16,9 +16,9 @@
  * serveur, `S3_ENDPOINT`, `S3_REGION`, `S3_CLE`, `S3_SECRET`, `S3_BUCKET_FACTURES`,
  * `S3_BUCKET_FICHIERS`.
  *
- * Une seule ligne JSON sur la sortie standard : le rapport du transfert, ou le bilan du contrôle (ses
- * 200 premiers écarts et leur nombre). Jamais une URL, une clé, une adresse ni une empreinte : les
- * écarts ne citent que des identifiants et des valeurs sans donnée personnelle.
+ * Une seule ligne JSON sur la sortie standard : le rapport du transfert, ou le bilan du contrôle
+ * (ses 200 premiers écarts et leur nombre). Jamais une URL, une clé, une adresse ni une empreinte :
+ * les écarts ne citent que des identifiants et des valeurs sans donnée personnelle.
  */
 import postgres, { type Sql } from 'postgres';
 import { s3Stockage } from '../stockage.ts';
@@ -102,17 +102,19 @@ try {
     if (ecarts.length > 0) process.exitCode = 1;
   }
 } catch (e) {
-  // Un refus porte son message et des identifiants. Une autre erreur (base, S3) : son nom, son code
-  // et son message, qui ne citent ni l'URL ni la clé (postgres.js et le SDK S3 ne les y mettent pas).
-  const err = e as { name?: unknown; code?: unknown; message?: unknown };
+  // Un refus porte son message et des identifiants. Toute autre erreur (base, S3) : son nom et son
+  // code seulement ; son message peut citer un hôte, un rôle ou une valeur.
+  const err = e as { name?: unknown; code?: unknown };
   console.log(
     JSON.stringify({
-      erreur: {
-        nom: err?.name,
-        code: err?.code,
-        message: err?.message,
-        ...(e instanceof MigrationRefusee ? { details: e.details } : {}),
-      },
+      erreur:
+        e instanceof MigrationRefusee
+          ? { nom: e.name, message: e.message, details: e.details }
+          : {
+              nom: err?.name,
+              code: err?.code,
+              message: 'Erreur inattendue (base ou stockage) : voir son nom et son code.',
+            },
     }),
   );
   process.exitCode = 1;

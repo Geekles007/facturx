@@ -1,29 +1,31 @@
 /**
- * Le transfert des données de Supabase vers la nouvelle base et Scaleway (spec § 13, tâche 16), joué
- * une fois, à la bascule, Supabase fermé aux écritures.
+ * Le transfert des données de Supabase vers la nouvelle base et Scaleway (spec § 13, tâche 16),
+ * joué une fois, à la bascule, Supabase fermé aux écritures.
  *
  * Dans cet ordre :
- *   1. Les préalables, sans rien écrire : la cible est vide, la source a exactement les tables et les
+ *   1. Les préalables, sans rien écrire : la cible est vide, la source a exactement les tables et
+ *     les
  *      colonnes attendues, et aucun compte de `auth.users` n'est intransférable (voir `anomalies`).
  *      Un seul défaut arrête tout, en citant des identifiants, jamais une adresse.
  *   2. Les fichiers des buckets `factures` et `fichiers`, avec leur type de contenu. Copie
- *      idempotente : un objet déjà présent dans la cible (`EXISTE`) est relu et comparé par SHA-256 ;
- *      identique, il est compté `deja` ; différent, le transfert s'arrête (rien n'est remplacé). Les
- *      fichiers passent avant la base : un transfert interrompu se relance tel quel, la base étant
- *      restée vide.
- *   3. La base, en UNE transaction sur la cible : un échec n'y laisse rien. La source est lue dans une
+ *      idempotente : un objet déjà présent dans la cible (`EXISTE`) est relu et comparé par SHA-256
+ *      ; identique, il est compté `deja` ; différent, le transfert s'arrête (rien n'est remplacé).
+ *      Les fichiers passent avant la base : un transfert interrompu se relance tel quel, la base
+ *      étant restée vide.
+ *   3. La base, en UNE transaction sur la cible : un échec n'y laisse rien. La source est lue dans
+ *     une
  *      transaction `repeatable read` en lecture seule : un seul instantané pour toutes les tables.
  *      Chaque table passe par lots, colonnes nommées, identifiants conservés (voir `copier`). Le
  *      nombre de lignes écrites est comparé à celui de la source avant la validation.
  *
- * Les comptes : `auth.users` donne `utilisateurs` (adresse en minuscules, confirmation, version des CGU,
- * date de création) et une ligne `comptes_auth` `credential` par utilisateur, dont l'empreinte est celle
- * de Supabase (bcrypt, vérifiée puis convertie en scrypt à la première connexion, `auth/index.ts`). Un
- * compte sans empreinte est repris quand même, sans mot de passe : il passe par « mot de passe
- * oublié » (`Rapport.sansMotDePasse`).
+ * Les comptes : `auth.users` donne `utilisateurs` (adresse en minuscules, confirmation, version des
+ * CGU, date de création) et une ligne `comptes_auth` `credential` par utilisateur, dont l'empreinte
+ * est celle de Supabase (bcrypt, vérifiée puis convertie en scrypt à la première connexion,
+ * `auth/index.ts`). Un compte sans empreinte est repris quand même, sans mot de passe : il passe
+ * par « mot de passe oublié » (`Rapport.sansMotDePasse`).
  *
- * La cible est ouverte avec le rôle propriétaire (`facturx_proprietaire`) : il contourne la RLS (non
- * forcée) et lui seul peut suspendre un déclencheur.
+ * La cible est ouverte avec le rôle propriétaire (`facturx_proprietaire`) : il contourne la RLS
+ * (non forcée) et lui seul peut suspendre un déclencheur.
  */
 import { createHash } from 'node:crypto';
 import type { Sql } from 'postgres';
@@ -45,17 +47,25 @@ export interface Rapport {
   nonConfirmes: number;
   /** Les comptes repris sans empreinte : « mot de passe oublié » leur en donnera une. */
   sansMotDePasse: string[];
+  /** Les comptes sans aucune ligne `membres` (repris, mais sans entreprise). */
+  sansEntreprise: number;
   /** Les lignes écrites, par table de la cible. */
   lignes: Record<string, number>;
   fichiers: Record<Bucket, { copies: number; deja: number }>;
   declencheursSuspendus: { table: string; nom: string }[];
   /** Les séquences recalées (aucune aujourd'hui : les identifiants sont des uuid ou des textes). */
   sequences: number;
-  /** Ce que Supabase tenait et qui n'a pas de place dans la cible : un nombre par sorte. */
+  /**
+   * Ce que Supabase tenait et qui n'a pas de place dans la cible : un nombre par sorte. Les objets
+   * des buckets de Supabase autres que `factures` et `fichiers` (`polices` : servies avec le site)
+   * sont comptés sous `bucket_<nom>`, lus dans `storage.objects`.
+   */
   sansCible: Record<string, number>;
 }
 
-/** Un transfert refusé avant toute écriture, ou arrêté : `details` cite des identifiants seulement. */
+/**
+ * Un transfert refusé avant toute écriture, ou arrêté : `details` cite des identifiants seulement.
+ */
 export class MigrationRefusee extends Error {
   readonly details: Record<string, string[]>;
   constructor(message: string, details: Record<string, string[]> = {}) {
@@ -68,9 +78,9 @@ export class MigrationRefusee extends Error {
 export const BUCKETS: Bucket[] = ['factures', 'fichiers'];
 
 /**
- * Les tables métier, dans l'ordre des clés étrangères ; leurs colonnes sont les mêmes des deux côtés
- * (supabase/migrations/20261104000100_schema.sql et serveur/migrations/0001_socle.sql). `ordre` range
- * les lignes copiées : une facture d'origine passe avant l'avoir qui la cite.
+ * Les tables métier, dans l'ordre des clés étrangères ; leurs colonnes sont les mêmes des deux
+ * côtés (supabase/migrations/20261104000100_schema.sql et serveur/migrations/0001_socle.sql).
+ * `ordre` range les lignes copiées : une facture d'origine passe avant l'avoir qui la cite.
  */
 export interface TableMetier {
   nom: string;
@@ -194,8 +204,8 @@ export const TABLES_METIER: TableMetier[] = [
 ];
 
 /**
- * Les déclencheurs suspendus pendant l'import, et pourquoi. Tous les autres restent actifs : ceux qui
- * figent les factures, relances et paiements et tiennent la numérotation ne réagissent qu'aux
+ * Les déclencheurs suspendus pendant l'import, et pourquoi. Tous les autres restent actifs : ceux
+ * qui figent les factures, relances et paiements et tiennent la numérotation ne réagissent qu'aux
  * `update`, `delete` et `truncate`, que l'import ne fait pas ; `factures_avoir_devise` (insertion)
  * reste actif, il ne refuserait que ce que Supabase refusait déjà. Chacun est suspendu dans la
  * transaction de l'import et réactivé avant la validation : un échec les laisse actifs.
@@ -219,7 +229,9 @@ export const DECLENCHEURS_SUSPENDUS: { table: string; nom: string; raison: strin
   },
 ];
 
-/** Les comptes de `auth.users` tels que `utilisateurs` les attend (le contrôle relit la même chose). */
+/**
+ * Les comptes de `auth.users` tels que `utilisateurs` les attend (le contrôle relit la même chose).
+ */
 export const SOURCE_UTILISATEURS = `
   select u.id, ''::text as nom, lower(u.email) as email,
          u.email_confirmed_at is not null as email_verifie, null::text as image,
@@ -243,7 +255,10 @@ const COLONNES_UTILISATEURS = [
   'modifie_le',
 ];
 
-/** Une ligne `credential` par compte ; `compte_id` est l'identifiant du compte, comme chez Better Auth. */
+/**
+ * Une ligne `credential` par compte ; `compte_id` est l'identifiant du compte, comme chez Better
+ * Auth.
+ */
 const SOURCE_COMPTES = `
   select gen_random_uuid() as id, u.id as utilisateur_id, u.id::text as compte_id,
          'credential'::text as fournisseur, nullif(u.encrypted_password, '') as mot_de_passe,
@@ -265,10 +280,10 @@ const COLONNES_COMPTES = [
 const TABLES_CIBLE = ['utilisateurs', 'comptes_auth', ...TABLES_METIER.map((t) => t.nom)];
 
 /**
- * Ce qui reste dans Supabase, faute de place dans la cible : compté pour le rapport. Les sessions et
- * jetons de rafraîchissement meurent (chacun se reconnecte), les identités ne servent qu'à GoTrue (une
- * par compte, `email`), le journal d'audit reste dans Supabase, les liens en cours (confirmation,
- * réinitialisation, changement d'adresse) sont morts.
+ * Ce qui reste dans Supabase, faute de place dans la cible : compté pour le rapport. Les sessions
+ * et jetons de rafraîchissement meurent (chacun se reconnecte), les identités ne servent qu'à
+ * GoTrue (une par compte, `email`), le journal d'audit reste dans Supabase, les liens en cours
+ * (confirmation, réinitialisation, changement d'adresse) sont morts.
  */
 const SANS_CIBLE: Record<string, string> = {
   identites: 'select count(*) from auth.identities',
@@ -318,9 +333,10 @@ async function ciblePleine(cible: Sql): Promise<string[]> {
 }
 
 /**
- * Les comptes que l'import ne saurait pas reprendre sans perdre ou confondre quelque chose, par sorte,
- * avec leurs identifiants. Deux adresses identiques à la casse près donneraient la même adresse en
- * minuscules : on ne fusionne ni n'écarte, on s'arrête et l'exploitant tranche dans Supabase.
+ * Les comptes que l'import ne saurait pas reprendre sans perdre ou confondre quelque chose, par
+ * sorte, avec leurs identifiants. Deux adresses identiques à la casse près donneraient la même
+ * adresse en minuscules : on ne fusionne ni n'écarte, on s'arrête et l'exploitant tranche dans
+ * Supabase.
  */
 async function anomalies(s: Sql): Promise<Record<string, string[]>> {
   const sortes: Record<string, string> = {
@@ -343,7 +359,10 @@ async function anomalies(s: Sql): Promise<Record<string, string[]>> {
   return trouvees;
 }
 
-/** Les tables et colonnes de la source sont celles que le transfert connaît : rien n'est laissé de côté. */
+/**
+ * Les tables et colonnes de la source sont celles que le transfert connaît : rien n'est laissé de
+ * côté.
+ */
 async function verifierSchemaSource(s: Sql): Promise<void> {
   const tables = (
     await s<{ nom: string }[]>`
@@ -374,19 +393,31 @@ async function verifierSchemaSource(s: Sql): Promise<void> {
   }
 }
 
+/** Les préalables de la source : schéma connu, aucun compte intransférable. */
+async function verifierSource(s: Sql): Promise<void> {
+  await verifierSchemaSource(s);
+  const trouvees = await anomalies(s);
+  if (Object.keys(trouvees).length > 0) {
+    throw new MigrationRefusee(
+      'Des comptes de auth.users ne peuvent pas être repris tels quels : à régler dans Supabase.',
+      trouvees,
+    );
+  }
+}
+
 /** Les lignes passent de la source à la cible par lots de cette taille. */
 const LOT = 500;
 
 /**
- * Copie les lignes de `requete` (source), rangées par `ordre`, dans `table` (cible), colonnes nommées ;
- * rend le nombre écrit.
+ * Copie les lignes de `requete` (source), rangées par `ordre`, dans `table` (cible), colonnes
+ * nommées ; rend le nombre écrit.
  *
  * Pas de `copy … from stdin` côté cible : avec postgres.js (3.4.9), un `copy` que la base refuse en
- * cours de route (contrainte, déclencheur) ne rend jamais la main, et le transfert resterait pendu au
- * lieu d'annuler sa transaction. Chaque ligne est lue en texte JSON (`to_jsonb(…)::text`, jamais
- * décodée par JavaScript : ni montant ni `jsonb` ne passe par un nombre flottant) et le lot est inséré
- * par `jsonb_populate_recordset`, qui convertit chaque valeur au type de la colonne de la cible. Les
- * déclencheurs d'insertion jouent ligne à ligne, comme sous `copy`.
+ * cours de route (contrainte, déclencheur) ne rend jamais la main, et le transfert resterait pendu
+ * au lieu d'annuler sa transaction. Chaque ligne est lue en texte JSON (`to_jsonb(…)::text`, jamais
+ * décodée par JavaScript : ni montant ni `jsonb` ne passe par un nombre flottant) et le lot est
+ * inséré par `jsonb_populate_recordset`, qui convertit chaque valeur au type de la colonne de la
+ * cible. Les déclencheurs d'insertion jouent ligne à ligne, comme sous `copy`.
  */
 async function copier(
   s: Sql,
@@ -450,7 +481,9 @@ export async function chemins(stockage: Stockage, bucket: Bucket): Promise<strin
   return tous;
 }
 
-/** Copie un objet ; un objet déjà là et identique (octets et type) compte `deja`, différent arrête. */
+/**
+ * Copie un objet ; un objet déjà là et identique (octets et type) compte `deja`, différent arrête.
+ */
 async function copierObjet(deps: Deps, bucket: Bucket, chemin: string): Promise<'copie' | 'deja'> {
   const objet = await deps.s3Source.lireAvecType(bucket, chemin);
   if (!objet)
@@ -511,22 +544,16 @@ export async function transferer(deps: Deps): Promise<Rapport> {
       tables: pleines,
     });
   }
-  await lireSource(source, async (s) => {
-    await verifierSchemaSource(s);
-    const trouvees = await anomalies(s);
-    if (Object.keys(trouvees).length > 0) {
-      throw new MigrationRefusee(
-        'Des comptes de auth.users ne peuvent pas être repris tels quels : à régler dans Supabase.',
-        trouvees,
-      );
-    }
-  });
+  await lireSource(source, verifierSource);
 
   // 2. Les fichiers.
   const fichiers = await copierFichiers(deps);
 
   // 3. La base, une transaction.
   return lireSource(source, async (s) => {
+    // De nouveau, dans l'instantané de la copie : rien de ce qui est copié n'a échappé aux
+    // préalables.
+    await verifierSource(s);
     const [stats] = await s<{ utilisateurs: string; non_confirmes: string }[]>`
       select count(*)::text as utilisateurs,
              (count(*) filter (where email_confirmed_at is null))::text as non_confirmes
@@ -536,9 +563,21 @@ export async function transferer(deps: Deps): Promise<Rapport> {
         select id::text as id from auth.users
          where coalesce(encrypted_password, '') = '' order by id`
     ).map((l) => l.id);
+    const sansEntreprise = await compter(
+      s,
+      'select 1 from auth.users u where not exists (select 1 from public.membres m where m.user_id = u.id)',
+    );
     const sansCible: Record<string, number> = {};
     for (const [sorte, requete] of Object.entries(SANS_CIBLE)) {
       sansCible[sorte] = await compter(s, requete);
+    }
+    const [stockage] = await s<{ present: boolean }[]>`
+      select to_regclass('storage.objects') is not null as present`;
+    if (stockage?.present) {
+      const autres = await s<{ bucket: string; n: string }[]>`
+        select bucket_id as bucket, count(*)::text as n from storage.objects
+         where bucket_id not in ('factures', 'fichiers') group by bucket_id order by 1`;
+      for (const { bucket, n } of autres) sansCible[`bucket_${bucket}`] = Number(n);
     }
 
     const { lignes, sequences } = await cible.begin(async (c0) => {
@@ -609,6 +648,7 @@ export async function transferer(deps: Deps): Promise<Rapport> {
       utilisateurs: Number(stats?.utilisateurs ?? 0),
       nonConfirmes: Number(stats?.non_confirmes ?? 0),
       sansMotDePasse,
+      sansEntreprise,
       lignes,
       fichiers,
       declencheursSuspendus: DECLENCHEURS_SUSPENDUS.map(({ table, nom }) => ({ table, nom })),
