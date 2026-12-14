@@ -18,6 +18,7 @@ import { catalogue } from './routes/donnees/catalogue.js';
 import { compte, entreprise } from './routes/donnees/entreprise.js';
 import { exporter } from './routes/donnees/export.js';
 import { factures } from './routes/donnees/factures.js';
+import { fichiers } from './routes/donnees/fichiers.js';
 import { suivi } from './routes/donnees/suivi.js';
 import * as emettre from './routes/emettre.js';
 import * as importer from './routes/importer.js';
@@ -59,7 +60,10 @@ export type CodeErreur =
   | 'ANOMALIES'
   | 'ENVOI'
   // Une règle de la base refuse l'écriture (routes de données : paiement excessif, recul de la numérotation…).
-  | 'REGLE';
+  | 'REGLE'
+  // Les fichiers de l'entreprise : un chemin refusé, un fichier refusé (type, taille, dimensions).
+  | 'CHEMIN'
+  | 'FICHIER';
 
 /** Le code d'une `HTTPException` de Hono (un corps trop gros, par exemple), selon son statut. */
 function codeDuStatut(statut: number): CodeErreur {
@@ -150,7 +154,7 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
   // Les routes de données : la session exigée, puis chaque requête sous la RLS (`enTantQue`).
   app.get('/serveur/compte', exigerSession, compte(deps));
   app.use('/serveur/donnees/*', exigerSession);
-  for (const routes of [entreprise, brouillons, catalogue, factures, suivi, exporter]) {
+  for (const routes of [entreprise, brouillons, catalogue, factures, suivi, exporter, fichiers]) {
     app.route('/serveur/donnees', routes(deps));
   }
 

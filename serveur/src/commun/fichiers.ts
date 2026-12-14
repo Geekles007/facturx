@@ -14,9 +14,9 @@ import { dimensionsImage, logoTropGrand, PLAFOND_LOGO } from '../../../site-src/
 import type { Stockage } from '../stockage.js';
 import { anomalies } from './erreurs.js';
 
-type Attendu = 'png' | 'jpeg' | 'ttf';
+export type Attendu = 'png' | 'jpeg' | 'ttf';
 
-const SIGNATURES: Record<Attendu, number[][]> = {
+export const SIGNATURES: Record<Attendu, number[][]> = {
   png: [[0x89, 0x50, 0x4e, 0x47]],
   jpeg: [[0xff, 0xd8, 0xff]],
   // TrueType : la version 1.0 de la table, ou la balise `true` des polices Apple.
@@ -26,13 +26,20 @@ const SIGNATURES: Record<Attendu, number[][]> = {
   ],
 };
 
-const MIO = 1024 * 1024;
-const PLAFONDS: Record<Attendu, number> = { png: MIO, jpeg: MIO, ttf: 2 * MIO };
+export const MIO = 1024 * 1024;
+export const PLAFONDS: Record<Attendu, number> = { png: MIO, jpeg: MIO, ttf: 2 * MIO };
 const NOMS: Record<Attendu, string> = {
   png: 'une image PNG',
   jpeg: 'une image JPEG',
   ttf: 'une police TTF',
 };
+
+/** Le type que disent les premiers octets (signature), ou `undefined` : jamais l'extension. */
+export function typeDesOctets(octets: Uint8Array): Attendu | undefined {
+  return (Object.keys(SIGNATURES) as Attendu[]).find((type) =>
+    SIGNATURES[type].some((signature) => signature.every((octet, i) => octets[i] === octet)),
+  );
+}
 
 /**
  * Les clés que le Studio donne aux fichiers (`logo-…`, `font-…`) : un seul segment. Le serveur
