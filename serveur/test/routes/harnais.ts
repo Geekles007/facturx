@@ -22,6 +22,7 @@ import { type Auth, creerAuth, fermerAuth } from '../../src/auth/index.ts';
 import type { Config } from '../../src/config.ts';
 import type { Bucket, Stockage } from '../../src/stockage.ts';
 import {
+  ADMIN,
   apparenceDeTest,
   baseDeTest,
   configDeTest,
@@ -108,7 +109,7 @@ export async function arreter(): Promise<void> {
  */
 export async function base<T>(f: (q: Sql) => Promise<T>): Promise<T> {
   const nom = new URL(urlDe(sql())).pathname.slice(1);
-  const direct = postgres(`postgres://postgres:postgres@localhost:54329/${nom}`, {
+  const direct = postgres(`${ADMIN}/${nom}`, {
     max: 1,
     onnotice: () => {},
   });

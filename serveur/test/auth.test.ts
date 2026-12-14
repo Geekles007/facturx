@@ -60,7 +60,7 @@ async function appeler(
     ip,
   }: { methode?: string; corps?: unknown; cookie?: string; ip: string },
 ): Promise<Response> {
-  const headers: Record<string, string> = { origin: ORIGINE, 'x-forwarded-for': ip };
+  const headers: Record<string, string> = { origin: ORIGINE, 'x-real-ip': ip };
   if (corps !== undefined) headers['content-type'] = 'application/json';
   if (cookie) headers.cookie = cookie;
   return app.request(chemin, {
@@ -260,10 +260,32 @@ describe('inscription', () => {
     // Sans en-tête Origin, la route est refusée comme toute requête POST.
     const sansOrigine = await app.request('/serveur/auth/verifier', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+      headers: { 'content-type': 'application/json', 'x-real-ip': ip },
       body: JSON.stringify({ jeton: 'x' }),
     });
     expect(sansOrigine.status).toBe(403);
+  });
+
+  it('GET verify-email et reset-password/<jeton> : 404, le jeton reste valable', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('get-jeton');
+    expect((await inscrire(email, ip)).status).toBe(200);
+    const [c] = await courriels(email);
+    const jeton = lien(c?.texte ?? '').param('jeton') as string;
+    for (const chemin of [
+      `/serveur/auth/verify-email?token=${jeton}`,
+      `/serveur/auth/reset-password/${jeton}?callbackURL=/studio/`,
+    ]) {
+      const rep = await appeler(chemin, { methode: 'GET', ip });
+      expect(rep.status).toBe(404);
+      expect(await rep.json()).toMatchObject({ code: 'INTROUVABLE' });
+      expect(rep.headers.getSetCookie()).toEqual([]);
+    }
+    expect((await utilisateur(email))?.email_verifie).toBe(false);
+    // Le même jeton, posté comme le fait le Studio, confirme toujours l'adresse.
+    const conf = await appeler('/serveur/auth/verifier', { ip, corps: { jeton } });
+    expect(conf.status).toBe(200);
+    expect((await utilisateur(email))?.email_verifie).toBe(true);
   });
 
   it('le courriel suit la langue de la demande : en anglais, lien vers /en/studio/', async () => {
@@ -479,7 +501,22 @@ describe('sessions', () => {
     );
     expect(lignes).toHaveLength(1);
 
-    // L'adresse posée par le proxy (`X-Real-Ip`) prime : une autre adresse a son propre compteur.
+    // La clé est l'adresse que le proxy pose dans `X-Real-Ip` (Traefik l'écrase : docs/compte.md,
+    // « Coolify ») ; un `X-Forwarded-For` choisi par le client n'y change rien. Ici le client
+    // bloqué ajoute une autre adresse en `X-Forwarded-For` : il reste bloqué.
+    const forge = await app.request('/serveur/auth/sign-in/email', {
+      method: 'POST',
+      headers: {
+        origin: ORIGINE,
+        'content-type': 'application/json',
+        'x-real-ip': ip,
+        'x-forwarded-for': nouvelleIp(),
+      },
+      body: JSON.stringify({ email, password: 'motdepasse-1' }),
+    });
+    expect(forge.status).toBe(429);
+
+    // Une autre adresse en `X-Real-Ip` (un autre client, vu du proxy) a son propre compteur.
     const reelle = nouvelleIp();
     const rep = await app.request('/serveur/auth/sign-in/email', {
       method: 'POST',

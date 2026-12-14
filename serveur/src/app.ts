@@ -164,6 +164,13 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
     return deps.auth.handler(new Request(url, { method: 'GET', headers: entetes }));
   });
 
+  // Les routes GET de Better Auth qui prennent un jeton dans l'adresse : aucun lien ne les vise plus
+  // (le jeton est dans le fragment, posté à `/verifier` ou à `reset-password`), et une adresse qui
+  // en porte un finirait dans les journaux d'accès du proxy. Elles répondent comme une adresse
+  // inconnue, et le jeton n'est pas consommé.
+  app.get('/serveur/auth/verify-email', (c) => c.notFound());
+  app.get('/serveur/auth/reset-password/*', (c) => c.notFound());
+
   // Better Auth répond lui-même, à son format d'erreur (`{ code, message }`, ses codes).
   app.on(['GET', 'POST'], '/serveur/auth/*', (c) => deps.auth.handler(c.req.raw));
 

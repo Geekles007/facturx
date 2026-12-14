@@ -51,8 +51,8 @@ export function brevoEnvoyeur(config: Config): Envoyeur {
   };
 }
 
-/** L'API d'envoi de Mailpit, sur la pile locale (`docker compose up -d`). */
-const MAILPIT = 'http://localhost:8025/api/v1/send';
+/** L'API d'envoi de Mailpit, sur la pile locale (`docker compose up -d`) ou `FACTURX_TEST_MAILPIT`. */
+const MAILPIT = `${process.env.FACTURX_TEST_MAILPIT || 'http://localhost:8025'}/api/v1/send`;
 
 /** Dépose le courriel dans Mailpit, d'où les tests le lisent (`test/aide.ts`, `courriels`). */
 export const mailpitEnvoyeur: Envoyeur = async ({ a, objet, html, texte }) => {

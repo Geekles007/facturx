@@ -1,6 +1,7 @@
 /**
- * `pnpm serveur:migrer` : applique `serveur/migrations/` avec le rôle `facturx_proprietaire`
- * (`DATABASE_URL_PROPRIETAIRE`). C'est la commande de pré-déploiement de Coolify. Cette URL n'entre
+ * `pnpm serveur:migrer` (et `node dist/migrer-cli.js` dans l'image) : applique `serveur/migrations/`
+ * avec le rôle `facturx_proprietaire` (`DATABASE_URL_PROPRIETAIRE`). C'est la commande de
+ * pré-déploiement de Coolify. Cette URL n'entre
  * pas dans la `Config` du serveur, qui ne se connecte jamais en propriétaire.
  */
 import { fileURLToPath } from 'node:url';

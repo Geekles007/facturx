@@ -2,8 +2,10 @@
  * Les aides des tests du serveur, contre la pile locale (`docker compose up -d`) : une base neuve
  * par appel, jouée comme en production (rôles, migrations en propriétaire, connexion en
  * `facturx_serveur`), et un stockage MinIO confiné à un préfixe unique.
+ *
+ * Les adresses de la pile sont celles de docker-compose.yml ; `FACTURX_TEST_PG` (`hôte:port`),
+ * `FACTURX_TEST_S3` et `FACTURX_TEST_MAILPIT` (des URL) en désignent d'autres, sans `docker`.
  */
-import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -26,8 +28,15 @@ import { connecter, systeme } from '../src/db.ts';
 import { migrer } from '../src/migrer.ts';
 import { type Bucket, type Stockage, s3Stockage } from '../src/stockage.ts';
 
+/** Postgres de la pile (`hôte:port`), MinIO et Mailpit. */
+export const PILE = {
+  postgres: process.env.FACTURX_TEST_PG || 'localhost:54329',
+  s3: process.env.FACTURX_TEST_S3 || 'http://localhost:9000',
+  mailpit: process.env.FACTURX_TEST_MAILPIT || 'http://localhost:8025',
+};
+
 // Superutilisateur de la pile locale : il ne crée et ne détruit que des bases jetables.
-const ADMIN = 'postgres://postgres:postgres@localhost:54329';
+export const ADMIN = `postgres://postgres:postgres@${PILE.postgres}`;
 // Mot de passe de développement local seulement, comme ceux de docker-compose.yml.
 const MOT_DE_PASSE_LOCAL = 'facturx';
 
@@ -39,52 +48,48 @@ const urls = new WeakMap<Sql, string>();
 const bases: { nom: string; sql: Sql }[] = [];
 
 /**
- * Joue `roles.sql` dans le conteneur, en superutilisateur (le fichier emploie des méta-commandes
- * psql). Les rôles sont ceux de la grappe : un verrou consultatif sérialise les fichiers de test
- * qui le rejouent en parallèle.
+ * `roles.sql` sans ses blocs `\if … \endif`, les seules méta-commandes psql du fichier : ils posent
+ * les mots de passe, que `installerRoles` pose lui-même. Toute autre méta-commande lève, plutôt que
+ * d'être envoyée au serveur.
  */
-let rolesPrets = false;
-function installerRoles(): void {
-  if (rolesPrets) return;
-  const r = spawnSync(
-    'docker',
-    [
-      'compose',
-      'exec',
-      '-T',
-      'postgres',
-      'psql',
-      '-X',
-      '-q',
-      '-t',
-      '-o',
-      '/dev/null',
-      '-U',
-      'postgres',
-      '-d',
-      'postgres',
-      '-v',
-      'ON_ERROR_STOP=1',
-      '-v',
-      `mot_de_passe_proprietaire=${MOT_DE_PASSE_LOCAL}`,
-      '-v',
-      `mot_de_passe_serveur=${MOT_DE_PASSE_LOCAL}`,
-      '-f',
-      '-',
-    ],
-    {
-      cwd: fileURLToPath(new URL('../../', import.meta.url)),
-      input: `select pg_advisory_lock(7461002);\n${rolesSql}`,
-      encoding: 'utf8',
-    },
-  );
-  if (r.status !== 0) throw new Error(`roles.sql : code ${r.status}\n${r.stderr}`);
-  rolesPrets = true;
+export function rolesSansPsql(texte: string): string {
+  const sql = texte.replace(/^\\if [^\n]*\n[\s\S]*?^\\endif[^\n]*\n?/gm, '');
+  const reste = /^\\\S+/m.exec(sql);
+  if (reste) throw new Error(`roles.sql : méta-commande psql inattendue ${reste[0]}`);
+  return sql;
+}
+
+/**
+ * Joue `roles.sql` en superutilisateur, par postgres.js (ni `psql` ni `docker exec` : les
+ * conteneurs de service de la CI suffisent), puis pose le mot de passe local des deux rôles qui se
+ * connectent. Les rôles sont ceux de la grappe : un verrou consultatif sérialise les fichiers de
+ * test qui le rejouent en parallèle.
+ */
+let rolesPrets: Promise<void> | undefined;
+function installerRoles(): Promise<void> {
+  rolesPrets ??= (async () => {
+    const admin = postgres(`${ADMIN}/postgres`, { onnotice: () => {}, max: 1 });
+    try {
+      await admin.begin(async (q) => {
+        await q`select pg_advisory_xact_lock(7461002)`;
+        await q.unsafe(rolesSansPsql(rolesSql));
+        for (const role of ['facturx_proprietaire', 'facturx_serveur']) {
+          await q.unsafe(`alter role ${role} password '${MOT_DE_PASSE_LOCAL}'`);
+        }
+      });
+    } finally {
+      await admin.end({ timeout: 5 });
+    }
+  })();
+  rolesPrets.catch(() => {
+    rolesPrets = undefined;
+  });
+  return rolesPrets;
 }
 
 /** Une base neuve et migrée, connectée en `facturx_serveur` (qui ne lit rien sans `set local role`). */
 export async function baseDeTest(): Promise<Sql> {
-  installerRoles();
+  await installerRoles();
   const nom = `test_serveur_${randomUUID().replaceAll('-', '')}`;
   const admin = postgres(`${ADMIN}/postgres`, { onnotice: () => {}, max: 1 });
   try {
@@ -101,7 +106,7 @@ export async function baseDeTest(): Promise<Sql> {
     await superu.end({ timeout: 5 });
   }
   const proprietaire = postgres(
-    `postgres://facturx_proprietaire:${MOT_DE_PASSE_LOCAL}@localhost:54329/${nom}`,
+    `postgres://facturx_proprietaire:${MOT_DE_PASSE_LOCAL}@${PILE.postgres}/${nom}`,
     { onnotice: () => {}, max: 2 },
   );
   try {
@@ -109,7 +114,7 @@ export async function baseDeTest(): Promise<Sql> {
   } finally {
     await proprietaire.end({ timeout: 5 });
   }
-  const url = `postgres://facturx_serveur:${MOT_DE_PASSE_LOCAL}@localhost:54329/${nom}`;
+  const url = `postgres://facturx_serveur:${MOT_DE_PASSE_LOCAL}@${PILE.postgres}/${nom}`;
   const sql = connecter(url);
   urls.set(sql, url);
   bases.push({ nom, sql });
@@ -156,10 +161,10 @@ export async function creerUtilisateur(
 
 /** La config de la pile locale (valeurs de serveur/.env.example). */
 export const configDeTest = lireConfig({
-  DATABASE_URL: `postgres://facturx_serveur:${MOT_DE_PASSE_LOCAL}@localhost:54329/facturx`,
+  DATABASE_URL: `postgres://facturx_serveur:${MOT_DE_PASSE_LOCAL}@${PILE.postgres}/facturx`,
   FACTURX_ORIGINE: 'http://localhost:3000',
   FACTURX_SECRET_AUTH: '0123456789abcdef0123456789abcdef-local',
-  S3_ENDPOINT: 'http://localhost:9000',
+  S3_ENDPOINT: PILE.s3,
   S3_REGION: 'fr-par',
   S3_CLE: 'facturx',
   S3_SECRET: 'facturx-local-secret',
@@ -212,7 +217,7 @@ export async function nettoyerStockages(): Promise<void> {
 
 // Mailpit, l'API HTTP de la pile locale : où les tests lisent les courriels que `mailpitEnvoyeur`
 // y a déposés.
-const MAILPIT = 'http://localhost:8025/api/v1';
+const MAILPIT = `${PILE.mailpit}/api/v1`;
 
 export interface Courriel {
   objet: string;
@@ -297,7 +302,7 @@ export async function ouvrirSession(
   const [courriel] = await courriels(email);
   const jeton = /[#&]jeton=([^&\s"<>]+)/.exec(courriel?.texte ?? '')?.[1];
   if (!jeton) throw new Error(`aucun lien de confirmation pour ${email}`);
-  const confirmation = await appeler(`/serveur/auth/verify-email?token=${jeton}`, 'GET');
+  const confirmation = await appeler('/serveur/auth/verifier', 'POST', { jeton });
   if (confirmation.status !== 200) throw new Error(`confirmation : ${confirmation.status}`);
   const connexion = await appeler('/serveur/auth/sign-in/email', 'POST', {
     email,

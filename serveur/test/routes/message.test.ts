@@ -4,7 +4,7 @@
  * avant le gabarit HTML, l'objet et le nom de l'expéditeur ne portent ni retour à la ligne ni guillemet,
  * le destinataire est une seule adresse.
  */
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { destinataireValide } from '../../../site-src/shared/destinataire.ts';
 import { fromBase64 } from '../../../site-src/shared/portable.ts';
 import {
@@ -14,6 +14,10 @@ import {
   nettoyerObjet,
   uneLigne,
 } from '../../src/routes/message.ts';
+
+// Les rendus PDF (pdf-lib, polices embarquées) prennent quelques secondes sur une machine chargée
+// (la CI, deux cœurs, les fichiers en parallèle) : 5 s y ont déjà manqué. Ce fichier seulement.
+vi.setConfig({ testTimeout: 30_000 });
 
 const EXPEDITEUR = 'relances@facturx.test';
 

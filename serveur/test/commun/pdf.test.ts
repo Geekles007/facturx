@@ -4,10 +4,14 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extractFacturX } from 'facturx-sdk/pdf';
 import { PDFDocument, PDFName } from 'pdf-lib';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { lireApparence, produirePdf } from '../../src/commun/pdf.ts';
 import { apparenceDeTest, factureDeTest, nettoyerStockages, stockageDeTest } from '../aide.ts';
 import { pngDe } from './images.ts';
+
+// Les rendus PDF (pdf-lib, polices embarquées) prennent quelques secondes sur une machine chargée
+// (la CI, deux cœurs, les fichiers en parallèle) : 5 s y ont déjà manqué. Ce fichier seulement.
+vi.setConfig({ testTimeout: 30_000 });
 
 const stockage = stockageDeTest();
 const entreprise = randomUUID();

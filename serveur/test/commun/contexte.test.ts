@@ -24,6 +24,10 @@ import {
   urlDe,
 } from '../aide.ts';
 
+// Chaque session ouverte (inscription, scrypt, Mailpit, connexion) prend quelques secondes sur une
+// machine chargée (la CI, deux cœurs, les rendus PDF des fichiers voisins) : 5 s y ont déjà manqué.
+vi.setConfig({ testTimeout: 30_000 });
+
 const requete = (date?: string) =>
   new Request('http://localhost/', { headers: date ? { 'x-facturx-aujourdhui': date } : {} });
 

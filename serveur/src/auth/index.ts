@@ -255,11 +255,13 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
     advanced: {
       database: { generateId: 'uuid' },
       // Cookies propres à l'hôte (aucun `Domain`), `Secure`, `HttpOnly`, `SameSite=Strict`.
-      // L'adresse du client, clé des limites de débit : le proxy de Coolify (Traefik) pose
-      // `X-Real-Ip` (qu'il écrase, le client ne peut pas la choisir) et ajoute la sienne à
-      // `X-Forwarded-For`. Sans adresse lisible, Better Auth mettrait tous les clients dans un seul
-      // compteur : trois connexions par 10 s pour tout le site.
-      ipAddress: { ipAddressHeaders: ['x-real-ip', 'x-forwarded-for'] },
+      // L'adresse du client, clé des limites de débit : celle que le proxy de Coolify (Traefik)
+      // pose dans `X-Real-Ip`, qu'il écrase (le client ne peut pas la choisir ; docs/compte.md,
+      // « Coolify »). `X-Forwarded-For` n'est pas lu : il ne servirait que si `X-Real-Ip` manquait,
+      // c'est-à-dire sans ce proxy, et son contenu viendrait alors du client. Sans adresse lisible,
+      // Better Auth met tous les clients dans un seul compteur (trois connexions par 10 s pour tout
+      // le site) : une panne visible plutôt qu'une limite contournable.
+      ipAddress: { ipAddressHeaders: ['x-real-ip'] },
       useSecureCookies: true,
       cookiePrefix: 'facturx',
       defaultCookieAttributes: { secure: true, httpOnly: true, sameSite: 'strict', path: '/' },

@@ -5,9 +5,8 @@ import { join } from 'node:path';
 import postgres, { type Sql } from 'postgres';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { migrer } from '../src/migrer.ts';
-
 // Superutilisateur de la pile locale : il ne sert qu'à créer et détruire une base par test.
-const ADMIN = 'postgres://postgres:postgres@localhost:54329';
+import { ADMIN } from './aide.ts';
 
 let admin: Sql;
 let base: string;
