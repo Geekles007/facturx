@@ -782,6 +782,30 @@ it('purger ciblée (--entreprise) : seule cette entreprise échue est purgée ; 
   expect(await etat(autre.entrepriseId)).toEqual(await etatVide());
 });
 
+it('purger ciblée (--entreprise) : une entreprise vivante, sans demande ou dans son délai de grâce, n’est pas touchée', async () => {
+  const vivante = await entrepriseGarnie();
+  const enGrace = await entrepriseGarnie();
+  await antidater(enGrace.entrepriseId, 29);
+  const avant = {
+    vivante: { etat: await etat(vivante.entrepriseId), traces: await traces(vivante) },
+    enGrace: { etat: await etat(enGrace.entrepriseId), traces: await traces(enGrace) },
+  };
+  expect(avant.vivante.etat.objets.factures).toBeGreaterThan(0);
+
+  for (const compte of [vivante, enGrace]) {
+    const bilan = await purger({ sql: sql(), stockage: stockage() }, new Date(), {
+      entreprise: compte.entrepriseId,
+    });
+    expect(bilan).toEqual({ comptes: 0, orphelins: 0, suspects: 0, echecs: 0 });
+  }
+  expect(await etat(vivante.entrepriseId)).toEqual(avant.vivante.etat);
+  expect(await traces(vivante)).toEqual(avant.vivante.traces);
+  expect(await dateDeSuppression(vivante.entrepriseId)).toBeNull();
+  expect(await etat(enGrace.entrepriseId)).toEqual(avant.enGrace.etat);
+  expect(await traces(enGrace)).toEqual(avant.enGrace.traces);
+  expect(await seConnecte(vivante)).toBe(true);
+});
+
 it('purger : une limite de débit de plus d’un jour est effacée (elle ne garde que l’adresse IP), une plus récente reste', async () => {
   const maintenant = new Date(Date.now() + heures(72));
   const ip = nouvelleIp();

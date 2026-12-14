@@ -32,6 +32,7 @@ import {
   type Rapport,
   sha256,
   transferer,
+  transfererFichiers,
 } from '../src/migration/transferer.ts';
 import { type Bucket, type Stockage, s3Stockage } from '../src/stockage.ts';
 import {
@@ -926,6 +927,48 @@ describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
       fichiers: { copies: 0, deja: 1 },
     });
     expect((await controler(essai)).ecarts).toEqual([]);
+  });
+
+  it('ordre de repli : fichiers seulement puis base seulement, chaque moitié contrôlée ; un fichier arrivé entre les deux est vu par le contrôle complet', async () => {
+    const p = proprietaire(await baseDeTest());
+    const essai = { ...deps, cible: p, s3Cible: stockageDeTest() };
+
+    expect(await transfererFichiers(essai)).toEqual({
+      fichiers: { factures: { copies: 3, deja: 0 }, fichiers: { copies: 1, deja: 0 } },
+    });
+    for (const t of ['utilisateurs', 'entreprises', 'factures']) {
+      expect(await p.unsafe(`select count(*)::int as n from public.${t}`)).toEqual([{ n: 0 }]);
+    }
+    const fichiers = await controler(essai, { partie: 'fichiers' });
+    expect(fichiers.ecarts).toEqual([]);
+    expect(fichiers.fichiers).toEqual({ factures: 3, fichiers: 1 });
+
+    // Un fichier déposé dans la source après la copie des fichiers.
+    const tard = `${jeu.a.entreprise}/logo-tardif`;
+    await s3Source.deposer('fichiers', tard, new Uint8Array([7, 7, 7]), 'image/png', {
+      remplacer: true,
+    });
+    try {
+      const base = await transferer(essai, { baseSeulement: true });
+      expect(base.fichiers).toBeNull();
+      expect(base.lignes.factures).toBe(3);
+      expect((await controler(essai, { partie: 'base' })).ecarts).toEqual([]);
+      // La moitié « base » ne lit pas les buckets ; le contrôle complet voit le fichier tardif.
+      const complet = await controler(essai);
+      expect(complet.ecarts).toEqual([
+        {
+          table: 'bucket:fichiers',
+          cle: tard,
+          champ: 'présence',
+          source: 'présent',
+          cible: 'absent',
+        },
+      ]);
+      // Une seconde copie des fichiers refuse une cible dont la base est remplie.
+      expect(await transfererFichiers(essai).catch((x) => x)).toBeInstanceOf(MigrationRefusee);
+    } finally {
+      await s3Source.supprimer('fichiers', [tard]);
+    }
   });
 
   it('sans la suspension du contrôle des paiements, l’import échouerait (PAIEMENT_EXCESSIF)', async () => {

@@ -58,7 +58,8 @@ export interface Rapport {
   sansEntreprise: number;
   /** Les lignes écrites, par table de la cible. */
   lignes: Record<string, number>;
-  fichiers: Record<Bucket, { copies: number; deja: number }>;
+  /** `null` pour un transfert de la base seule (`--base-seulement`) : aucun fichier lu. */
+  fichiers: Record<Bucket, { copies: number; deja: number }> | null;
   declencheursSuspendus: { table: string; nom: string }[];
   /** Les séquences recalées (aucune aujourd'hui : les identifiants sont des uuid ou des textes). */
   sequences: number;
@@ -544,8 +545,8 @@ async function copierObjet(deps: Deps, bucket: Bucket, chemin: string): Promise<
   }
 }
 
-async function copierFichiers(deps: Deps): Promise<Rapport['fichiers']> {
-  const bilan = {} as Rapport['fichiers'];
+async function copierFichiers(deps: Deps): Promise<NonNullable<Rapport['fichiers']>> {
+  const bilan = {} as NonNullable<Rapport['fichiers']>;
   for (const bucket of BUCKETS) {
     const b = { copies: 0, deja: 0 };
     await enParallele(await chemins(deps.s3Source, bucket), 8, async (chemin) => {
@@ -574,10 +575,26 @@ async function recalerSequences(c: Sql): Promise<number> {
   return sequences.length;
 }
 
-export async function transferer(deps: Deps): Promise<Rapport> {
-  const { source, cible } = deps;
+/**
+ * Les préalables et les fichiers seulement (`transferer --fichiers-seulement`) : la cible doit être
+ * vide et la source lisible, puis les objets des deux buckets sont copiés, comme le fait d'abord
+ * `transferer`, et rien n'est écrit dans la base cible. C'est l'ordre de repli de la bascule
+ * (docs/compte.md, 12.4) : si Supabase Storage ne sert plus de lecture une fois la base en lecture
+ * seule, les fichiers se copient (et se contrôlent, `controler --fichiers-seulement`) avant le gel, et
+ * la base après (`transferer --base-seulement`, `controler --base-seulement`). Un `transferer` complet
+ * qui suivrait reconnaîtrait les objets déjà là (`deja`), copierait ceux arrivés entre-temps et
+ * s'arrêterait sur un objet qui a changé.
+ */
+export async function transfererFichiers(
+  deps: Deps,
+): Promise<{ fichiers: NonNullable<Rapport['fichiers']> }> {
+  await prealables(deps);
+  return { fichiers: await copierFichiers(deps) };
+}
 
-  // 1. Préalables.
+/** La cible a le schéma attendu et est vide ; la source est celle que l'outil connaît. */
+async function prealables(deps: Deps): Promise<void> {
+  const { source, cible } = deps;
   await verifierSchemaCible(cible);
   const pleines = await ciblePleine(cible);
   if (pleines.length > 0) {
@@ -586,9 +603,23 @@ export async function transferer(deps: Deps): Promise<Rapport> {
     });
   }
   await lireSource(source, verifierSource);
+}
+
+/**
+ * Le transfert. `{ baseSeulement: true }` (`transferer --base-seulement`, l'ordre de repli) saute les
+ * fichiers, copiés avant par `transfererFichiers` : aucune lecture de Supabase Storage.
+ */
+export async function transferer(
+  deps: Deps,
+  options: { baseSeulement?: boolean } = {},
+): Promise<Rapport> {
+  const { source, cible } = deps;
+
+  // 1. Préalables.
+  await prealables(deps);
 
   // 2. Les fichiers.
-  const fichiers = await copierFichiers(deps);
+  const fichiers = options.baseSeulement ? null : await copierFichiers(deps);
 
   // 3. La base, une transaction.
   return lireSource(source, async (s) => {

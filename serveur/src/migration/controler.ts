@@ -374,10 +374,24 @@ async function controlerFichiers(deps: Deps, ecarts: Ecart[]): Promise<Controle[
   return compte;
 }
 
-export async function controler(deps: Deps): Promise<Controle> {
+/**
+ * Le contrôle. `partie` (l'ordre de repli de la bascule, docs/compte.md, 12.4) n'en fait qu'une
+ * moitié : `fichiers` compare les deux buckets seulement, avant le gel de la base ; `base` compare la
+ * base seulement, sans lire Supabase Storage. Les deux moitiés valent le contrôle complet.
+ */
+export async function controler(
+  deps: Deps,
+  options: { partie?: 'base' | 'fichiers' } = {},
+): Promise<Controle> {
   const ecarts: Ecart[] = [];
-  const { lignes, empreintesConverties } = await controlerBase(deps, ecarts);
-  const fichiers = await controlerFichiers(deps, ecarts);
+  const { lignes, empreintesConverties } =
+    options.partie === 'fichiers'
+      ? { lignes: {}, empreintesConverties: 0 }
+      : await controlerBase(deps, ecarts);
+  const fichiers =
+    options.partie === 'base'
+      ? ({ factures: 0, fichiers: 0 } as Controle['fichiers'])
+      : await controlerFichiers(deps, ecarts);
   ecarts.sort(
     (a, b) =>
       a.table.localeCompare(b.table) ||

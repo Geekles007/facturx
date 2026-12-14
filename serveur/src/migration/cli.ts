@@ -3,6 +3,10 @@
  * bascule (docs/compte.md, « Migration depuis Supabase »), dans le conteneur du serveur.
  *
  *   transferer  copie les comptes, les tables et les fichiers (`transferer.ts`) ;
+ *   transferer --fichiers-seulement | --base-seulement
+ *   controler  --fichiers-seulement | --base-seulement
+ *               l'ordre de repli de la bascule (docs/compte.md, 12.4) : les fichiers copiés et
+ *               contrôlés avant le gel de Supabase, la base après, sans lire Supabase Storage ;
  *   controler   compare la source et la cible (`controler.ts`) ; code 1 au premier écart.
  *
  * Les bases : `--source <url>` et `--cible <url>`, ou, mieux (une option se lit dans la liste des
@@ -23,7 +27,7 @@
 import postgres, { type Sql } from 'postgres';
 import { s3Stockage } from '../stockage.ts';
 import { controler } from './controler.ts';
-import { MigrationRefusee, transferer } from './transferer.ts';
+import { MigrationRefusee, transferer, transfererFichiers } from './transferer.ts';
 
 /** Les écarts écrits au plus ; leur nombre total l'est toujours. */
 const ECARTS_ECRITS = 200;
@@ -54,7 +58,7 @@ let cible: Sql | undefined;
 try {
   if (commande !== 'transferer' && commande !== 'controler') {
     throw new MigrationRefusee(
-      'Usage : migration-cli.js transferer|controler [--source URL] [--cible URL]',
+      'Usage : migration-cli.js transferer|controler [--fichiers-seulement|--base-seulement] [--source URL] [--cible URL]',
     );
   }
   source = connecter(
@@ -87,8 +91,16 @@ try {
     }),
   };
 
-  if (commande === 'transferer') {
-    const rapport = await transferer(deps);
+  const fichiersSeulement = process.argv.includes('--fichiers-seulement');
+  const baseSeulement = process.argv.includes('--base-seulement');
+  if (fichiersSeulement && baseSeulement) {
+    throw new MigrationRefusee('--fichiers-seulement ou --base-seulement, pas les deux.');
+  }
+  if (commande === 'transferer' && fichiersSeulement) {
+    const rapport = await transfererFichiers(deps);
+    console.log(JSON.stringify({ transfert: 'fichiers seulement', ...rapport }));
+  } else if (commande === 'transferer') {
+    const rapport = await transferer(deps, { baseSeulement });
     console.log(
       JSON.stringify({
         transfert: 'fait',
@@ -97,10 +109,12 @@ try {
       }),
     );
   } else {
-    const { ecarts, ...bilan } = await controler(deps);
+    const partie = fichiersSeulement ? 'fichiers' : baseSeulement ? 'base' : undefined;
+    const { ecarts, ...bilan } = await controler(deps, partie ? { partie } : {});
     console.log(
       JSON.stringify({
         controle: ecarts.length === 0 ? 'aucun écart' : 'ÉCARTS',
+        ...(partie ? { partie } : {}),
         nombreEcarts: ecarts.length,
         ...bilan,
         ecarts: ecarts.slice(0, ECARTS_ECRITS),
