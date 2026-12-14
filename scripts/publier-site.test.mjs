@@ -37,7 +37,8 @@ const pagesDe = (dossier) =>
 /** Ce qui ne se dit que d'un site avec compte, en français et en anglais. */
 const TEXTES_DU_COMPTE = [
   /supabase/i,
-  /cloudflare/i,
+  // Le prestataire des fichiers du compte, mais pas Cloudflare Workers, que l'accueil cite.
+  /cloudflare(?! workers)/i,
   /brevo/i,
   /avec ou sans compte/i,
   /avec un compte/i,
@@ -180,7 +181,9 @@ describe('les pages du site, publiées', () => {
     expect(accueil).toContain('Studio · gratuit<span>, avec ou sans compte</span>');
     expect(readFileSync(join(avec, 'en/index.html'), 'utf8')).toContain('Create a free account');
     const confidentialite = readFileSync(join(avec, 'confidentialite/index.html'), 'utf8');
-    expect(confidentialite).toContain("<b>Des données hébergées dans l'Union européenne.</b>");
+    expect(confidentialite).toContain(
+      "<b>Des données hébergées dans l'Union européenne, dont une partie par une société américaine.</b>",
+    );
     expect(confidentialite).toContain("<h2>8. Traceurs et mesure d'audience</h2>");
     for (const page of pagesDe(avec)) {
       expect(readFileSync(join(avec, page), 'utf8'), page).not.toMatch(/data-(sans-)?compte/);
