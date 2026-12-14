@@ -2,7 +2,7 @@ name: Serveur
 
 # Le serveur du compte (serveur/) et le Studio contre lui, à chaque push : les tests pgTAP de la base,
 # ceux du serveur, ceux du Studio contre le vrai serveur (FACTURX_SERVEUR_TESTS=1), puis l'image du
-# serveur, construite et démarrée contre la même pile.
+# serveur, construite et démarrée contre la même pile, et la sauvegarde avec sa restauration.
 #
 # La pile est celle du poste (docker-compose.yml : Postgres 17 avec pgTAP, MinIO, Mailpit), lancée
 # par `docker compose` plutôt que par des `services:` : ceux-ci ne construisent pas d'image (pgTAP)
@@ -69,6 +69,11 @@ jobs:
             echo "une variable manquante aurait dû arrêter la configuration"; exit 1
           fi
           echo "coolify.compose.yml : URL du propriétaire dans migrer seul, aucun port publié"
+
+      # La sauvegarde et la restauration de Coolify (docs/compte.md, § 6.7 et 6.8), dans leur image : base
+      # et buckets de la pile, clé age jetable créée pendant l'essai, aucun secret.
+      - name: Sauvegarde et restauration (image, rétention, restauration conforme au manifeste)
+        run: pnpm sauvegarde:test
 
       # L'image que Coolify construit : elle démarre, applique les migrations à une base neuve et
       # répond sur /serveur/sante. Le conteneur rejoint le réseau de la pile ; son port n'est publié

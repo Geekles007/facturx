@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+# Essai de bout en bout de scripts/sauvegarde-coolify.sh et restaurer-coolify.sh, sur la pile Compose
+# (`docker compose up -d --wait` : Postgres 17 et MinIO), dans l'image de la production
+# (serveur/sauvegarde.Dockerfile) :
+#
+#   pnpm sauvegarde:test
+#
+#   1. une base jetable (rôles, migrations en propriétaire) et trois buckets jetables dans MinIO ;
+#      données : comptes, entreprises, factures, caractères difficiles ; PDF, PNG, TTF ;
+#   2. la sauvegarde, avec une clé age jetable (créée dans un dossier temporaire, effacée à la fin) :
+#      dépôt, manifeste, rien de secret dans le journal ; clé privée refusée comme destinataire ;
+#   3. la rétention : une nuit en échec n'efface rien, une nuit réussie efface l'ancienne seulement ;
+#   4. la base et les buckets sont vidés ; refus d'une cible non vide (bucket, puis base) ;
+#   5. la restauration ; mêmes lignes (empreinte de chaque table), mêmes fichiers (SHA-256), objets
+#      aux bons propriétaires, droits et RLS en place ; une seconde restauration est refusée ;
+#   6. un manifeste qui ment (un compte de trop) fait échouer la restauration, bruyamment ;
+#      `--base-seule` ne touche pas aux buckets.
+#
+# Aucun secret : les mots de passe sont ceux de la pile locale, versionnés, sans valeur ailleurs.
+set -euo pipefail
+
+racine=$(cd "$(dirname "$0")/.." && pwd -P)
+cd "$racine"
+
+IMAGE=facturx-sauvegarde:essai
+BASE=facturx_sauvegarde_essai
+BF=sauv-essai-factures
+BI=sauv-essai-fichiers
+BA=sauv-essai-archives
+MDP=facturx
+S3_CLE=facturx
+S3_SECRET=facturx-local-secret
+PG_HOTE="${FACTURX_TEST_PG:-localhost:54329}"
+
+echec() {
+  echo "ÉCHEC : $*" >&2
+  exit 1
+}
+ok() { echo "ok  $*"; }
+
+command -v docker >/dev/null || echec 'docker absent.'
+[[ -n "$(docker compose ps -q postgres)" ]] || echec 'la pile ne tourne pas : docker compose up -d --wait'
+reseau=$(docker inspect "$(docker compose ps -q postgres)" \
+  -f '{{range $nom, $_ := .NetworkSettings.Networks}}{{$nom}}{{end}}')
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/sauvegarde-essai.XXXXXX")
+chmod 755 "$tmp"
+nettoyer() {
+  set +e
+  outil_sql postgres -c "drop database if exists $BASE with (force)" >/dev/null 2>&1
+  for b in "$BF" "$BI" "$BA"; do rc purge "m:$b" >/dev/null 2>&1; done
+  rm -rf "$tmp"
+}
+trap nettoyer EXIT
+
+# Un conteneur jetable de l'image, sur le réseau de la pile, sous l'utilisateur courant (le dossier
+# partagé est celui du poste) ; les arguments qui précèdent `--` sont ceux de `docker run`.
+dans_image() {
+  local docker_args=()
+  while [[ "$1" != -- ]]; do
+    docker_args+=("$1")
+    shift
+  done
+  shift
+  docker run --rm --network "$reseau" --user "$(id -u):$(id -g)" -e HOME=/tmp -e TMPDIR=/tmp \
+    -v "$tmp:/essai" -v "$racine/serveur/sql:/sql:ro" ${docker_args[@]+"${docker_args[@]}"} "$IMAGE" "$@"
+}
+# psql en superutilisateur sur la base $1 ; le reste des arguments est celui de psql.
+outil_sql() {
+  local base="$1"
+  shift
+  dans_image -i -e PGPASSWORD=postgres -- psql -X -q -A -t -h postgres -U postgres -d "$base" \
+    -v ON_ERROR_STOP=1 "$@"
+}
+# rclone sur MinIO (remote `m:`).
+rc() {
+  dans_image -e RCLONE_CONFIG=/tmp/rclone.conf -e RCLONE_CONFIG_M_TYPE=s3 -e RCLONE_CONFIG_M_PROVIDER=Other \
+    -e RCLONE_CONFIG_M_FORCE_PATH_STYLE=true -e RCLONE_CONFIG_M_ENDPOINT=http://minio:9000 \
+    -e RCLONE_CONFIG_M_ACCESS_KEY_ID="$S3_CLE" -e RCLONE_CONFIG_M_SECRET_ACCESS_KEY="$S3_SECRET" \
+    -- rclone --quiet "$@"
+}
+URL_PROPRIETAIRE="postgres://facturx_proprietaire:$MDP@postgres:5432/$BASE"
+env_sauvegarde=(
+  -e "SAUVEGARDE_DB_URL=$URL_PROPRIETAIRE"
+  -e S3_ENDPOINT=http://minio:9000 -e S3_REGION=fr-par -e "S3_CLE=$S3_CLE" -e "S3_SECRET=$S3_SECRET"
+  -e "S3_BUCKET_FACTURES=$BF" -e "S3_BUCKET_FICHIERS=$BI"
+  -e SAUVEGARDE_S3_ENDPOINT=http://minio:9000 -e "SAUVEGARDE_S3_BUCKET=$BA"
+  -e "SAUVEGARDE_S3_CLE=$S3_CLE" -e "SAUVEGARDE_S3_SECRET=$S3_SECRET"
+)
+env_restauration=(
+  -e "RESTAURATION_DB_URL=$URL_PROPRIETAIRE"
+  -e RESTAURATION_S3_ENDPOINT=http://minio:9000 -e RESTAURATION_S3_REGION=fr-par
+  -e "RESTAURATION_S3_CLE=$S3_CLE" -e "RESTAURATION_S3_SECRET=$S3_SECRET"
+  -e "RESTAURATION_BUCKET_FACTURES=$BF" -e "RESTAURATION_BUCKET_FICHIERS=$BI"
+)
+
+# --- 0. L'image, la clé jetable.
+echo 'essai : image'
+docker build -q -f serveur/sauvegarde.Dockerfile -t "$IMAGE" . >/dev/null || echec "l'image ne se construit pas."
+dans_image -- age-keygen -o /essai/cle.txt 2>/dev/null
+CLE_PRIVEE="$(grep '^AGE-SECRET-KEY-' "$tmp/cle.txt")"
+PUBLIQUE=$(dans_image -- age-keygen -y /essai/cle.txt)
+
+# --- 1. Une base jetable et trois buckets jetables, avec des données.
+creer_base_vide() {
+  outil_sql postgres -c "drop database if exists $BASE with (force)" -c "create database $BASE"
+  outil_sql "$BASE" -v mot_de_passe_proprietaire="$MDP" -v mot_de_passe_serveur="$MDP" -f /sql/roles.sql
+}
+creer_base_vide
+DATABASE_URL_PROPRIETAIRE="postgres://facturx_proprietaire:$MDP@$PG_HOTE/$BASE" \
+  pnpm --silent serveur:migrer >/dev/null
+for b in "$BF" "$BI" "$BA"; do
+  rc purge "m:$b" >/dev/null 2>&1 || true
+  rc mkdir "m:$b"
+done
+
+outil_sql "$BASE" <<'SQL'
+insert into public.utilisateurs (email, email_verifie, cgu_version, nom)
+values ('a@exemple.fr', true, '2026-11', E'Zoé "Éloïse"\tTab\\barre'),
+       ('b@exemple.fr', true, '2026-11', 'Bruno'),
+       ('c@exemple.fr', false, '2026-11', '');
+insert into public.clients (id, entreprise_id, party, nom, email)
+select 'c-1', m.entreprise_id, '{"nom":"Société Étoile"}', E'Société Étoile\n(ligne 2)', null
+  from public.membres m join public.utilisateurs u on u.id = m.user_id where u.email = 'a@exemple.fr';
+insert into public.factures (id, entreprise_id, numero, type_code, date_emission, client_nom, devise,
+    ht, ttc, net_a_payer, invoice, form, appearance, pdf_chemin, sdk_version, origine, emise_par)
+select f.id, f.entreprise_id, 'F-' || f.n, '380', date '2026-12-01', 'Client ' || f.n, 'EUR',
+       1000 * f.n, 1200 * f.n, 1200 * f.n, '{"n":1}', '{}', '{}',
+       f.entreprise_id || '/' || f.id || '.pdf', '1.0.0', 'emise', f.user_id
+  from (select gen_random_uuid() as id, m.entreprise_id, m.user_id, n
+          from public.membres m join public.utilisateurs u on u.id = m.user_id,
+               generate_series(1, 3) n
+         where u.email in ('a@exemple.fr', 'b@exemple.fr')) f;
+SQL
+mkdir -p "$tmp/graine/factures" "$tmp/graine/fichiers"
+while IFS='|' read -r entreprise facture; do
+  mkdir -p "$tmp/graine/factures/$entreprise" "$tmp/graine/fichiers/$entreprise"
+  { printf '%%PDF-1.7\n'; head -c 20000 /dev/urandom; } >"$tmp/graine/factures/$entreprise/$facture.pdf"
+  { printf '\x89PNG\r\n\x1a\n'; head -c 3000 /dev/urandom; } >"$tmp/graine/fichiers/$entreprise/logo.png"
+  { printf '\x00\x01\x00\x00'; head -c 4000 /dev/urandom; } >"$tmp/graine/fichiers/$entreprise/police.ttf"
+done < <(outil_sql "$BASE" -c "select entreprise_id || '|' || id from public.factures")
+rc copy /essai/graine/factures "m:$BF"
+rc copy /essai/graine/fichiers "m:$BI"
+rm -rf "$tmp/graine"
+
+# Empreinte de chaque table (lignes triées, texte) et SHA-256 de chaque fichier de chaque bucket.
+empreintes_base() {
+  local table
+  for table in $(outil_sql "$BASE" -c "select tablename from pg_tables where schemaname = 'public' order by 1"); do
+    outil_sql "$BASE" -c "select '$table', count(*), md5(coalesce(string_agg(x::text, '|' order by x::text), ''))
+      from public.$table x" | tr '|' ' '
+  done
+}
+empreintes_fichiers() {
+  local b
+  for b in "$BF" "$BI"; do
+    rc hashsum sha256 --download "m:$b" | sort -k2
+  done
+}
+avant_base=$(empreintes_base)
+avant_fichiers=$(empreintes_fichiers)
+[[ $(wc -l <<<"$avant_fichiers") -eq 10 ]] || echec "graine : 10 fichiers attendus, $(wc -l <<<"$avant_fichiers") trouvés."
+ok "graine : $(wc -l <<<"$avant_base" | tr -d ' ') tables, 10 fichiers"
+
+# --- 2. La sauvegarde.
+sortie=$(dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" -- sauvegarde-coolify.sh 2>&1) ||
+  { echo "$sortie"; echec 'la sauvegarde a échoué.'; }
+sed 's/^/    /' <<<"$sortie"
+for secret in "$S3_SECRET" "$CLE_PRIVEE" "$MDP@"; do
+  ! grep -qF -- "$secret" <<<"$sortie" || echec 'le journal de la sauvegarde contient un secret.'
+done
+grep -q 'déposée et vérifiée' <<<"$sortie" || echec 'dépôt non confirmé.'
+liste=$(rc lsjson "m:$BA/coolify" --files-only)
+[[ $(jq length <<<"$liste") -eq 1 ]] || echec "une archive attendue dans le bucket, $(jq length <<<"$liste")."
+ancienne=$(jq -r '.[0].Name' <<<"$liste")
+ok "sauvegarde déposée : $ancienne"
+
+rc copyto "m:$BA/coolify/$ancienne" /essai/archive.tar.age
+[[ "$(head -c 21 "$tmp/archive.tar.age")" == age-encryption.org/v1 ]] || echec "l'archive n'est pas chiffrée."
+! grep -q 'PDF-1.7' "$tmp/archive.tar.age" || echec "du clair dans l'archive."
+dans_image -- sh -c 'age -d -i /essai/cle.txt /essai/archive.tar.age | tar -xOf - manifeste.json' >"$tmp/manifeste.json"
+jq -e '
+  .version == 1 and (.migrations | length) >= 2
+  and .comptes.utilisateurs == 3 and .comptes.entreprises == 3 and .comptes.factures == 6
+  and .lignes["public.migrations"] == (.migrations | length)
+  and .buckets.factures.objets == 6 and .buckets.fichiers.objets == 4
+  and .buckets.factures.octets > 0 and .buckets.fichiers.octets > 0' "$tmp/manifeste.json" >/dev/null ||
+  echec "manifeste inattendu : $(cat "$tmp/manifeste.json")"
+ok 'manifeste : comptes, migrations, lignes par table, objets et octets par bucket'
+
+# Une clé privée comme destinataire est refusée, sans être répétée.
+if sortie=$(dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$CLE_PRIVEE" -- sauvegarde-coolify.sh 2>&1); then
+  echec 'une clé privée a été acceptée comme destinataire.'
+fi
+! grep -qF -- "$CLE_PRIVEE" <<<"$sortie" || echec 'la clé privée est répétée dans le journal.'
+ok 'clé privée refusée comme destinataire'
+
+# --- 3. La rétention : `SAUVEGARDE_RETENTION_JOURS=-1` rend « ancienne » toute archive d'aujourd'hui.
+# Une nuit en échec (base injoignable) n'efface rien.
+if dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" -e SAUVEGARDE_RETENTION_JOURS=-1 \
+  -e "SAUVEGARDE_DB_URL=postgres://facturx_proprietaire:mauvais@postgres:5432/$BASE" \
+  -- sauvegarde-coolify.sh >/dev/null 2>&1; then
+  echec 'la sauvegarde avec un mauvais mot de passe a réussi.'
+fi
+[[ $(rc lsjson "m:$BA/coolify" --files-only | jq length) -eq 1 ]] || echec 'une nuit en échec a touché aux archives.'
+# Un bucket de dépôt inaccessible (clé fausse) : échec avant toute suppression.
+if dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" -e SAUVEGARDE_RETENTION_JOURS=-1 \
+  -e SAUVEGARDE_S3_SECRET=faux -- sauvegarde-coolify.sh >/dev/null 2>&1; then
+  echec 'le dépôt avec une mauvaise clé a réussi.'
+fi
+[[ $(rc lsjson "m:$BA/coolify" --files-only | jq length) -eq 1 ]] || echec 'un dépôt en échec a touché aux archives.'
+ok 'nuit en échec : aucune archive effacée'
+# Une nuit réussie : la nouvelle est déposée, l'ancienne effacée, la nouvelle jamais.
+sortie=$(dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" -e SAUVEGARDE_RETENTION_JOURS=-1 \
+  -- sauvegarde-coolify.sh 2>&1) || { echo "$sortie"; echec 'la seconde sauvegarde a échoué.'; }
+liste=$(rc lsjson "m:$BA/coolify" --files-only)
+[[ $(jq length <<<"$liste") -eq 1 ]] || echec "après rétention : une archive attendue, $(jq length <<<"$liste")."
+archive=$(jq -r '.[0].Name' <<<"$liste")
+[[ "$archive" != "$ancienne" ]] || echec "l'ancienne archive n'a pas été effacée."
+ok "rétention : l'ancienne effacée, la nouvelle ($archive) gardée"
+rc copyto "m:$BA/coolify/$archive" /essai/archive.tar.age
+
+# --- 4. On vide tout. Deux refus d'une cible non vide, rien d'écrit.
+rc delete "m:$BF"
+rc delete "m:$BI"
+creer_base_vide
+echo 'x' >"$tmp/intrus.txt"
+rc copyto /essai/intrus.txt "m:$BF/intrus.txt"
+if sortie=$(dans_image "${env_restauration[@]}" -- restaurer-coolify.sh /essai/archive.tar.age --cle /essai/cle.txt 2>&1); then
+  echec 'restauration acceptée dans un bucket non vide.'
+fi
+grep -q "n'est pas vide" <<<"$sortie" || echec "refus du bucket non motivé : $sortie"
+[[ $(outil_sql "$BASE" -c "select count(*) from pg_tables where schemaname = 'public'") == 0 ]] ||
+  echec 'le refus a laissé des tables.'
+rc deletefile "m:$BF/intrus.txt"
+ok 'bucket non vide : refus, base intacte'
+
+# --- 5. La restauration, dans la base vide (rôles joués, aucune migration) et les buckets vides.
+sortie=$(dans_image "${env_restauration[@]}" -- restaurer-coolify.sh /essai/archive.tar.age --cle /essai/cle.txt 2>&1) ||
+  { echo "$sortie"; echec 'la restauration a échoué.'; }
+sed 's/^/    /' <<<"$sortie"
+grep -q 'SUSPENDRE la tâche planifiée « purge »' <<<"$sortie" || echec 'le rappel de la purge manque.'
+apres_base=$(empreintes_base)
+[[ "$apres_base" == "$avant_base" ]] || {
+  diff <(echo "$avant_base") <(echo "$apres_base") || true
+  echec 'les tables restaurées diffèrent de celles sauvegardées.'
+}
+[[ "$(empreintes_fichiers)" == "$avant_fichiers" ]] || echec 'les fichiers restaurés diffèrent des sauvegardés.'
+ok 'mêmes lignes (empreinte de chaque table) et mêmes fichiers (SHA-256)'
+
+# Propriétaires et droits : tout à facturx_proprietaire, les droits des rôles et la RLS en place.
+autres=$(outil_sql "$BASE" -c "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = 'public' and c.relkind in ('r', 'S', 'v') and pg_get_userbyid(c.relowner) <> 'facturx_proprietaire'")
+[[ "$autres" == 0 ]] || echec "$autres objet(s) public n'appartiennent pas à facturx_proprietaire."
+[[ "$(outil_sql "$BASE" -c "select pg_get_userbyid(nspowner) from pg_namespace where nspname = 'public'")" == facturx_proprietaire ]] ||
+  echec 'le schéma public a changé de propriétaire.'
+droits=$(outil_sql "$BASE" -c "select has_table_privilege('facturx_systeme', 'public.factures', 'select')
+  and has_table_privilege('facturx_utilisateur', 'public.clients', 'insert')
+  and not has_table_privilege('facturx_utilisateur', 'public.factures', 'insert')
+  and (select relrowsecurity from pg_class where oid = 'public.factures'::regclass)")
+[[ "$droits" == t ]] || echec 'droits ou RLS différents après restauration.'
+# La RLS joue : un compte ne voit que ses factures (3 sur 6), par la connexion du serveur.
+compte=$(outil_sql "$BASE" -c "select id from public.utilisateurs where email = 'a@exemple.fr'")
+vues=$(dans_image -i -e PGPASSWORD="$MDP" -- psql -X -q -A -t -h postgres -U facturx_serveur -d "$BASE" \
+  -v ON_ERROR_STOP=1 <<SQL | tail -n 1
+begin;
+set local role facturx_utilisateur;
+select set_config('facturx.utilisateur', '$compte', true);
+select count(*) from public.factures;
+commit;
+SQL
+)
+[[ "$vues" == 3 ]] || echec "RLS : 3 factures attendues pour le compte, $vues vues."
+ok 'propriétaires, droits et RLS restaurés'
+
+# Une seconde restauration est refusée : la base n'est plus vide.
+if sortie=$(dans_image "${env_restauration[@]}" -- restaurer-coolify.sh /essai/archive.tar.age --cle /essai/cle.txt 2>&1); then
+  echec 'restauration acceptée dans une base non vide.'
+fi
+grep -q 'a déjà des tables' <<<"$sortie" || echec "refus de la base non motivé : $sortie"
+ok 'base non vide : refus'
+
+# --- 6. Un manifeste qui ment fait échouer la restauration. On le truque dans une archive refaite.
+dans_image -- sh -c 'cd /tmp && mkdir t && age -d -i /essai/cle.txt /essai/archive.tar.age | tar -xf - -C t &&
+  jq ".lignes[\"public.utilisateurs\"] += 1" t/manifeste.json >t/m && mv t/m t/manifeste.json &&
+  tar -C t -cf - manifeste.json base.dump stockage | age -r "$(age-keygen -y /essai/cle.txt)" -o /essai/menteuse.tar.age'
+rc delete "m:$BF"
+rc delete "m:$BI"
+creer_base_vide
+if sortie=$(dans_image "${env_restauration[@]}" -- restaurer-coolify.sh /essai/menteuse.tar.age --cle /essai/cle.txt 2>&1); then
+  echec 'un manifeste qui ment a été accepté.'
+fi
+grep -q 'public.utilisateurs : 4 lignes sauvegardées, 3 restaurées' <<<"$sortie" || echec "écart non dit : $sortie"
+grep -q '1 écart(s) avec le manifeste' <<<"$sortie" || echec "écart non conclu : $sortie"
+ok 'manifeste qui ment : échec, écart dit'
+
+# --- --base-seule : la base seule, buckets laissés tels quels (ici, pleins : ils auraient été refusés).
+creer_base_vide
+rc delete "m:$BF"
+rc delete "m:$BI"
+echo 'x' >"$tmp/intrus.txt"
+rc copyto /essai/intrus.txt "m:$BF/intrus.txt"
+sortie=$(dans_image -e "RESTAURATION_DB_URL=$URL_PROPRIETAIRE" -- restaurer-coolify.sh /essai/archive.tar.age \
+  --cle /essai/cle.txt --base-seule 2>&1) || { echo "$sortie"; echec '--base-seule a échoué.'; }
+[[ "$(empreintes_base)" == "$avant_base" ]] || echec '--base-seule : tables différentes.'
+[[ $(rc lsjson "m:$BF" --files-only | jq length) -eq 1 ]] || echec '--base-seule a touché au bucket.'
+ok '--base-seule : base restaurée, buckets intacts'
+
+echo 'essai : tout est conforme.'

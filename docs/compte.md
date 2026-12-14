@@ -566,7 +566,64 @@ Le serveur se déploie avant le site. Ce qu'on doit voir : sur le Studio, la con
 
 ### 6.6 La CI
 
-`.github/workflows/serveur.yml`, à chaque push : la pile `docker-compose.yml` (Postgres 17 et pgTAP, MinIO, Mailpit), `pnpm compte:test` (pgTAP du serveur, Vitest du serveur, tests du Studio contre le serveur avec `FACTURX_SERVEUR_TESTS=1`, PDF émis passés à veraPDF), puis le fichier Compose de Coolify vérifié (valeurs factices), et l'image du serveur construite, migrant une base neuve et répondant sur `/serveur/sante`. En local, la même chose : `docker compose up -d --wait`, `pnpm build`, `pnpm compte:test`. Le job `compte` de `ci.yml` garde les tests de Supabase (`pnpm compte:test:supabase`) jusqu'à la bascule.
+`.github/workflows/serveur.yml`, à chaque push : la pile `docker-compose.yml` (Postgres 17 et pgTAP, MinIO, Mailpit), `pnpm compte:test` (pgTAP du serveur, Vitest du serveur, tests du Studio contre le serveur avec `FACTURX_SERVEUR_TESTS=1`, PDF émis passés à veraPDF), puis le fichier Compose de Coolify vérifié (valeurs factices), la sauvegarde et la restauration (`pnpm sauvegarde:test`, 6.7), et l'image du serveur construite, migrant une base neuve et répondant sur `/serveur/sante`. En local, la même chose : `docker compose up -d --wait`, `pnpm build`, `pnpm compte:test`. Le job `compte` de `ci.yml` garde les tests de Supabase (`pnpm compte:test:supabase`) jusqu'à la bascule.
+
+### 6.7 La sauvegarde de nuit
+
+`scripts/sauvegarde-coolify.sh` sauvegarde la base et les deux buckets en une archive chiffrée par `age`, chaque nuit à **2 h 23** (Europe/Paris), **avant** la purge de 3 h 17. Elle remplace `scripts/sauvegarde.sh` (Supabase) à la bascule. Ce qu'elle fait :
+
+1. `pg_dump --format=custom --no-owner` de la base entière (schéma, données, droits). Elle se connecte en **`facturx_proprietaire`** : il possède toutes les tables et aucune n'est en `force row level security`, donc il lit toutes les lignes sans être superutilisateur. Aucun autre rôle ne convient (`facturx_systeme` n'a aucun droit sur le schéma ; `facturx_serveur` ne lit rien seul). Le conteneur de sauvegarde porte donc l'URL du propriétaire, comme `migrer` : il n'écoute sur aucun port.
+2. La copie des buckets `facturx-factures` et `facturx-fichiers` ; tout objet compté avant la copie doit être arrivé.
+3. Le **manifeste** (`manifeste.json`, dans l'archive) : date, version de `pg_dump`, migrations de `public.migrations`, nombre de lignes de **chaque** table (relu dans le dump), et objets et octets de chaque bucket. Ses chiffres ne sont jamais écrits dans le journal.
+4. Une archive `tar` (`manifeste.json`, `base.dump`, `stockage/`), chiffrée pour `AGE_RECIPIENT`, déposée dans le bucket de sauvegarde sous **`coolify/facturx-coolify-<date UTC>.tar.age`**, puis vérifiée par sa taille (non nulle, égale à celle envoyée) et son en-tête `age`. Le script ne peut pas la relire : la clé privée n'est pas sur le serveur.
+5. La **rétention** : les archives `coolify/` de plus de 12 semaines sont effacées, seulement après ce dépôt vérifié. Une nuit en échec (base injoignable, dépôt refusé) sort avant, et n'efface rien.
+
+**Client S3 : `rclone`.** Un binaire Go d'une quinzaine de Mio, contre une centaine pour l'AWS CLI (Python) ; il parle à Scaleway et à MinIO en adresses « chemin », se règle par variables d'environnement seules (aucun fichier de clés ne s'écrit), et donne le nombre d'objets et d'octets d'un bucket en une commande, ce que le manifeste consigne. L'image est `serveur/sauvegarde.Dockerfile` (Alpine, `postgresql17-client`, `age`, `rclone`, `jq`) ; elle reste en veille, la tâche planifiée y lance le script.
+
+**Installation, une fois.**
+
+1. **Le bucket des sauvegardes** chez Scaleway, comme en 1.12 (privé, `fr-par`, versionnement ou verrouillage d'objets recommandés, clé d'API propre) ; **la paire de clés age** aussi, en 1.12 (2) : la clé privée reste hors du serveur, dans le gestionnaire de mots de passe et en copie hors ligne. Pour les clés S3 de lecture des deux buckets, une clé distincte de celle du serveur, en lecture seule, si Scaleway le permet.
+2. **L'application Coolify** : *+ New → Application → Dockerfile* (ou *Public/Private Repository* avec le mode de construction *Dockerfile*), même dépôt, **Dockerfile location** `/serveur/sauvegarde.Dockerfile`, **base directory** `/` (le contexte est la racine du dépôt), aucun port, aucun domaine, sur le même réseau que la base. Variables, les secrets en « secret » :
+
+   | Variable | Valeur |
+   | --- | --- |
+   | `SAUVEGARDE_DB_URL` | `postgres://facturx_proprietaire:<mot de passe>@<hote-db>:5432/facturx` (la même que `DATABASE_URL_PROPRIETAIRE`) |
+   | `S3_ENDPOINT`, `S3_REGION`, `S3_CLE`, `S3_SECRET`, `S3_BUCKET_FACTURES`, `S3_BUCKET_FICHIERS` | ceux du serveur (6.3) |
+   | `SAUVEGARDE_S3_BUCKET`, `SAUVEGARDE_S3_CLE`, `SAUVEGARDE_S3_SECRET` | le bucket des sauvegardes et sa clé |
+   | `SAUVEGARDE_S3_ENDPOINT`, `SAUVEGARDE_S3_REGION` | facultatifs : `https://s3.fr-par.scw.cloud` et `fr-par` par défaut |
+   | `AGE_RECIPIENT` | la clé **publique** (`age1…`) ; le script refuse une clé privée |
+
+3. **La tâche planifiée** : dans cette application, *Scheduled Tasks → + Add*, nom `sauvegarde`, commande `sauvegarde-coolify.sh`, fréquence `23 2 * * *`, conteneur de l'application. Elle suit le fuseau du serveur Coolify (réglé à `Europe/Paris` en 6.3) : elle passe donc à 2 h 23 heure de Paris, 54 minutes avant la purge (`17 3 * * *`), jamais en même temps.
+4. **Le premier passage, à la main** : *Scheduled Tasks → sauvegarde → Execute Now*. On doit lire `sauvegarde : base (pg_dump (PostgreSQL) 17.…)`, `bucket factures`, `bucket fichiers`, `déposée et vérifiée`, `rétention de 84 jours, 0 archive(s)…`. Chez Scaleway, l'objet est dans `coolify/`. Puis **la restauration d'essai** (6.8) avant l'ouverture.
+
+**Surveiller.** Coolify marque l'exécution en échec et notifie : un échec se traite le jour même. Une fois par mois, regarder la liste du bucket (une archive par nuit, sur 12 semaines).
+
+**Essayer en local.** `pnpm sauvegarde:test` (la pile `docker compose up -d --wait` allumée) construit l'image, remplit une base et trois buckets jetables, sauvegarde avec une clé age jetable, vérifie la rétention (une nuit en échec n'efface rien), vide tout, restaure, puis compare l'empreinte de chaque table et le SHA-256 de chaque fichier ; il vérifie aussi les refus (bucket ou base non vide) et qu'un manifeste qui ment fait échouer la restauration. Il tourne dans `serveur.yml`, sans aucun secret.
+
+### 6.8 Restaurer une sauvegarde de Coolify
+
+`scripts/restaurer-coolify.sh <archive.tar.age> --cle <clé privée>` restaure dans une base et des buckets **vides**. Il refuse toute cible qui ne l'est pas, sans rien y écrire, et il n'a volontairement **aucune option pour écraser** : on vide (ou on recrée) la cible soi-même, en le décidant.
+
+1. **Récupérer l'archive** chez Scaleway (`coolify/facturx-coolify-<date>.tar.age`, la dernière en général), avec la clé du bucket, sur une machine de confiance : `rclone` (ou la console Scaleway).
+2. **Préparer la cible.**
+   - *Base perdue* : une base `facturx` neuve (6.1, étapes 1 à 3), les **rôles joués** (`serveur/sql/roles.sql`, mots de passe posés) et **aucune migration** : l'archive porte le schéma, `public.migrations` comprise. Le serveur et `migrer` restent arrêtés.
+   - *Buckets perdus* : les deux buckets, vides, avec leur clé.
+3. **Lancer la restauration** dans un conteneur de l'image de sauvegarde (le terminal de l'application de sauvegarde, dans Coolify), la clé privée posée un instant dans un fichier à lire seulement, supprimé ensuite (`shred -u`) :
+
+   ```sh
+   export RESTAURATION_DB_URL='postgres://facturx_proprietaire:…@<hote-db>:5432/facturx'
+   export RESTAURATION_S3_ENDPOINT=… RESTAURATION_S3_REGION=fr-par RESTAURATION_S3_CLE=… RESTAURATION_S3_SECRET=…
+   export RESTAURATION_BUCKET_FACTURES=facturx-factures RESTAURATION_BUCKET_FICHIERS=facturx-fichiers
+   restaurer-coolify.sh /tmp/facturx-coolify-<date>.tar.age --cle /tmp/sauvegarde.key
+   ```
+
+   La connexion doit être celle de **`facturx_proprietaire`** : les objets lui appartiennent (`--no-owner`), avec les droits, la RLS et les déclencheurs de la sauvegarde. Le script recompte les lignes de **chaque** table, les migrations, et les objets et octets de chaque bucket, et les compare au manifeste : un écart est dit table par table et le script sort en erreur (`N écart(s) avec le manifeste`) : ne pas démarrer le serveur dans ce cas.
+   - **`--base-seule`** : seulement la base, buckets laissés tels quels (jamais lus ni écrits). C'est la perte de la base seule, buckets intacts : ils sont pleins, donc refusés sans cette option. Les PDF des factures émises depuis la sauvegarde y restent, et leurs factures ne sont plus en base : la purge les effacerait au bout de 1 à 7 jours (voir ci-dessous).
+4. **Suspendre la purge, tout de suite** (le script le rappelle à la fin) : dans l'application `serveur`, *Scheduled Tasks → purge → suspendre*. La purge efface les PDF qu'aucune facture ne cite, entre 1 et 7 jours d'âge : une base restaurée d'une sauvegarde de la veille ne cite pas les factures émises depuis, et la nuit suivante effacerait leurs PDF. **Ne la réactiver qu'une fois la restauration vérifiée.**
+5. **Vérifier** : démarrer `serveur`, `curl -s https://facturx.ibird.dev/serveur/sante` → `{"base":"ok"}` ; se connecter avec un compte connu, ouvrir une facture et son PDF. Les factures émises entre la sauvegarde et la perte sont perdues avec la base (au plus 24 heures) : leurs clients les ont reçues par courriel, et le Studio de l'émetteur garde ses données locales. Puis réactiver `purge`.
+6. **Effacer l'archive et la clé privée** de la machine utilisée.
+
+**Une restauration d'essai** (avant l'ouverture, puis une fois par trimestre) se fait ainsi dans une base et des buckets jetables, sans suspendre la purge de la production (elle ne les concerne pas) ; ce que `pnpm sauvegarde:test` éprouve chaque fois que le code change.
 
 ## Annexe : la mesure locale de D74 (tâche 2, 6 novembre 2026)
 

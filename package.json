@@ -32,6 +32,7 @@
     "serveur:test": "pnpm --filter facturx-serveur test",
     "serveur:test:sql": "node scripts/serveur-test-sql.mjs",
     "serveur:migrer": "pnpm --filter facturx-serveur migrer",
+    "sauvegarde:test": "bash scripts/sauvegarde-coolify.test.sh",
     "serveur:typecheck": "tsc --noEmit -p serveur",
     "serveur:build": "pnpm --filter facturx-serveur build"
   },
