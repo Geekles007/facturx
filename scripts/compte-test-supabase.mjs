@@ -1,7 +1,9 @@
 /**
- * Lance les tests du compte contre la pile Supabase locale (`pnpm compte:start`) :
+ * Les tests du compte de la production actuelle, sur Supabase, jusqu'à la bascule (tâche 18 de
+ * docs/superpowers/plans/2026-12-14-sortie-de-supabase.md), contre la pile Supabase locale
+ * (`pnpm compte:start`) :
  *
- *   pnpm compte:test
+ *   pnpm compte:test:supabase
  *
  *   1. pgTAP : `supabase test db` (supabase/tests/) ;
  *   2. Edge Functions : les polices du Studio (`pnpm site:build` les construit) sont déposées dans le
@@ -11,43 +13,26 @@
  *      versionnée, quand il n'existe pas : en CI), une requête de mise en route par fonction servie,
  *      et `deno test -A` sur supabase/functions/tests/ (avec l'import map de
  *      supabase/functions/deno.json), l'adresse de la pile et ses clés dans l'environnement, avec
- *      `PURGE_SECRET`, tiré du même fichier que celui des fonctions : les tests de `purger` l'envoient ;
- *   3. le Studio contre les fonctions servies : les émissions réelles de
- *      site-src/studio/compte/emission-pile.test.ts et emission-gel.test.ts, le suivi des factures
- *      émises (suivi.test.ts), les relances réelles, avec le simulateur d'envoi (relances.test.ts),
- *      l'import réel des données locales (import.test.ts), et la demande de suppression du compte,
- *      puis son annulation (suppression.test.ts), avec `FACTURX_EMETTRE=1`, par Vitest,
- *      pendant que les fonctions sont servies ; un fichier après l'autre, car le plafond
- *      d'emission-gel.test.ts suppose une émission qui ne partage pas le serveur avec d'autres
- *      rendus de PDF. Ailleurs (l'étape « Tests du Studio contre la pile » de la CI), elles sont
- *      sautées : les fonctions n'y sont pas servies.
+ *      `PURGE_SECRET`, tiré du même fichier que celui des fonctions : les tests de `purger` l'envoient.
+ *
+ * Le Studio ne parle plus à Supabase : ses tests contre un vrai serveur passent par `pnpm compte:test`
+ * (le serveur à nous, sur la pile Compose).
  *
  * Le code de sortie est celui de la première étape en échec. Une étape qui n'exécute aucun test (un
- * dossier absent, vide ou mal nommé, des fichiers introuvables, des tests tous sautés) fait sortir
- * en 1 : un tel passage n'éprouve rien, et ne doit pas paraître vert, en CI comme ici.
+ * dossier absent, vide ou mal nommé, des tests tous sautés) fait sortir en 1 : un tel passage
+ * n'éprouve rien, et ne doit pas paraître vert, en CI comme ici.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deposerPolices } from './compte-polices.mjs';
+import { testsExecutes } from './compte-test.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pgtapDir = join(root, 'supabase/tests');
 const fonctionsDir = join(root, 'supabase/functions');
 const denoDir = join(fonctionsDir, 'tests');
-/**
- * Les émissions, les relances, les imports et la suppression réels du Studio, qui demandent
- * `emettre`, `relancer`, `importer` et `supprimer-compte` servies.
- */
-const studioEmission = [
-  'site-src/studio/compte/emission-pile.test.ts',
-  'site-src/studio/compte/emission-gel.test.ts',
-  'site-src/studio/compte/suivi.test.ts',
-  'site-src/studio/compte/relances.test.ts',
-  'site-src/studio/compte/import.test.ts',
-  'site-src/studio/compte/suppression.test.ts',
-];
 /** Les variables des fonctions : le fichier local s'il existe, sinon sa copie versionnée. */
 const envFonctions = ['.env', '.env.example']
   .map((nom) => join(fonctionsDir, nom))
@@ -93,7 +78,7 @@ async function mettreEnRoute(apiUrl) {
       if (typeof statut === 'number' && statut < 500) break;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-    console.log(`compte:test — mise en route de ${nom} : ${statut}.`);
+    console.log(`compte:test:supabase — mise en route de ${nom} : ${statut}.`);
   }
 }
 
@@ -101,28 +86,6 @@ async function mettreEnRoute(apiUrl) {
 function aDesTests(dossier, extension) {
   if (!existsSync(dossier)) return false;
   return readdirSync(dossier, { recursive: true }).some((nom) => nom.endsWith(extension));
-}
-
-/** Les couleurs ANSI, que les outils impriment même dans un tube quand l'environnement le demande. */
-const COULEURS = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
-
-/**
- * Le nombre de tests qu'une étape a exécutés, lu dans le bilan qu'elle imprime : `Tests=N` de
- * pg_prove (`supabase test db`), `N passed | M failed` de `deno test` (sans ses étapes ni les tests
- * filtrés), `Tests  N passed | M failed | K skipped` de Vitest (sans les sautés). Un bilan
- * introuvable compte pour zéro.
- */
-export function testsExecutes(etape, sortie) {
-  const texte = sortie.replace(COULEURS, '');
-  const dernier = (motif) => [...texte.matchAll(motif)].at(-1);
-  if (etape === 'pgtap') return Number(dernier(/\bFiles=\d+, Tests=(\d+)/g)?.[1] ?? 0);
-  if (etape === 'deno') {
-    const bilan = dernier(/\| (\d+) passed(?: \(\d+ steps?\))? \| (\d+) failed/g);
-    return bilan ? Number(bilan[1]) + Number(bilan[2]) : 0;
-  }
-  const ligne = dernier(/^\s*Tests\s+(.*)$/gm)?.[1] ?? '';
-  const nombre = (mot) => Number(ligne.match(new RegExp(`(\\d+) ${mot}`))?.[1] ?? 0);
-  return nombre('passed') + nombre('failed');
 }
 
 /**
@@ -152,7 +115,7 @@ function verdict(nom, { code, tests }) {
   if (code !== 0) return code;
   if (tests > 0) return 0;
   console.error(
-    `compte:test — l'étape ${nom} n'a exécuté aucun test (dossier, fichiers ou filtre à vérifier) : échec.`,
+    `compte:test:supabase — l'étape ${nom} n'a exécuté aucun test (dossier, fichiers ou filtre à vérifier) : échec.`,
   );
   return 1;
 }
@@ -258,17 +221,10 @@ async function main() {
     [denoDir, '.ts'],
   ]) {
     if (!aDesTests(dossier, extension)) {
-      console.error(`compte:test — aucun test ${extension} dans ${dossier} : échec.`);
+      console.error(`compte:test:supabase — aucun test ${extension} dans ${dossier} : échec.`);
       return 1;
     }
   }
-  const studio = studioEmission.filter((fichier) => existsSync(join(root, fichier)));
-  if (studio.length !== studioEmission.length) {
-    const absents = studioEmission.filter((fichier) => !studio.includes(fichier));
-    console.error(`compte:test — fichiers de test du Studio introuvables : ${absents.join(', ')}.`);
-    return 1;
-  }
-
   const status = spawnSync('supabase', ['status', '-o', 'env'], { cwd: root, encoding: 'utf8' });
   if (status.status !== 0) {
     console.error(status.stderr || status.error?.message);
@@ -285,7 +241,9 @@ async function main() {
 
   // Le script de `pnpm compte:polices`, avec l'adresse et la clé de la pile : mêmes polices, même bucket.
   const polices = await deposerPolices({ url: stack.API_URL, cle: stack.SERVICE_ROLE_KEY });
-  console.log(`compte:test — polices TTF déposées dans le bucket « polices » : ${polices}.`);
+  console.log(
+    `compte:test:supabase — polices TTF déposées dans le bucket « polices » : ${polices}.`,
+  );
 
   const purgeSecret = envFonctions ? lireVariable(envFonctions, 'PURGE_SECRET') : undefined;
   const { serveur, pret } = demarrerServeur();
@@ -310,47 +268,16 @@ async function main() {
         },
       },
     );
-    const codeDeno = verdict('deno', deno);
-    if (codeDeno !== 0) return codeDeno;
-    // Le Studio, contre les fonctions encore servies : les clés passent par l'environnement, jamais
-    // par la ligne de commande. Un fichier à la fois : leurs rendus de PDF ne se disputent pas le
-    // serveur, dont emission-gel.test.ts mesure le temps de réponse.
-    const vitest = await etape(
-      'vitest',
-      'pnpm',
-      [
-        'exec',
-        'vitest',
-        'run',
-        '--config',
-        'vitest.site.config.mts',
-        '--no-file-parallelism',
-        ...studio,
-      ],
-      {
-        cwd: root,
-        env: {
-          ...process.env,
-          SUPABASE_URL: stack.API_URL,
-          SUPABASE_ANON_KEY: stack.ANON_KEY,
-          SUPABASE_SERVICE_ROLE_KEY: stack.SERVICE_ROLE_KEY,
-          FACTURX_EMETTRE: '1',
-        },
-      },
-    );
-    return verdict('vitest', vitest);
+    return verdict('deno', deno);
   } finally {
     await arreter(serveur);
   }
 }
 
-// Lancé, pas importé (les tests importent `testsExecutes`).
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().then(
-    (code) => process.exit(code),
-    (error) => {
-      console.error(error.message);
-      process.exit(1);
-    },
-  );
-}
+main().then(
+  (code) => process.exit(code),
+  (error) => {
+    console.error(error.message);
+    process.exit(1);
+  },
+);

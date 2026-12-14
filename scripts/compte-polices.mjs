@@ -10,7 +10,7 @@
  *
  * Il lit l'adresse du projet dans `SUPABASE_URL` et la clé de service dans
  * `SUPABASE_SERVICE_ROLE_KEY`, et n'affiche jamais cette clé. Sans l'une des deux, ou sans aucune
- * police à envoyer, il refuse. `pnpm compte:test` appelle `deposerPolices` avec la pile locale.
+ * police à envoyer, il refuse. `pnpm compte:test:supabase` appelle `deposerPolices` avec la pile locale.
  */
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -81,7 +81,7 @@ export async function deposerPolices({ url, cle, dossier = dossierParDefaut, cli
   return noms.length;
 }
 
-// Exécuté directement : on dépose. Importé (par son test, par compte-test.mjs) : on n'expose que la fonction.
+// Exécuté directement : on dépose. Importé (par son test, par compte-test-supabase.mjs) : on n'expose que la fonction.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   deposerPolices({
     url: process.env.SUPABASE_URL,

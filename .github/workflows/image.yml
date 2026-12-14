@@ -82,7 +82,7 @@ jobs:
           echo "$reference"
           # Ce qui compte dans la politique : aucun script hors du site, ni en ligne ni par eval,
           # aucun plugin, aucune base ou cadre étranger, et le site seul pour connect-src (cette
-          # image est construite sans projet Supabase ; l'origine d'un projet est vérifiée plus bas).
+          # image est construite sans compte ; l'origine S3 est vérifiée plus bas).
           for jeton in "script-src 'self';" "object-src 'none';" "base-uri 'self';" \
               "frame-ancestors 'none'" "connect-src 'self';"; do
             case "$reference" in
@@ -95,7 +95,7 @@ jobs:
           esac
 
       # Une page gardée en cache garde sa CSP : les pages sont revalidées à chaque visite, pour qu'un
-      # changement de politique ou de projet Supabase atteigne aussi un visiteur qui revient. Les
+      # changement de politique ou d'origine S3 atteigne aussi un visiteur qui revient. Les
       # fichiers immuables gardent leur cache long.
       - name: Les pages sont revalidées, les polices restent en cache
         run: |
@@ -108,18 +108,22 @@ jobs:
           curl -sI http://localhost:8080/fonts/Geist-Variable.woff2 | tr -d '\r' \
             | grep -qi '^cache-control: public, max-age=31536000, immutable$' \
             || { echo "/fonts/ : le cache long a disparu"; exit 1; }
-          # La CSP est écrite à la construction avec l'ARG du bundle : si ce câblage disparaissait du
-          # Dockerfile, cette image (construite sans projet) resterait verte, et la production aurait
-          # un connect-src sans l'origine du projet.
-          grep -q '^ARG FACTURX_SUPABASE_URL' <(sed -n '/^FROM nginx/,$p' Dockerfile) \
-            || { echo "Dockerfile : l'ARG FACTURX_SUPABASE_URL n'est plus redéclaré dans l'étape nginx"; exit 1; }
-          grep -q 'ecrire-csp.sh "\$FACTURX_SUPABASE_URL"' Dockerfile \
-            || { echo "Dockerfile : la CSP n'est plus écrite depuis FACTURX_SUPABASE_URL"; exit 1; }
+          # La CSP est écrite à la construction avec l'ARG de l'origine S3, et le compte est offert
+          # par l'ARG FACTURX_COMPTE : si ce câblage disparaissait du Dockerfile, cette image
+          # (construite sans compte) resterait verte, et la production aurait un Studio sans compte
+          # ou un connect-src sans l'origine des PDF.
+          grep -q '^ARG FACTURX_COMPTE' <(sed -n '1,/^FROM nginx/p' Dockerfile) \
+            || { echo "Dockerfile : l'ARG FACTURX_COMPTE n'est plus déclaré dans l'étape de construction"; exit 1; }
+          for arg in FACTURX_COMPTE FACTURX_S3_PUBLIC; do
+            grep -q "^ARG $arg" <(sed -n '/^FROM nginx/,$p' Dockerfile) \
+              || { echo "Dockerfile : l'ARG $arg n'est plus redéclaré dans l'étape nginx"; exit 1; }
+          done
+          grep -q 'ecrire-csp.sh "\$FACTURX_S3_PUBLIC"' Dockerfile \
+            || { echo "Dockerfile : la CSP n'est plus écrite depuis FACTURX_S3_PUBLIC"; exit 1; }
 
-      # L'URL du projet est un argument de construction, gravé dans le bundle du Studio : la CSP
-      # l'est aussi, par docker/ecrire-csp.sh, pour que les deux disent la même origine. On essaie
-      # le script dans l'image plutôt que de la reconstruire pour chaque cas.
-      - name: L'origine du projet Supabase entre dans connect-src, et rien d'autre
+      # L'origine S3 des PDF est un argument de construction : docker/ecrire-csp.sh l'écrit dans
+      # connect-src. On essaie le script dans l'image plutôt que de la reconstruire pour chaque cas.
+      - name: L'origine S3 entre dans connect-src, et rien d'autre
         run: |
           csp() {
             docker run --rm --entrypoint /usr/local/bin/ecrire-csp.sh facturx-site \
@@ -130,13 +134,14 @@ jobs:
             [ "$obtenu" = "$2" ] || { echo "« $1 » : attendu « $2 », reçu « $obtenu »"; exit 1; }
           }
           attendu '' "connect-src 'self';"
-          attendu 'https://abcdefgh.supabase.co' "connect-src 'self' https://abcdefgh.supabase.co;"
-          attendu 'https://abcdefgh.supabase.co/' "connect-src 'self' https://abcdefgh.supabase.co;"
-          attendu 'http://127.0.0.1:55421' "connect-src 'self' http://127.0.0.1:55421;"
+          attendu 'https://s3.fr-par.scw.cloud' "connect-src 'self' https://s3.fr-par.scw.cloud;"
+          attendu 'https://s3.fr-par.scw.cloud/' "connect-src 'self' https://s3.fr-par.scw.cloud;"
+          attendu 'http://127.0.0.1:9000' "connect-src 'self' http://127.0.0.1:9000;"
           # Une valeur qui n'est pas une origine ajouterait une directive à l'en-tête : la
           # construction s'arrête plutôt que de publier une politique qu'on n'a pas écrite.
-          for mauvaise in "https://x.supabase.co; script-src *" "https://x.supabase.co/rest/v1" \
-              "supabase.co" "javascript:alert(1)" "https://x y.co"; do
+          for mauvaise in "https://s3.fr-par.scw.cloud; script-src *" \
+              "https://s3.fr-par.scw.cloud/facturx-factures" "scw.cloud" "javascript:alert(1)" \
+              "https://x y.co"; do
             if docker run --rm --entrypoint /usr/local/bin/ecrire-csp.sh facturx-site \
                 "$mauvaise" /etc/nginx/csp.gabarit /dev/null 2>/dev/null; then
               echo "« $mauvaise » aurait dû être refusée"
@@ -148,7 +153,7 @@ jobs:
       # rien ne le dise. On le cherche donc dans le HTML servi, de même qu'un gestionnaire
       # d'événement (on…=) ou une adresse javascript:, bloqués de la même façon.
       # Les pages que sert cette image, et toutes celles du dépôt : les CGU et l'accord de
-      # sous-traitance ne sont publiés qu'avec un projet Supabase, et cette image n'en a pas.
+      # sous-traitance ne sont publiés qu'avec le compte (FACTURX_COMPTE=1), et cette image ne l'a pas.
       - name: Aucune page ne porte de script en ligne
         run: |
           verifier() {
@@ -177,11 +182,11 @@ jobs:
             [ "$code" = "301" ] || { echo "$langue/confidentialite : attendu 301, reçu $code"; exit 1; }
           done
 
-      # Ruling 66 : un site construit sans projet Supabase ne parle pas du compte : ni CGU ni accord
-      # de sous-traitance (publiés avec un projet, ce que scripts/publier-site.test.mjs éprouve), ni
-      # bouton « Créer un compte », ni marque restée dans les pages. Les CGU sont le lien de la boîte
-      # de création de compte : avec un projet, elles sont publiées.
-      - name: Sans projet Supabase, aucune page ne parle du compte
+      # Ruling 66 : un site construit sans compte (FACTURX_COMPTE vide) ne parle pas du compte : ni
+      # CGU ni accord de sous-traitance (publiés avec le compte, ce que scripts/publier-site.test.mjs
+      # éprouve), ni bouton « Créer un compte », ni marque restée dans les pages. Les CGU sont le
+      # lien de la boîte de création de compte : avec le compte, elles sont publiées.
+      - name: Sans compte, aucune page ne parle du compte
         run: |
           for chemin in /cgu/ /sous-traitance/ /en/cgu/ /en/sous-traitance/; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8080$chemin")

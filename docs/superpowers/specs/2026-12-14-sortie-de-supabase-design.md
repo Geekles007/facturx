@@ -66,7 +66,7 @@ D'après le relevé du dépôt (14 décembre 2026) :
 | `functions/v1/importer` | `POST /serveur/importer` |
 | `functions/v1/relancer` | `POST /serveur/relancer` |
 | `functions/v1/supprimer-compte` | `POST /serveur/compte/suppression` |
-| `functions/v1/purger` | commande `node dist/purger.js`, lancée par une tâche planifiée de Coolify (§ 9) |
+| `functions/v1/purger` | commande `node dist/purger-cli.js`, lancée par une tâche planifiée de Coolify (§ 9) |
 
 - **Les lectures et écritures libres du Studio** (PostgREST aujourd'hui) deviennent des routes REST sous `/serveur/donnees/…`, une par usage réel relevé au § 3 : profil, numérotation, brouillons (avec la `version` optimiste), clients, produits, factures, `suivi_factures`, paiements, relances, `tableau_de_bord`, export. Pas de couche générique qui rouvrirait l'accès à n'importe quelle table.
 - **Protection des requêtes.** Toute requête qui modifie quelque chose vérifie l'en-tête `Origin`, en plus du `SameSite=Strict`. Corps limités comme aujourd'hui (10 Mio pour l'émission).
@@ -110,7 +110,7 @@ D'après le relevé du dépôt (14 décembre 2026) :
 
 ## 9. Tâches de nuit, sauvegardes, journaux
 
-- **Purge** : tâche planifiée de Coolify, chaque nuit, `node dist/purger.js` dans le conteneur du serveur. Plus de `pg_cron`, `pg_net`, `vault` ni secret HTTP. Elle supprime les comptes dont le délai de 30 jours est passé (tables, fichiers, utilisateur, sessions) et les PDF orphelins de plus d'un jour.
+- **Purge** : tâche planifiée de Coolify, chaque nuit à 03:17 (Europe/Paris), `node dist/purger-cli.js` dans le conteneur du serveur (le commentaire de `0001_socle.sql` dit encore `dist/purger.js` : une migration publiée ne se modifie pas, son empreinte est vérifiée). Plus de `pg_cron`, `pg_net`, `vault` ni secret HTTP. Elle supprime les comptes dont le délai de 30 jours est passé (tables, fichiers, utilisateur, sessions) et les PDF orphelins de plus d'un jour.
 - **Sauvegarde** : le script actuel adapté (`pg_dump` de la base entière, copie des deux buckets, chiffrement `age`, dépôt chez Scaleway, 12 semaines). Il tourne en tâche planifiée de Coolify, au plus près de la base, et non plus dans GitHub Actions, qui n'atteindrait pas une base privée. `restaurer.sh` est adapté, et **une restauration complète est essayée avant la bascule**.
 - **Journaux** : ceux du conteneur, sans corps de requête, sans cookie, sans mot de passe ni jeton.
 

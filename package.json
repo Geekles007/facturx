@@ -27,6 +27,7 @@
     "compte:polices": "node scripts/compte-polices.mjs",
     "compte:start": "supabase start",
     "compte:test": "node scripts/compte-test.mjs",
+    "compte:test:supabase": "node scripts/compte-test-supabase.mjs",
     "serveur:dev": "pnpm --filter facturx-serveur dev",
     "serveur:test": "pnpm --filter facturx-serveur test",
     "serveur:test:sql": "node scripts/serveur-test-sql.mjs",

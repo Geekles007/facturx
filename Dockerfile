@@ -19,18 +19,16 @@ COPY examples/receive-node/package.json examples/receive-node/
 RUN pnpm install --frozen-lockfile
 
 COPY . .
-# Le projet Supabase du compte, injecté dans le bundle du Studio : l'URL et la clé publique
-# (anon/publishable), jamais la clé de service. Vides, le Studio n'offre aucun compte.
-ARG FACTURX_SUPABASE_URL=""
-ARG FACTURX_SUPABASE_KEY=""
-ENV FACTURX_SUPABASE_URL=$FACTURX_SUPABASE_URL \
-    FACTURX_SUPABASE_KEY=$FACTURX_SUPABASE_KEY
+# Le compte : `FACTURX_COMPTE=1` l'offre dans le Studio (qui parle alors au serveur, sous /serveur/ de
+# la même origine) et publie les pages qui en parlent. Vide, le Studio n'offre aucun compte.
+ARG FACTURX_COMPTE=""
+ENV FACTURX_COMPTE=$FACTURX_COMPTE
 # Télécharge le runtime Saxon-JS (saxonica.com) et les schematrons officiels (France_RFE, XSD
 # mustangproject), les compile, puis produit site/validateur/. Nécessite un accès réseau pendant
 # la construction.
 RUN pnpm site:dist
-# Les pages publiées, dans /app/publie : sans projet Supabase, ni texte du compte, ni CGU, ni
-# accord de sous-traitance (scripts/publier-site.mjs) ; jamais le README de site/.
+# Les pages publiées, dans /app/publie : sans compte, ni texte du compte, ni CGU, ni accord de
+# sous-traitance (scripts/publier-site.mjs) ; jamais le README de site/.
 RUN node scripts/publier-site.mjs /app/publie
 
 # --- Étape 2 : servir
@@ -46,12 +44,15 @@ COPY docker/entrypoint.sh docker/goaccess-report.sh docker/compteurs-report.sh d
 # Le complément du rapport : un lien vers la page des compteurs. /var/lib/goaccess, servi sur
 # /stats/, n'est pas un volume : le fichier de l'image y est à chaque démarrage.
 COPY docker/rapport.js /var/lib/goaccess/
-# Le même projet Supabase que dans l'étape précédente, pour la CSP : son URL est la seule origine
-# extérieure que connect-src autorise. Elle est écrite ici, à la construction, et non au démarrage
-# par l'entrypoint : une variable d'exécution pourrait différer de l'URL gravée dans le bundle du
-# Studio, qui n'aurait plus le droit d'appeler son propre projet. Vide, pas d'origine en plus. Une
-# valeur qui n'est pas une origine arrête la construction (voir docker/ecrire-csp.sh).
-ARG FACTURX_SUPABASE_URL=""
+# La CSP : le Studio lit les PDF des factures émises par des URL S3 présignées, chez Scaleway, hors
+# de l'origine du site. FACTURX_S3_PUBLIC est l'origine de ces URL, seule origine extérieure que
+# connect-src autorise : `https://s3.fr-par.scw.cloud` (le serveur signe en adressage par chemin,
+# https://s3.fr-par.scw.cloud/facturx-factures/…). Elle est écrite ici, à la construction, comme le
+# compte l'est dans le bundle : une image avec compte sans cette origine arrête la construction (le
+# Studio ne pourrait pas ouvrir un seul PDF émis). Une valeur qui n'est pas une origine l'arrête
+# aussi (voir docker/ecrire-csp.sh).
+ARG FACTURX_COMPTE=""
+ARG FACTURX_S3_PUBLIC=""
 # Dans l'image nginx, access.log est un lien vers /dev/stdout : GoAccess a besoin d'un vrai fichier.
 # Le stats.conf écrit ici est une valeur de repli : la configuration nginx reste valide même si
 # l'entrypoint ne s'exécutait pas. Le « nginx -t » final fait échouer la construction plutôt que
@@ -62,7 +63,10 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/goaccess-report.sh \
     && mkdir -p /var/lib/goaccess \
     && echo '17 3 * * * /usr/local/bin/elaguer-journal.sh' >/etc/crontabs/root \
     && echo 'location /stats/ { return 404; }' >/etc/nginx/stats.conf \
-    && /usr/local/bin/ecrire-csp.sh "$FACTURX_SUPABASE_URL" \
+    && if [ "$FACTURX_COMPTE" = 1 ] && [ -z "$FACTURX_S3_PUBLIC" ]; then \
+         echo "csp : FACTURX_COMPTE=1 sans FACTURX_S3_PUBLIC — construction abandonnée" >&2; exit 1; \
+       fi \
+    && /usr/local/bin/ecrire-csp.sh "$FACTURX_S3_PUBLIC" \
     && nginx -t
 COPY --from=build /app/publie /usr/share/nginx/html
 EXPOSE 80

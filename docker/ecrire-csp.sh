@@ -1,14 +1,15 @@
 #!/bin/sh
-# Écrit la CSP du site : le gabarit docker/csp.conf, avec l'origine du projet Supabase.
+# Écrit la CSP du site : le gabarit docker/csp.conf, avec l'origine des URL S3 présignées.
 #
-# Lancé à la CONSTRUCTION de l'image (voir le Dockerfile), pas au démarrage. L'URL est celle que
-# `pnpm site:build` grave dans le bundle du Studio (argument FACTURX_SUPABASE_URL). Lue au
-# démarrage, une variable d'exécution pourrait en différer : le Studio appellerait une origine que
-# la CSP interdit (compte muet), ou la CSP en permettrait une que personne n'appelle. Écrites à
-# partir du même argument, les deux disent la même chose.
+# Lancé à la CONSTRUCTION de l'image (voir le Dockerfile), pas au démarrage, à partir de l'argument
+# FACTURX_S3_PUBLIC. Avec le compte, le Studio lit les PDF des factures émises par des URL que le
+# serveur signe pour 60 s (`S3_ENDPOINT` du serveur, adressage par chemin :
+# https://s3.fr-par.scw.cloud/facturx-factures/<entreprise>/<facture>.pdf?X-Amz-…) : leur origine,
+# et elle seule, s'ajoute à connect-src. Une autre origine, ou aucune, et le Studio ne peut plus
+# ouvrir un PDF émis.
 #
 # Usage : ecrire-csp.sh URL [GABARIT [SORTIE]]
-#   URL      origine du projet (https://<projet>.supabase.co), ou rien : image sans compte
+#   URL      origine S3 (https://s3.fr-par.scw.cloud), ou rien : image sans compte
 #   GABARIT  /etc/nginx/csp.gabarit par défaut
 #   SORTIE   /etc/nginx/csp.conf par défaut, inclus par docker/nginx.conf
 set -eu
@@ -17,7 +18,7 @@ gabarit="${2:-/etc/nginx/csp.gabarit}"
 sortie="${3:-/etc/nginx/csp.conf}"
 
 refuser() {
-    echo "csp : FACTURX_SUPABASE_URL doit être une origine (https://<projet>.supabase.co), reçu « $url » — construction abandonnée" >&2
+    echo "csp : FACTURX_S3_PUBLIC doit être une origine (https://s3.fr-par.scw.cloud), reçu « $url » — construction abandonnée" >&2
     exit 1
 }
 
@@ -36,9 +37,9 @@ fi
 
 if [ -z "$url" ]; then
     # Sans compte, connect-src se réduit à 'self' : ni espace ni jeton vide en trop.
-    csp=$(sed 's| \${FACTURX_SUPABASE_URL}||' "$gabarit")
+    csp=$(sed 's| \${FACTURX_S3_PUBLIC}||' "$gabarit")
 else
-    csp=$(sed 's|\${FACTURX_SUPABASE_URL}|'"$url"'|' "$gabarit")
+    csp=$(sed 's|\${FACTURX_S3_PUBLIC}|'"$url"'|' "$gabarit")
 fi
 
 # Un jeton qui resterait dans l'en-tête serait envoyé tel quel aux navigateurs.
