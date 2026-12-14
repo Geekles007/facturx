@@ -21,7 +21,11 @@
 #    privée n'est ni sur ce serveur ni dans le dépôt, et ce script ne peut pas relire ce qu'il écrit.
 # 5. Le dépôt dans SAUVEGARDE_S3_BUCKET, sous `coolify/`, vérifié par sa taille ; puis la rétention : les
 #    archives de plus de 12 semaines sont effacées, et seulement après ce dépôt vérifié. Une nuit en
-#    échec n'efface rien.
+#    échec n'efface rien. Garde-fous contre une horloge détraquée : les 14 archives les plus récentes
+#    (par leur nom, daté) ne sont jamais effacées, quel que soit leur âge ; si le nom de ce soir est
+#    antérieur à celui de la plus récente déjà là, la rétention n'a pas lieu (avertissement) ; la durée
+#    ne descend pas sous 7 jours. Un effacement qui échoue (verrouillage d'objets) est un avertissement :
+#    le dépôt a réussi, la sauvegarde aussi.
 #
 # Variables (Coolify, application de sauvegarde ; les secrets en « secret » ; docs/compte.md § 6.7) :
 #   SAUVEGARDE_DB_URL     URL Postgres du rôle facturx_proprietaire (le même que DATABASE_URL_PROPRIETAIRE)
@@ -30,7 +34,9 @@
 #   SAUVEGARDE_S3_BUCKET, SAUVEGARDE_S3_CLE, SAUVEGARDE_S3_SECRET    le bucket des sauvegardes (sans --dossier)
 #   AGE_RECIPIENT         la ou les clés publiques age (age1…), séparées par des espaces
 # Facultatives : SAUVEGARDE_S3_ENDPOINT et SAUVEGARDE_S3_REGION (https://s3.fr-par.scw.cloud et fr-par),
-# SAUVEGARDE_RETENTION_JOURS (84 ; pour les essais), PG_DUMP, PSQL, PG_RESTORE (chemins des outils).
+# SAUVEGARDE_RETENTION_JOURS (84, 7 au moins), PG_DUMP, PSQL, PG_RESTORE (chemins des outils).
+# SAUVEGARDE_SANS_PLANCHER=1 (essais seulement) lève le plancher de 7 jours.
+# L'URL de la base est décomposée en variables PG* : le mot de passe n'est dans aucune ligne de commande.
 #
 # Échoue bruyamment à la première étape qui échoue. Ce qui est en clair (le dump, les fichiers) ne vit
 # que dans un dossier temporaire privé, effacé dès l'archive chiffrée et en toute sortie. Le journal ne
@@ -66,6 +72,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ "$RETENTION_JOURS" =~ ^-?[0-9]+$ ]] || echec 'SAUVEGARDE_RETENTION_JOURS : un nombre entier de jours.'
+[[ "$RETENTION_JOURS" -ge 7 || -n "${SAUVEGARDE_SANS_PLANCHER:-}" ]] ||
+  echec 'SAUVEGARDE_RETENTION_JOURS : 7 jours au moins.'
+# Les restes d'un passage tué (SIGKILL) : les dossiers de plus d'un jour sont effacés.
+find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'sauvegarde.*' -mtime +0 \
+  -exec rm -rf {} + 2>/dev/null || true
 
 # --- Ce qu'il faut avant de commencer : rien n'est lu ni écrit si quelque chose manque.
 manquants=()
@@ -98,6 +109,18 @@ for destinataire in ${cles[@]+"${cles[@]}"}; do
 done
 [[ ${#destinataires[@]} -gt 0 ]] || echec 'AGE_RECIPIENT : aucune clé publique.'
 
+# L'URL de la base en variables PG* (hôte, port, rôle, mot de passe décodé, base, sslmode).
+re='^postgres(ql)?://([^:@/]+)(:([^@]*))?@([^:/?]+)(:([0-9]+))?/([^?]+)(\?(.*))?$'
+[[ "$SAUVEGARDE_DB_URL" =~ $re ]] || echec 'SAUVEGARDE_DB_URL : postgres://rôle:mot-de-passe@hôte:port/base attendu.'
+export PGUSER="${BASH_REMATCH[2]}" PGHOST="${BASH_REMATCH[5]}" PGPORT="${BASH_REMATCH[7]:-5432}"
+export PGDATABASE="${BASH_REMATCH[8]}"
+mdp="${BASH_REMATCH[4]}"
+mdp="${mdp//\\/\\\\}"
+PGPASSWORD=$(printf '%b' "${mdp//%/\\x}")
+export PGPASSWORD
+[[ "${BASH_REMATCH[10]}" =~ sslmode=([a-z-]+) ]] && export PGSSLMODE="${BASH_REMATCH[1]}"
+unset SAUVEGARDE_DB_URL mdp
+
 travail=$(mktemp -d "${TMPDIR:-/tmp}/sauvegarde.XXXXXX")
 trap 'rm -rf "$travail"' EXIT
 clair="$travail/clair"
@@ -124,7 +147,7 @@ fi
 
 # --- 1. La base, en un fichier au format custom (compressé, restaurable table par table).
 echo "sauvegarde : base ($("$PG_DUMP" --version))"
-"$PG_DUMP" --dbname="$SAUVEGARDE_DB_URL" --format=custom --no-owner --file="$clair/base.dump"
+"$PG_DUMP" --format=custom --no-owner --file="$clair/base.dump"
 
 # Les lignes de chaque table, comptées dans le dump lui-même (entre `COPY … FROM stdin;` et `\.`) : le
 # manifeste les donne, la restauration les recompte.
@@ -138,7 +161,7 @@ for table in public.utilisateurs public.entreprises public.factures public.migra
 done
 
 # Les migrations appliquées : la restauration compare celles qu'elle retrouve.
-migrations=$("$PSQL" "$SAUVEGARDE_DB_URL" -X -A -t -v ON_ERROR_STOP=1 \
+migrations=$("$PSQL" -X -A -t -v ON_ERROR_STOP=1 \
   -c 'select nom from public.migrations order by nom')
 [[ -n "$migrations" ]] || echec 'aucune migration lue dans public.migrations.'
 
@@ -208,17 +231,32 @@ depose=$(jq -r --arg nom "$nom" '[.[] | select(.Name == $nom) | .Size][0] // "ab
   echec "dépôt : $taille octets envoyés, $depose dans le bucket. Rétention non appliquée."
 echo "sauvegarde : $PREFIXE$nom ($taille octets) déposée et vérifiée"
 
-# Les archives de ce dossier dont la date (UTC) précède la limite. La nouvelle, déposée à l'instant, ne
-# l'est jamais : il en reste toujours au moins une.
+# La rétention. Trois garde-fous, parce que la date vient de l'horloge de ce conteneur : (1) les 14
+# archives les plus récentes par leur NOM (daté, donc ordonné) ne sont jamais effacées, quel que soit
+# leur âge ; (2) si le nom de ce soir est antérieur à celui d'une archive déjà là, l'horloge a reculé ou
+# l'archive est étrangère : rien n'est effacé ; (3) seules les archives de plus de RETENTION_JOURS le
+# sont. Un effacement qui échoue (verrouillage d'objets) n'est qu'un avertissement.
+avertir() { echo "sauvegarde : AVERTISSEMENT : $*" >&2; }
+noms=$(jq -r '[.[] | .Name | select(test("^facturx-coolify-[0-9TZ-]+\\.tar\\.age$"))] | sort | .[]' <<<"$liste")
+plus_recente=$(grep -v -x -F "$nom" <<<"$noms" | tail -n 1 || true)
+if [[ -n "$plus_recente" && "$nom" < "$plus_recente" ]]; then
+  avertir "le nom de cette archive précède $plus_recente : horloge en retard ? Rétention non appliquée."
+  exit 0
+fi
 s=$(($(date -u +%s) - RETENTION_JOURS * 86400))
 limite=$(date -u -d "@$s" +%F 2>/dev/null || date -u -r "$s" +%F)
-anciennes=$(jq -r --arg limite "$limite" --arg nom "$nom" '.[]
-  | select((.Name | test("^facturx-coolify-.*\\.tar\\.age$")) and .Name != $nom
-           and .ModTime[0:10] < $limite) | .Name' <<<"$liste")
+gardees=$(tail -n 14 <<<"$noms")
+anciennes=$(jq -r --arg limite "$limite" --arg nom "$nom" --arg gardees "$gardees" '
+  ($gardees | split("\n")) as $g
+  | .[] | select((.Name | test("^facturx-coolify-[0-9TZ-]+\\.tar\\.age$")) and .Name != $nom
+                 and ([.Name] | inside($g) | not) and .ModTime[0:10] < $limite) | .Name' <<<"$liste")
 effacees=0
 while IFS= read -r ancienne; do
   [[ -n "$ancienne" ]] || continue
-  rclone deletefile "depot:$SAUVEGARDE_S3_BUCKET/$PREFIXE$ancienne" --quiet
-  effacees=$((effacees + 1))
+  if rclone deletefile "depot:$SAUVEGARDE_S3_BUCKET/$PREFIXE$ancienne" --quiet; then
+    effacees=$((effacees + 1))
+  else
+    avertir "effacement impossible d'une archive antérieure au $limite (verrouillage d'objets ?) ; la sauvegarde du jour est déposée."
+  fi
 done <<<"$anciennes"
-echo "sauvegarde : rétention de $RETENTION_JOURS jours, $effacees archive(s) antérieure(s) au $limite effacée(s)"
+echo "sauvegarde : rétention de $RETENTION_JOURS jours (14 archives au moins gardées), $effacees archive(s) antérieure(s) au $limite effacée(s)"

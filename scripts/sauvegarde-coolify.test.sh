@@ -172,10 +172,9 @@ done
 grep -q 'déposée et vérifiée' <<<"$sortie" || echec 'dépôt non confirmé.'
 liste=$(rc lsjson "m:$BA/coolify" --files-only)
 [[ $(jq length <<<"$liste") -eq 1 ]] || echec "une archive attendue dans le bucket, $(jq length <<<"$liste")."
-ancienne=$(jq -r '.[0].Name' <<<"$liste")
-ok "sauvegarde déposée : $ancienne"
+ok "sauvegarde déposée : $(jq -r '.[0].Name' <<<"$liste")"
 
-rc copyto "m:$BA/coolify/$ancienne" /essai/archive.tar.age
+rc copyto "m:$BA/coolify/$(jq -r '.[0].Name' <<<"$liste")" /essai/archive.tar.age
 [[ "$(head -c 21 "$tmp/archive.tar.age")" == age-encryption.org/v1 ]] || echec "l'archive n'est pas chiffrée."
 ! grep -q 'PDF-1.7' "$tmp/archive.tar.age" || echec "du clair dans l'archive."
 dans_image -- sh -c 'age -d -i /essai/cle.txt /essai/archive.tar.age | tar -xOf - manifeste.json' >"$tmp/manifeste.json"
@@ -195,30 +194,58 @@ fi
 ! grep -qF -- "$CLE_PRIVEE" <<<"$sortie" || echec 'la clé privée est répétée dans le journal.'
 ok 'clé privée refusée comme destinataire'
 
-# --- 3. La rétention : `SAUVEGARDE_RETENTION_JOURS=-1` rend « ancienne » toute archive d'aujourd'hui.
-# Une nuit en échec (base injoignable) n'efface rien.
-if dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" -e SAUVEGARDE_RETENTION_JOURS=-1 \
+# --- 3. La rétention : `SAUVEGARDE_RETENTION_JOURS=-1` avec `SAUVEGARDE_SANS_PLANCHER=1` rend « ancienne »
+# toute archive d'aujourd'hui ; ce sont les garde-fous qui l'empêchent de tout effacer.
+retention=(-e SAUVEGARDE_RETENTION_JOURS=-1 -e SAUVEGARDE_SANS_PLANCHER=1)
+nb_archives() { rc lsjson "m:$BA/coolify" --files-only | jq '[.[] | select(.Name | startswith("facturx-coolify-"))] | length'; }
+# Le plancher de 7 jours : refusé sans l'option d'essai, avant toute lecture.
+if dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" -e SAUVEGARDE_RETENTION_JOURS=3 \
+  -- sauvegarde-coolify.sh >/dev/null 2>&1; then
+  echec 'une rétention de 3 jours a été acceptée.'
+fi
+# Une nuit en échec (base injoignable, puis dépôt refusé) n'efface rien.
+if dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" "${retention[@]}" \
   -e "SAUVEGARDE_DB_URL=postgres://facturx_proprietaire:mauvais@postgres:5432/$BASE" \
   -- sauvegarde-coolify.sh >/dev/null 2>&1; then
   echec 'la sauvegarde avec un mauvais mot de passe a réussi.'
 fi
-[[ $(rc lsjson "m:$BA/coolify" --files-only | jq length) -eq 1 ]] || echec 'une nuit en échec a touché aux archives.'
-# Un bucket de dépôt inaccessible (clé fausse) : échec avant toute suppression.
-if dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" -e SAUVEGARDE_RETENTION_JOURS=-1 \
+if dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" "${retention[@]}" \
   -e SAUVEGARDE_S3_SECRET=faux -- sauvegarde-coolify.sh >/dev/null 2>&1; then
   echec 'le dépôt avec une mauvaise clé a réussi.'
 fi
-[[ $(rc lsjson "m:$BA/coolify" --files-only | jq length) -eq 1 ]] || echec 'un dépôt en échec a touché aux archives.'
-ok 'nuit en échec : aucune archive effacée'
-# Une nuit réussie : la nouvelle est déposée, l'ancienne effacée, la nouvelle jamais.
-sortie=$(dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" -e SAUVEGARDE_RETENTION_JOURS=-1 \
-  -- sauvegarde-coolify.sh 2>&1) || { echo "$sortie"; echec 'la seconde sauvegarde a échoué.'; }
+[[ $(nb_archives) -eq 1 ]] || echec 'une nuit en échec a touché aux archives.'
+ok 'plancher de 7 jours ; nuit en échec : aucune archive effacée'
+# Horloge en retard : une archive « du futur » est déjà là ; la nuit réussit, rien n'est effacé.
+echo x >"$tmp/x"
+rc copyto /essai/x "m:$BA/coolify/facturx-coolify-2099-01-01T000000Z.tar.age"
+sortie=$(dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" "${retention[@]}" \
+  -- sauvegarde-coolify.sh 2>&1) || { echo "$sortie"; echec 'la sauvegarde a échoué (archive du futur).'; }
+grep -q 'Rétention non appliquée' <<<"$sortie" || echec "horloge en retard non détectée : $sortie"
+[[ $(nb_archives) -eq 3 ]] || echec "horloge en retard : 3 archives attendues, $(nb_archives)."
+rc deletefile "m:$BA/coolify/facturx-coolify-2099-01-01T000000Z.tar.age"
+ok 'horloge en retard : rétention suspendue, rien effacé'
+# Seize archives anciennes, un nom étranger et une archive sous un autre préfixe : sur 19 archives, 14
+# survivent (les plus récentes), les deux leurres aussi.
+mkdir -p "$tmp/fausses"
+for i in $(seq -w 1 16); do echo x >"$tmp/fausses/facturx-coolify-2020-01-${i}T000000Z.tar.age"; done
+rc copy /essai/fausses "m:$BA/coolify"
+echo x >"$tmp/notes.txt"
+rc copyto /essai/notes.txt "m:$BA/coolify/notes.txt"
+rc copyto /essai/x "m:$BA/autre/facturx-coolify-2020-01-01T000000Z.tar.age"
+sortie=$(dans_image "${env_sauvegarde[@]}" -e "AGE_RECIPIENT=$PUBLIQUE" "${retention[@]}" \
+  -- sauvegarde-coolify.sh 2>&1) || { echo "$sortie"; echec 'la sauvegarde a échoué (rétention).'; }
+[[ $(nb_archives) -eq 14 ]] || echec "rétention : 14 archives attendues, $(nb_archives)."
+rc lsjson "m:$BA/coolify" --files-only | jq -e 'any(.[]; .Name == "notes.txt")' >/dev/null ||
+  echec 'le leurre notes.txt a été effacé.'
+rc lsjson "m:$BA/autre" --files-only | jq -e 'length == 1' >/dev/null || echec "le leurre d'un autre préfixe a été effacé."
 liste=$(rc lsjson "m:$BA/coolify" --files-only)
-[[ $(jq length <<<"$liste") -eq 1 ]] || echec "après rétention : une archive attendue, $(jq length <<<"$liste")."
-archive=$(jq -r '.[0].Name' <<<"$liste")
-[[ "$archive" != "$ancienne" ]] || echec "l'ancienne archive n'a pas été effacée."
-ok "rétention : l'ancienne effacée, la nouvelle ($archive) gardée"
+! jq -e 'any(.[]; .Name == "facturx-coolify-2020-01-01T000000Z.tar.age")' <<<"$liste" >/dev/null ||
+  echec 'la plus ancienne archive survit.'
+archive=$(jq -r '[.[] | .Name | select(startswith("facturx-coolify-") and (startswith("facturx-coolify-2020") | not))] | sort | last' <<<"$liste")
+[[ -n "$archive" && "$archive" != null ]] || echec 'la dernière archive réelle est absente.'
+ok "rétention : 14 archives sur 19, leurres intacts ; la plus récente ($archive) gardée"
 rc copyto "m:$BA/coolify/$archive" /essai/archive.tar.age
+
 
 # --- 4. On vide tout. Deux refus d'une cible non vide, rien d'écrit.
 rc delete "m:$BF"
@@ -305,5 +332,41 @@ sortie=$(dans_image -e "RESTAURATION_DB_URL=$URL_PROPRIETAIRE" -- restaurer-cool
 [[ "$(empreintes_base)" == "$avant_base" ]] || echec '--base-seule : tables différentes.'
 [[ $(rc lsjson "m:$BF" --files-only | jq length) -eq 1 ]] || echec '--base-seule a touché au bucket.'
 ok '--base-seule : base restaurée, buckets intacts'
+
+# --- Un contenu d'archive inconnu échoue AVANT toute écriture : base restée vide, buckets vides.
+dans_image -- sh -c 'cd /tmp && rm -rf u && mkdir u && age -d -i /essai/cle.txt /essai/archive.tar.age | tar -xf - -C u &&
+  mkdir -p u/stockage/fichiers/zzz && head -c 100 /dev/urandom >u/stockage/fichiers/zzz/ancien.bin &&
+  tar -C u -cf - manifeste.json base.dump stockage | age -r "$(age-keygen -y /essai/cle.txt)" -o /essai/inconnu.tar.age'
+creer_base_vide
+rc delete "m:$BF"
+rc delete "m:$BI"
+if sortie=$(dans_image "${env_restauration[@]}" -- restaurer-coolify.sh /essai/inconnu.tar.age --cle /essai/cle.txt 2>&1); then
+  echec 'une archive au fichier inconnu a été restaurée.'
+fi
+grep -q 'ancien.bin n.est ni PNG' <<<"$sortie" || echec "fichier inconnu non nommé : $sortie"
+grep -q "rien n'a été écrit" <<<"$sortie" || echec "échec non marqué « rien d'écrit » : $sortie"
+[[ $(outil_sql "$BASE" -c "select count(*) from pg_tables where schemaname = 'public'") == 0 ]] ||
+  echec 'un fichier inconnu a laissé la base restaurée.'
+[[ $(rc size --json "m:$BF" | jq .count) -eq 0 && $(rc size --json "m:$BI" | jq .count) -eq 0 ]] ||
+  echec 'un fichier inconnu a laissé des objets.'
+ok 'fichier inconnu dans l archive : échec nommé avant toute écriture'
+
+# --- Reprise : la base est restaurée, les buckets vides ; --buckets-seuls ne demande ni ne touche la base.
+dans_image -e "RESTAURATION_DB_URL=$URL_PROPRIETAIRE" -- restaurer-coolify.sh /essai/archive.tar.age \
+  --cle /essai/cle.txt --base-seule >/dev/null
+sortie=$(dans_image -e RESTAURATION_S3_ENDPOINT=http://minio:9000 -e RESTAURATION_S3_REGION=fr-par \
+  -e "RESTAURATION_S3_CLE=$S3_CLE" -e "RESTAURATION_S3_SECRET=$S3_SECRET" \
+  -e "RESTAURATION_BUCKET_FACTURES=$BF" -e "RESTAURATION_BUCKET_FICHIERS=$BI" \
+  -- restaurer-coolify.sh /essai/archive.tar.age --cle /essai/cle.txt --buckets-seuls 2>&1) ||
+  { echo "$sortie"; echec '--buckets-seuls a échoué.'; }
+[[ "$(empreintes_fichiers)" == "$avant_fichiers" ]] || echec '--buckets-seuls : fichiers différents.'
+[[ "$(empreintes_base)" == "$avant_base" ]] || echec '--buckets-seuls a touché à la base.'
+if dans_image -e RESTAURATION_S3_ENDPOINT=http://minio:9000 -e RESTAURATION_S3_REGION=fr-par \
+  -e "RESTAURATION_S3_CLE=$S3_CLE" -e "RESTAURATION_S3_SECRET=$S3_SECRET" \
+  -e "RESTAURATION_BUCKET_FACTURES=$BF" -e "RESTAURATION_BUCKET_FICHIERS=$BI" \
+  -- restaurer-coolify.sh /essai/archive.tar.age --cle /essai/cle.txt --buckets-seuls >/dev/null 2>&1; then
+  echec '--buckets-seuls a écrasé des buckets pleins.'
+fi
+ok '--buckets-seuls : fichiers restaurés conformes, base intacte, buckets pleins refusés'
 
 echo 'essai : tout est conforme.'
