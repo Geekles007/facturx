@@ -31,7 +31,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function lireEntreprise(args: string[]): string | undefined {
   if (args.length === 0) return undefined;
   const [drapeau, id] = args;
-  if (args.length === 2 && drapeau === '--entreprise' && id !== undefined && UUID.test(id)) return id;
+  if (args.length === 2 && drapeau === '--entreprise' && id !== undefined && UUID.test(id))
+    return id;
   console.error('usage : purger-cli.js [--entreprise <identifiant de l’entreprise>]');
   process.exit(2);
 }

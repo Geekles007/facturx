@@ -835,20 +835,20 @@ async function sessionEtVerification(
   expiree: boolean,
 ): Promise<{ session: string; verification: string }> {
   const expire = expiree ? '-1 minute' : '1 day';
-  const [s] = await systeme(
+  const s = await systeme(
     sql(),
     (q) => q<{ id: string }[]>`
       insert into sessions (utilisateur_id, jeton, expire_le)
       values (${userId}, ${crypto.randomUUID()}, now() + ${expire}::interval) returning id`,
   );
-  const [v] = await systeme(
+  const v = await systeme(
     sql(),
     (q) => q<{ id: string }[]>`
       insert into verifications (identifiant, valeur, expire_le)
       values (${`reset-password:${crypto.randomUUID()}`}, ${userId}, now() + ${expire}::interval)
       returning id`,
   );
-  return { session: premier([s]).id, verification: premier([v]).id };
+  return { session: premier(s).id, verification: premier(v).id };
 }
 
 async function restantes(ids: { session: string; verification: string }[]) {
