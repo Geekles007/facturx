@@ -82,7 +82,8 @@ export function s3Stockage(config: Config): Stockage {
           r.Body as { transformToByteArray(): Promise<Uint8Array> }
         ).transformToByteArray();
       } catch (e) {
-        if ((e as { name?: string }).name === 'NoSuchKey' || etat(e) === 404) return undefined;
+        // Seule une clé absente donne `undefined` : un bucket inconnu (404 aussi) est une erreur.
+        if ((e as { name?: string }).name === 'NoSuchKey') return undefined;
         throw e;
       }
     },

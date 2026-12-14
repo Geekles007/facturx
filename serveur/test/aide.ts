@@ -21,6 +21,8 @@ const MOT_DE_PASSE_LOCAL = 'facturx';
 const racine = new URL('../', import.meta.url);
 const rolesSql = readFileSync(fileURLToPath(new URL('sql/roles.sql', racine)), 'utf8');
 
+const urls = new WeakMap<Sql, string>();
+
 const bases: { nom: string; sql: Sql }[] = [];
 
 /**
@@ -94,9 +96,16 @@ export async function baseDeTest(): Promise<Sql> {
   } finally {
     await proprietaire.end({ timeout: 5 });
   }
-  const sql = connecter(`postgres://facturx_serveur:${MOT_DE_PASSE_LOCAL}@localhost:54329/${nom}`);
+  const url = `postgres://facturx_serveur:${MOT_DE_PASSE_LOCAL}@localhost:54329/${nom}`;
+  const sql = connecter(url);
+  urls.set(sql, url);
   bases.push({ nom, sql });
   return sql;
+}
+
+/** Un pool d'une seule connexion sur la même base : deux requêtes de suite passent par la même. */
+export function poolUnique(sql: Sql): Sql {
+  return postgres(urls.get(sql) as string, { max: 1, onnotice: () => {} });
 }
 
 /** Ferme les connexions et détruit les bases créées par `baseDeTest` ; à appeler dans `afterAll`. */

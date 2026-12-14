@@ -1,7 +1,7 @@
 import type { Sql } from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { enTantQue, systeme } from '../src/db.ts';
-import { baseDeTest, creerUtilisateur, detruireBases } from './aide.ts';
+import { baseDeTest, creerUtilisateur, detruireBases, poolUnique } from './aide.ts';
 
 let sql: Sql;
 let ana: string;
@@ -48,10 +48,20 @@ describe('rôles', () => {
   });
 
   it('le rôle et le réglage ne survivent pas à la transaction', async () => {
-    await enTantQue(sql, ana, (q) => q`select 1`);
-    const [r] =
-      await sql`select current_user as role, current_setting('facturx.utilisateur', true) as u`;
-    expect(r?.role).toBe('facturx_serveur');
-    expect(r?.u ?? '').toBe('');
+    // Un pool d'une seule connexion : la requête suivante passe forcément par la même.
+    const seul = poolUnique(sql);
+    const etat = async () => {
+      const [r] =
+        await seul`select current_user as role, current_setting('facturx.utilisateur', true) as u`;
+      return { role: r?.role, u: r?.u ?? '' };
+    };
+    try {
+      await enTantQue(seul, ana, (q) => q`select 1`);
+      expect(await etat()).toEqual({ role: 'facturx_serveur', u: '' });
+      await systeme(seul, (q) => q`select 1`);
+      expect(await etat()).toEqual({ role: 'facturx_serveur', u: '' });
+    } finally {
+      await seul.end({ timeout: 5 });
+    }
   });
 });

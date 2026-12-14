@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { nettoyerStockages, stockageDeTest } from './aide.ts';
+import { s3Stockage } from '../src/stockage.ts';
+import { configDeTest, nettoyerStockages, stockageDeTest } from './aide.ts';
 
 afterAll(nettoyerStockages, 60_000);
 
@@ -12,6 +13,11 @@ describe('stockage S3', () => {
     await s.deposer('factures', 'e/f.pdf', octets('pdf'), 'application/pdf', { remplacer: false });
     expect(texte(await s.lire('factures', 'e/f.pdf'))).toBe('pdf');
     expect(await s.lire('factures', 'e/absent.pdf')).toBeUndefined();
+  });
+
+  it('lire dans un bucket inexistant lève au lieu de rendre undefined', async () => {
+    const s = s3Stockage({ ...configDeTest, s3BucketFactures: 'facturx-bucket-inexistant' });
+    await expect(s.lire('factures', 'e/f.pdf')).rejects.toMatchObject({ name: 'NoSuchBucket' });
   });
 
   it('dépôt sans remplacement lève EXISTE, avec remplacement écrase', async () => {
