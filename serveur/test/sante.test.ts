@@ -1,0 +1,74 @@
+import type { Sql } from 'postgres';
+import { describe, expect, it, vi } from 'vitest';
+import { creerApp } from '../src/app.js';
+import { lireConfig } from '../src/config.js';
+
+const ENV = {
+  DATABASE_URL: 'postgres://x',
+  FACTURX_ORIGINE: 'http://localhost:3000',
+  FACTURX_SECRET_AUTH: 'a'.repeat(32),
+  S3_ENDPOINT: 'http://localhost:9000',
+  S3_REGION: 'fr-par',
+  S3_CLE: 'c',
+  S3_SECRET: 's',
+  S3_BUCKET_FACTURES: 'facturx-factures',
+  S3_BUCKET_FICHIERS: 'facturx-fichiers',
+  BREVO_API_KEY: 'k',
+  COMPTE_EXPEDITEUR: 'compte@ibird.dev',
+  RELANCES_EXPEDITEUR: 'relances@ibird.dev',
+};
+
+const config = lireConfig(ENV);
+
+describe('GET /serveur/sante', () => {
+  it('200 { base: ok } quand la base répond', async () => {
+    const sql = vi.fn().mockResolvedValue([{ '?column?': 1 }]) as unknown as Sql;
+    const rep = await creerApp({ config, sql }).request('/serveur/sante');
+    expect(rep.status).toBe(200);
+    expect(await rep.json()).toEqual({ base: 'ok' });
+  });
+
+  it('503 { base: indisponible } quand la base lève', async () => {
+    const sql = vi.fn().mockRejectedValue(new Error('connexion refusée')) as unknown as Sql;
+    const erreurs = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const rep = await creerApp({ config, sql }).request('/serveur/sante');
+    expect(rep.status).toBe(503);
+    expect(await rep.json()).toEqual({ base: 'indisponible' });
+    erreurs.mockRestore();
+  });
+});
+
+describe('erreurs imprévues', () => {
+  it('500 INTERNE avec un identifiant de requête, journalisé sur une ligne JSON sans le corps', async () => {
+    const sql = vi.fn() as unknown as Sql;
+    const app = creerApp({ config, sql });
+    app.get('/serveur/boum', () => {
+      throw new Error('secret-dans-le-message');
+    });
+    const erreurs = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const rep = await app.request('/serveur/boum');
+    expect(rep.status).toBe(500);
+    const corps = (await rep.json()) as {
+      code: string;
+      message: string;
+      details: { requete: string };
+    };
+    expect(corps.code).toBe('INTERNE');
+    expect(corps.message).not.toContain('secret');
+    expect(erreurs).toHaveBeenCalledOnce();
+    const ligne = JSON.parse(erreurs.mock.calls[0]?.[0] as string);
+    expect(ligne.requete).toBe(corps.details.requete);
+    erreurs.mockRestore();
+  });
+});
+
+describe('lireConfig', () => {
+  it('nomme la première variable manquante', () => {
+    const { S3_CLE: _, BREVO_API_KEY: __, ...reste } = ENV;
+    expect(() => lireConfig(reste)).toThrow('S3_CLE');
+  });
+
+  it('refuse un secret de moins de 32 octets', () => {
+    expect(() => lireConfig({ ...ENV, FACTURX_SECRET_AUTH: 'court' })).toThrow('32 octets');
+  });
+});

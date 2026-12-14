@@ -26,7 +26,11 @@
     "compte:preparer": "node scripts/compte-preparer.mjs",
     "compte:polices": "node scripts/compte-polices.mjs",
     "compte:start": "supabase start",
-    "compte:test": "node scripts/compte-test.mjs"
+    "compte:test": "node scripts/compte-test.mjs",
+    "serveur:dev": "pnpm --filter facturx-serveur dev",
+    "serveur:test": "pnpm --filter facturx-serveur test",
+    "serveur:migrer": "pnpm --filter facturx-serveur migrer",
+    "serveur:build": "pnpm --filter facturx-serveur build"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.13",
