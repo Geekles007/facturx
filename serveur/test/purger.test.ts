@@ -242,6 +242,17 @@ async function entrepriseGarnie(): Promise<Garnie> {
              (${avoirId}, ${e}, ${`A-${avoirId.slice(0, 8)}`}, '381', ${decaler(jour, -30)}::date,
               null, 'Client Démo SARL', 'EUR', 4000, 5000, 5000,
               '{}', '{}', '{}', ${`${e}/${avoirId}.pdf`}, '0', ${factureId}, 'emise', ${compte.userId})`;
+    const [cle] = await q<{ id: string }[]>`
+      insert into cles_api (entreprise_id, nom, mode, prefixe, empreinte, cree_par)
+      values (${e}, 'Compta', 'live', 'fx_live_abcd', ${Buffer.from(factureId)}, ${compte.userId})
+      returning id`;
+    if (!cle) throw new Error('clé de test non créée');
+    await q`
+      insert into compteurs_validations (entreprise_id, periode_debut, nombre)
+      values (${e}, ${`${jour.slice(0, 7)}-01`}::date, 3)`;
+    await q`
+      insert into limites_api (cle_id, fenetre, debut, nombre)
+      values (${cle.id}, 'minute', now(), 1)`;
     await q`
       insert into paiements (entreprise_id, facture_id, date, montant, moyen, cree_par)
       values (${e}, ${factureId}, ${jour}::date, 1000, 'virement', ${compte.userId})`;

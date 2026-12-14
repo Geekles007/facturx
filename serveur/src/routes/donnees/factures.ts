@@ -27,7 +27,10 @@ import {
   uuid,
 } from './commun.js';
 
-/** Les colonnes de `factures` que `?colonnes` peut demander. */
+/**
+ * Les colonnes de `factures` que `?colonnes` peut demander, et que la route rend par défaut : celles de
+ * l'API (clé, idempotence, empreinte de requête, 0004) n'appartiennent pas au Studio.
+ */
 export const COLONNES_FACTURES = [
   'id',
   'entreprise_id',
@@ -64,7 +67,7 @@ export function factures(deps: Dependances): Hono<EnvServeur> {
     '/factures',
     gerer(async (c) => {
       const depuis = lireCurseur(c, 2);
-      const colonnes = lireColonnes(c, COLONNES_FACTURES);
+      const colonnes = lireColonnes(c, COLONNES_FACTURES) ?? COLONNES_FACTURES;
       const brouillon = c.req.query('brouillon_id');
       if (brouillon !== undefined && !UUID.test(brouillon)) {
         throw corpsInvalide('Identifiant illisible.', { champ: 'brouillon_id' });
@@ -89,7 +92,7 @@ export function factures(deps: Dependances): Hono<EnvServeur> {
     '/factures/:id',
     gerer(async (c) => {
       const id = uuid(c);
-      const colonnes = lireColonnes(c, COLONNES_FACTURES);
+      const colonnes = lireColonnes(c, COLONNES_FACTURES) ?? COLONNES_FACTURES;
       const [ligne] = await sousRls(deps, c, async (q) => {
         const E = await entrepriseDe(q);
         return q<{ r: unknown }[]>`
