@@ -10,16 +10,19 @@
   },
   "scripts": {
     "dev": "tsup --watch --onSuccess \"node --env-file-if-exists=.env dist/index.js\"",
-    "build": "tsup",
-    "test": "vitest run",
-    "migrer": "node --env-file-if-exists=.env --experimental-strip-types src/migrer-cli.ts"
+    "build": "node scripts/polices.mjs && tsup",
+    "test": "node scripts/polices.mjs && vitest run",
+    "migrer": "node --env-file-if-exists=.env --experimental-strip-types src/migrer-cli.ts",
+    "polices": "node scripts/polices.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",
     "@aws-sdk/s3-request-presigner": "^3.1189.0",
     "@hono/node-server": "^1.19.0",
+    "@pdf-lib/fontkit": "^1.1.1",
     "bcryptjs": "^3.0.3",
     "better-auth": "1.7.30",
+    "facturx-sdk": "workspace:*",
     "hono": "^4.9.0",
     "pg": "^8.23.1",
     "postgres": "3.4.9"
@@ -27,6 +30,7 @@
   "devDependencies": {
     "@types/node": "^22.20.2",
     "@types/pg": "^8.23.1",
+    "pdf-lib": "^1.17.1",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^5.0.0"

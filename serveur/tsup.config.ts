@@ -10,4 +10,7 @@ export default defineConfig({
   sourcemap: false,
   clean: true,
   dts: false,
+  // Le SDK du dépôt est embarqué (sa version est consignée sur les factures) ; ses dépendances npm
+  // et celles du serveur restent externes.
+  noExternal: ['facturx-sdk'],
 });

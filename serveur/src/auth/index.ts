@@ -334,24 +334,39 @@ export interface Utilisateur {
 }
 
 /**
- * L'utilisateur de la session de la requête, ou `undefined` (pas de cookie, session expirée ou
- * révoquée). Les cookies que Better Auth renvoie (session prolongée, cookie effacé) sont recopiés
- * sur la réponse ; sans session, le cookie témoin est effacé aussi.
+ * L'utilisateur de la session que portent `headers` (le cookie), ou `undefined` (pas de cookie,
+ * session expirée ou révoquée), et les `Set-Cookie` que Better Auth renvoie (session prolongée,
+ * cookie effacé). Partagé par `session` (routes Hono) et `contexte` (fonctions `Request`).
+ */
+export async function lireSession(
+  auth: Auth,
+  headers: Headers,
+): Promise<{ utilisateur: Utilisateur | undefined; cookies: string[] }> {
+  const { headers: rendus, response } = await auth.api.getSession({
+    headers,
+    returnHeaders: true,
+  });
+  const cookies = rendus.getSetCookie();
+  if (!response) return { utilisateur: undefined, cookies };
+  return {
+    utilisateur: {
+      userId: response.user.id,
+      email: response.user.email,
+      confirme: response.user.emailVerified,
+    },
+    cookies,
+  };
+}
+
+/**
+ * L'utilisateur de la session de la requête, ou `undefined`. Les cookies que Better Auth renvoie
+ * sont recopiés sur la réponse ; sans session, le cookie témoin est effacé aussi.
  */
 export async function session(c: Context<EnvServeur>): Promise<Utilisateur | undefined> {
-  const { headers, response } = await c
-    .get('auth')
-    .api.getSession({ headers: c.req.raw.headers, returnHeaders: true });
-  for (const v of headers.getSetCookie()) c.header('set-cookie', v, { append: true });
-  if (!response) {
-    if (getCookie(c, TEMOIN)) deleteCookie(c, TEMOIN, ATTRIBUTS_TEMOIN);
-    return undefined;
-  }
-  return {
-    userId: response.user.id,
-    email: response.user.email,
-    confirme: response.user.emailVerified,
-  };
+  const { utilisateur, cookies } = await lireSession(c.get('auth'), c.req.raw.headers);
+  for (const v of cookies) c.header('set-cookie', v, { append: true });
+  if (!utilisateur && getCookie(c, TEMOIN)) deleteCookie(c, TEMOIN, ATTRIBUTS_TEMOIN);
+  return utilisateur;
 }
 
 /** Les routes de données : sans session, 401 `SESSION` ; sinon `c.get('utilisateur')`. */

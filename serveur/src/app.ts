@@ -30,7 +30,16 @@ export type CodeErreur =
   | 'METHODE'
   | 'LIMITE'
   | 'REQUETE'
-  | 'INTERNE';
+  | 'INTERNE'
+  // Les codes des fonctions (`commun/erreurs.ts`), repris de la spec des comptes (§ 13).
+  | 'NON_CONFIRME'
+  | 'SUPPRESSION'
+  | 'BROUILLON_MODIFIE'
+  | 'DATE'
+  | 'DOUBLON'
+  | 'PDF_DEJA_DEPOSE'
+  | 'ANOMALIES'
+  | 'ENVOI';
 
 /** Le code d'une `HTTPException` de Hono (un corps trop gros, par exemple), selon son statut. */
 function codeDuStatut(statut: number): CodeErreur {
@@ -64,6 +73,24 @@ export function resumer(e: unknown): Record<string, unknown> {
   return { nom: e.name, code: (e as { code?: unknown }).code, message: e.message, pile: e.stack };
 }
 
+/**
+ * La réponse à une exception imprévue : un 500 `INTERNE` au message générique, avec un identifiant
+ * de requête, dont le détail ne va qu'aux journaux, en une ligne JSON. Seul endroit qui l'écrit :
+ * `onError` et `traiter` (`commun/erreurs.ts`) s'en servent.
+ */
+export function erreurInterne(e: unknown): Response {
+  const requete = crypto.randomUUID();
+  console.error(JSON.stringify({ requete, erreur: resumer(e) }));
+  return Response.json(
+    {
+      code: 'INTERNE' satisfies CodeErreur,
+      message: 'Erreur interne du serveur. Réessayez ; si elle persiste, citez cet identifiant.',
+      details: { requete },
+    },
+    { status: 500 },
+  );
+}
+
 export function creerApp(deps: Dependances): Hono<EnvServeur> {
   const app = new Hono<EnvServeur>();
 
@@ -93,8 +120,7 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
     ),
   );
 
-  // Une exception imprévue devient un 500 `INTERNE` au message générique, avec un identifiant de
-  // requête ; son détail ne va qu'aux journaux, en une ligne JSON.
+  // Une exception imprévue devient un 500 `INTERNE` (voir `erreurInterne`).
   app.onError((e, c) => {
     // Une erreur que Hono a levée exprès (corps trop gros, JSON illisible) garde son statut.
     if (e instanceof HTTPException && e.status < 500) {
@@ -103,16 +129,7 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
         e.status as ContentfulStatusCode,
       );
     }
-    const requete = crypto.randomUUID();
-    console.error(JSON.stringify({ requete, erreur: resumer(e) }));
-    return c.json(
-      {
-        code: 'INTERNE' satisfies CodeErreur,
-        message: 'Erreur interne du serveur. Réessayez ; si elle persiste, citez cet identifiant.',
-        details: { requete },
-      },
-      500,
-    );
+    return erreurInterne(e);
   });
 
   return app;

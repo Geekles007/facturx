@@ -7,7 +7,20 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import {
+  assertValidInvoice,
+  cents,
+  computeTotals,
+  type Invoice,
+  type InvoiceDraft,
+  percent,
+  quantity,
+  unitPrice,
+} from 'facturx-sdk';
+import type { Hono } from 'hono';
 import postgres, { type Sql } from 'postgres';
+import type { EnvServeur } from '../src/app.ts';
+import { aujourdhuiParis } from '../src/commun/dates.ts';
 import { lireConfig } from '../src/config.ts';
 import { connecter, systeme } from '../src/db.ts';
 import { migrer } from '../src/migrer.ts';
@@ -241,4 +254,158 @@ export async function nombreDeCourriels(adresse: string): Promise<number> {
     messages: unknown[];
   };
   return liste.messages.length;
+}
+
+/** Une adresse IP par appel : les limites de débit (par adresse) ne se croisent pas d'un test à l'autre. */
+let compteurIp = 0;
+export function nouvelleIp(): string {
+  compteurIp++;
+  return `10.1.${Math.floor(compteurIp / 250) % 250}.${(compteurIp % 250) + 1}`;
+}
+
+/**
+ * Ouvre une vraie session Better Auth, comme le Studio : inscription, lien de confirmation lu dans
+ * Mailpit, confirmation, connexion. Rend l'adresse (neuve par défaut), l'identifiant du compte et
+ * l'en-tête `Cookie` à joindre aux requêtes (`new Request(url, { headers: { cookie } })`). `app` est
+ * l'application de `creerApp`, dont `auth` pointe sur la base du test (courriels par
+ * `mailpitEnvoyeur`).
+ */
+export async function ouvrirSession(
+  app: Hono<EnvServeur>,
+  email = `session-${randomUUID().slice(0, 8)}@exemple.fr`,
+  motDePasse = 'motdepasse-1',
+): Promise<{ email: string; userId: string; cookie: string }> {
+  const ip = nouvelleIp();
+  const appeler = (chemin: string, methode: string, corps?: unknown) =>
+    app.request(chemin, {
+      method: methode,
+      headers: {
+        origin: configDeTest.facturxOrigine,
+        'x-real-ip': ip,
+        ...(corps === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(corps === undefined ? {} : { body: JSON.stringify(corps) }),
+    });
+
+  const inscription = await appeler('/serveur/auth/sign-up/email', 'POST', {
+    email,
+    password: motDePasse,
+    name: '',
+    cgu_version: '2026-11',
+  });
+  if (inscription.status !== 200) throw new Error(`inscription : ${inscription.status}`);
+  const [courriel] = await courriels(email);
+  const jeton = /[?&]jeton=([^&\s"<>]+)/.exec(courriel?.texte ?? '')?.[1];
+  if (!jeton) throw new Error(`aucun lien de confirmation pour ${email}`);
+  const confirmation = await appeler(`/serveur/auth/verify-email?token=${jeton}`, 'GET');
+  if (confirmation.status !== 200) throw new Error(`confirmation : ${confirmation.status}`);
+  const connexion = await appeler('/serveur/auth/sign-in/email', 'POST', {
+    email,
+    password: motDePasse,
+  });
+  if (connexion.status !== 200) throw new Error(`connexion : ${connexion.status}`);
+  const cookie = connexion.headers
+    .getSetCookie()
+    .map((ligne) => ligne.split(';')[0] as string)
+    .filter((paire) => !paire.endsWith('='))
+    .join('; ');
+  const { user } = (await connexion.json()) as { user: { id: string } };
+  return { email, userId: user.id, cookie };
+}
+
+/** Le numéro que le Studio propose : le serveur le remplace par celui qu'il attribue. */
+export const NUMERO_PROPOSE = 'F-0000-0000';
+
+/** `iso` décalée de `jours` jours (dates d'affaires, sans heure). */
+export function decaler(iso: string, jours: number): string {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + jours);
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * La facture d'exemple du site (scripts/example-invoice.mjs), ses lignes répétées jusqu'à `lignes`,
+ * totaux par `computeTotals`. Elle est datée de `issueDate` (aujourd'hui à Paris par défaut), livrée
+ * le même jour et payable à 30 jours ; elle porte le numéro proposé `NUMERO_PROPOSE`, rappelé en
+ * référence de paiement.
+ */
+export function factureDeTest(lignes = 1, issueDate = aujourdhuiParis(new Date())): Invoice {
+  const modeles = [
+    {
+      name: "Conception d'identité visuelle",
+      description: 'Logotype, palette, règles typographiques',
+      quantity: quantity(40000),
+      unitCode: 'DAY',
+      unitPrice: unitPrice(7200000),
+      netAmount: cents(288000),
+      tax: { category: 'S' as const, rate: percent('20') },
+    },
+    {
+      name: 'Déclinaison des supports imprimés',
+      quantity: quantity(20000),
+      unitCode: 'DAY',
+      unitPrice: unitPrice(7200000),
+      netAmount: cents(144000),
+      tax: { category: 'S' as const, rate: percent('20') },
+    },
+  ];
+  const brouillon = {
+    id: NUMERO_PROPOSE,
+    remittanceInformation: NUMERO_PROPOSE,
+    issueDate,
+    typeCode: '380',
+    currency: 'EUR',
+    operationCategory: 'services',
+    buyerReference: 'BC-2026-118',
+    seller: {
+      name: 'Atelier Exemple SAS',
+      siren: '443061841',
+      siret: '44306184110004',
+      vatId: 'FR64443061841',
+      legalInfo: 'SAS au capital de 10 000 € — RCS Paris 443 061 841',
+      address: {
+        line1: '12 rue de la Facture',
+        postCode: '75011',
+        city: 'Paris',
+        countryCode: 'FR',
+      },
+      contact: { email: 'facturation@exemple.fr' },
+      electronicAddress: { value: '443061841', scheme: '0225' },
+    },
+    buyer: {
+      name: 'Client Démo SARL',
+      siren: '732829320',
+      vatId: 'FR44732829320',
+      address: { line1: '5 avenue du Client', postCode: '69002', city: 'Lyon', countryCode: 'FR' },
+      electronicAddress: { value: '732829320', scheme: '0225' },
+    },
+    delivery: { date: issueDate },
+    references: { purchaseOrder: 'BC-2026-118' },
+    lines: Array.from({ length: lignes }, (_, i) => ({ ...modeles[i % 2], id: String(i + 1) })),
+    paymentTerms: {
+      dueDate: decaler(issueDate, 30),
+      latePenaltyRate: percent('10'),
+      recoveryIndemnity: cents(4000),
+      earlyPaymentDiscount: 'none',
+    },
+    paymentMeans: [
+      { typeCode: '58', creditTransfer: { iban: 'FR7630006000011234567890189', bic: 'BNPAFRPP' } },
+    ],
+  } as InvoiceDraft;
+  return assertValidInvoice({ ...brouillon, ...computeTotals(brouillon) });
+}
+
+/** L'apparence par défaut du Studio (`defaultAppearance()`), Geist sans logo. */
+export function apparenceDeTest(): Record<string, unknown> {
+  return {
+    template: 'classic',
+    accent: '#111111',
+    style: {},
+    font: 'geist',
+    language: 'fr',
+    labels: {},
+    footer: '',
+    display: { facturxNotice: true },
+    pageSize: 'A4',
+  };
 }

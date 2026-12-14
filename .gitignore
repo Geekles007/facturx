@@ -36,3 +36,6 @@ media/
 
 # Serveur : variables locales (serveur/.env.example est la copie versionnée)
 serveur/.env
+
+# Serveur : polices du Studio et profil sRGB, copiés par serveur/scripts/polices.mjs
+serveur/polices/
