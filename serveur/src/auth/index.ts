@@ -302,7 +302,8 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
             });
           }
         }
-        // La langue du compte : `fr` ou `en`, ou absente à l'inscription (le compte n'en a pas).
+        // La langue du compte : `fr` ou `en`. À l'inscription, la clé peut manquer (le compte n'en a
+        // pas) ; présente, elle doit valoir `fr` ou `en` : `langue: null` est refusé (400 LANGUE).
         if (ECRIVENT_LA_LANGUE.has(ctx.path) && ctx.body && 'langue' in ctx.body) {
           const langue = (ctx.body as { langue?: unknown }).langue;
           if (langue !== 'fr' && langue !== 'en') {

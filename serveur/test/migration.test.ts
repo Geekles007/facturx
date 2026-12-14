@@ -468,6 +468,8 @@ describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
     expect(rapport.utilisateurs).toBe(3);
     expect(rapport.nonConfirmes).toBe(1);
     expect(rapport.sansMotDePasse).toEqual([jeu.c.id]);
+    // La langue `42` de c n'en est pas une : reprise sans, et signalée (l'identifiant seul).
+    expect(rapport.languesIgnorees).toEqual([jeu.c.id]);
     expect(rapport.sansEntreprise).toBe(1);
     expect(rapport.sansCible.bucket_polices).toBe(1);
     expect(rapport.lignes).toEqual({
@@ -1037,6 +1039,8 @@ describe.skipIf(!ACTIF)('migration depuis Supabase', () => {
         transfert: 'fait',
         utilisateurs: 1,
         sansMotDePasse: [x.id],
+        languesIgnorees: [],
+        nombreLanguesIgnorees: 0,
       });
       const c = cli('controler');
       expect(c).toMatchObject({ code: 0, sortie: { controle: 'aucun écart', nombreEcarts: 0 } });

@@ -88,7 +88,14 @@ try {
   };
 
   if (commande === 'transferer') {
-    console.log(JSON.stringify({ transfert: 'fait', ...(await transferer(deps)) }));
+    const rapport = await transferer(deps);
+    console.log(
+      JSON.stringify({
+        transfert: 'fait',
+        nombreLanguesIgnorees: rapport.languesIgnorees.length,
+        ...rapport,
+      }),
+    );
   } else {
     const { ecarts, ...bilan } = await controler(deps);
     console.log(

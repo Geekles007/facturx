@@ -48,6 +48,12 @@ export interface Rapport {
   nonConfirmes: number;
   /** Les comptes repris sans empreinte : « mot de passe oublié » leur en donnera une. */
   sansMotDePasse: string[];
+  /**
+   * Les comptes dont la langue de Supabase (`raw_user_meta_data ->> 'langue'`) n'était ni `fr` ni
+   * `en` (`de`, un nombre, un objet, `null`) : repris sans langue, leurs e-mails en français comme
+   * sous Supabase. Des identifiants seulement ; ne bloque pas le transfert.
+   */
+  languesIgnorees: string[];
   /** Les comptes sans aucune ligne `membres` (repris, mais sans entreprise). */
   sansEntreprise: number;
   /** Les lignes écrites, par table de la cible. */
@@ -598,6 +604,13 @@ export async function transferer(deps: Deps): Promise<Rapport> {
         select id::text as id from auth.users
          where coalesce(encrypted_password, '') = '' order by id`
     ).map((l) => l.id);
+    const languesIgnorees = (
+      await s<{ id: string }[]>`
+        select id::text as id from auth.users
+         where raw_user_meta_data ? 'langue'
+           and coalesce(raw_user_meta_data ->> 'langue', '') not in ('fr', 'en')
+         order by id`
+    ).map((l) => l.id);
     const sansEntreprise = await compter(
       s,
       'select 1 from auth.users u where not exists (select 1 from public.membres m where m.user_id = u.id)',
@@ -683,6 +696,7 @@ export async function transferer(deps: Deps): Promise<Rapport> {
       utilisateurs: Number(stats?.utilisateurs ?? 0),
       nonConfirmes: Number(stats?.non_confirmes ?? 0),
       sansMotDePasse,
+      languesIgnorees,
       sansEntreprise,
       lignes,
       fichiers,
