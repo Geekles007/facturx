@@ -9,7 +9,7 @@
 import { type Invoice, isValidIsoDate, MoneyError } from 'facturx-sdk';
 import { z } from 'zod';
 import type { Numbering } from '../../../site-src/shared/numerotation.ts';
-import { EXEMPT_CATEGORIES } from '../../../site-src/studio/catalog.ts';
+import { ADDRESS_SCHEMES, EXEMPT_CATEGORIES } from '../../../site-src/studio/catalog.ts';
 import type { CompanyProfile } from '../../../site-src/studio/library.ts';
 import { defaultAppearance, newInvoiceForm } from '../../../site-src/studio/library.ts';
 import {
@@ -66,6 +66,22 @@ const adresse = z
   })
   .strict();
 
+/** Les schémas d'adresse électronique (EAS) que propose le Studio. */
+const SCHEMAS_ADRESSE = ADDRESS_SCHEMES.map((o) => o.value);
+
+/** L'adresse électronique de l'acheteur (BT-49) : par défaut, son SIREN en `0225`. */
+const adresseElectronique = z
+  .object({
+    valeur: texte(200),
+    schema: z
+      .string()
+      .refine(
+        (v) => SCHEMAS_ADRESSE.includes(v),
+        `schéma attendu parmi ${SCHEMAS_ADRESSE.join(', ')}`,
+      ),
+  })
+  .strict();
+
 const client = z
   .object({
     nom: texte(200),
@@ -76,6 +92,9 @@ const client = z
     tva: texte(30).optional(),
     email: z.email().max(254).optional(),
     adresse,
+    adresse_electronique: adresseElectronique.optional(),
+    /** Un particulier (B2C) : ni SIREN ni adresse électronique ne lui sont demandés. */
+    particulier: z.boolean().optional(),
   })
   .strict();
 
@@ -240,6 +259,17 @@ export function traduire(
   if (d.client.siren) acheteur.siren = d.client.siren;
   if (d.client.tva) acheteur.vatId = d.client.tva;
   if (d.client.email) acheteur.contact.email = d.client.email;
+  // BT-49 : l'adresse donnée, sinon le SIREN en `0225` ; à défaut, aucune n'est inventée et les
+  // règles françaises du SDK (BR-FR-11, BR-FR-12) s'appliquent.
+  if (d.client.adresse_electronique) {
+    acheteur.electronicAddress = {
+      value: d.client.adresse_electronique.valeur,
+      scheme: d.client.adresse_electronique.schema,
+    };
+  } else if (d.client.siren) {
+    acheteur.electronicAddress = { value: d.client.siren, scheme: '0225' };
+  }
+  if (d.client.particulier) acheteur.consumer = true;
   acheteur.address = {
     ...acheteur.address,
     line1: d.client.adresse.ligne1,

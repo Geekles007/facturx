@@ -9,6 +9,7 @@ import { systeme } from '../db.js';
 import { type EnvApi, exigerCle } from './authentification.js';
 import { compte } from './compte.js';
 import { erreurApi, versErreurApi } from './erreurs.js';
+import { factures } from './factures.js';
 import { compterAppel } from './limites.js';
 
 /** Requêtes par minute et par clé, toutes routes. */
@@ -60,6 +61,7 @@ export function routesApi(deps: Dependances, ajouter?: (app: Hono<EnvApi>) => vo
   });
 
   app.route('/', compte(deps));
+  app.route('/', factures(deps));
   ajouter?.(app);
 
   app.all('*', () => erreurApi(404, 'INTROUVABLE', 'Cette adresse n’existe pas.'));

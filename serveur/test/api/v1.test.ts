@@ -1,5 +1,6 @@
 /** `/v1` : authentification par clé, format d'erreur, limites de débit, `GET /v1/compte`. */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { erreurApi, versErreurApi } from '../../src/api/erreurs.ts';
 import { routesApi } from '../../src/api/index.ts';
 import * as offres from '../../src/api/offres.ts';
 import { anomalies, erreur } from '../../src/commun/erreurs.ts';
@@ -178,5 +179,28 @@ describe('/v1 : erreurs levées par le cœur', () => {
     const c = await appeler('/leve-champ');
     expect(c.status).toBe(400);
     expect(await lire(c)).toEqual({ code: 'CORPS', message: 'Champ invalide.', champ: 'x' });
+  });
+});
+
+describe('versErreurApi', () => {
+  it('une erreur déjà au format de /v1 garde son champ et ses anomalies', async () => {
+    const champ = await versErreurApi(
+      erreurApi(400, 'CORPS', 'Hors contrat.', { champ: 'lignes.0.tva' }),
+    );
+    expect(champ.status).toBe(400);
+    expect(await lire(champ)).toEqual({
+      code: 'CORPS',
+      message: 'Hors contrat.',
+      champ: 'lignes.0.tva',
+    });
+    const liste = [{ code: 'ORIGINE', path: 'facture_origine', message: 'Inconnue.' }];
+    const origine = await versErreurApi(
+      erreurApi(422, 'ORIGINE', 'Facture inconnue.', { anomalies: liste }),
+    );
+    expect(await lire(origine)).toEqual({
+      code: 'ORIGINE',
+      message: 'Facture inconnue.',
+      anomalies: liste,
+    });
   });
 });

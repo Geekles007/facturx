@@ -1,4 +1,5 @@
 /** Les aides des tests de l'API par clé (`/v1`), au-dessus du harnais des routes. */
+import { type CompanyProfile, defaultCompany } from '../../../site-src/studio/library.ts';
 import { creerCle, type ModeCle } from '../../src/api/cles.ts';
 import { aujourdhuiParis } from '../../src/commun/dates.ts';
 import { systeme } from '../../src/db.ts';
@@ -37,15 +38,36 @@ export function appelerApi(
   );
 }
 
-/** Le profil de l'entreprise rempli de quoi émettre : SIREN, nom, adresse et IBAN. */
+/**
+ * Le profil de l'entreprise rempli de quoi émettre une facture valide : vendeur (SIREN, TVA, adresse),
+ * un IBAN, échéance à 30 jours, comme le Studio l'enregistre.
+ */
 export async function profilComplet(entrepriseId: string): Promise<void> {
+  const p = defaultCompany();
+  p.seller = {
+    ...p.seller,
+    name: 'Atelier Exemple SAS',
+    siren: '443061841',
+    vatId: 'FR64443061841',
+    address: {
+      ...p.seller.address,
+      line1: '1 rue de la Paix',
+      postCode: '75002',
+      city: 'Paris',
+      countryCode: 'FR',
+    },
+  };
+  p.paymentMeans = [
+    {
+      ...(p.paymentMeans[0] as CompanyProfile['paymentMeans'][number]),
+      typeCode: '58',
+      iban: 'FR7630006000011234567890189',
+      bic: 'AGRIFRPP',
+    },
+  ];
   await base(
     (q) => q`
-      update entreprises
-         set profil = jsonb_set(
-               jsonb_set(profil, '{seller,siren}', to_jsonb(${'443061841'}::text)),
-               '{seller,name}', to_jsonb(${'Atelier Exemple SAS'}::text))
-       where id = ${entrepriseId}`,
+      update entreprises set profil = ${JSON.stringify(p)}::text::jsonb where id = ${entrepriseId}`,
   );
 }
 

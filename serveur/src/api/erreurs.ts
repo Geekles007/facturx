@@ -46,9 +46,18 @@ export function erreurApi(
   return new Response(JSON.stringify(corps), { status: statut, headers: entetes });
 }
 
-/** Une `Response` levée par le cœur, au format de `/v1` ; une réponse illisible est rendue telle quelle. */
+/**
+ * Une `Response` levée par le cœur, au format de `/v1` ; une réponse illisible est rendue telle
+ * quelle, et une erreur que l'API a déjà mise au format (`champ` ou `anomalies`) les garde.
+ */
 export async function versErreurApi(r: Response): Promise<Response> {
-  let corps: { code?: unknown; message?: unknown; details?: unknown };
+  let corps: {
+    code?: unknown;
+    message?: unknown;
+    champ?: unknown;
+    anomalies?: unknown;
+    details?: unknown;
+  };
   try {
     corps = (await r.clone().json()) as typeof corps;
   } catch {
@@ -58,7 +67,12 @@ export async function versErreurApi(r: Response): Promise<Response> {
   const code = corps.code as CodeErreur;
   const extra: Extra = {};
   const details = corps.details;
-  if (code === 'ANOMALIES') {
+  // Une erreur déjà au format de `/v1` (levée par une route de l'API) passe telle quelle.
+  if (typeof corps.champ === 'string' || corps.anomalies !== undefined) {
+    if (typeof corps.champ === 'string') extra.champ = corps.champ;
+    if (corps.anomalies !== undefined) extra.anomalies = corps.anomalies;
+    if (details !== undefined) extra.details = details;
+  } else if (code === 'ANOMALIES') {
     extra.anomalies = details;
   } else if (
     code === 'CORPS' &&

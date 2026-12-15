@@ -182,6 +182,47 @@ describe('contrat de POST /v1/factures', () => {
     expect(traduit(sans, null).appearance.language).toBe('fr');
   });
 
+  it('adresse électronique par défaut : le SIREN en 0225', () => {
+    const t = traduit(exemple());
+    expect(t.invoice.buyer.electronicAddress).toEqual({ value: '123456789', scheme: '0225' });
+    expect(t.invoice.buyer.consumer).not.toBe(true);
+    const { siren, ...sansSiren } = exemple().client;
+    expect(traduit({ ...exemple(), client: sansSiren }).invoice.buyer.electronicAddress).toBe(
+      undefined,
+    );
+  });
+
+  it('adresse électronique explicite', () => {
+    const avec = (adresse_electronique: unknown) => ({
+      ...exemple(),
+      client: { ...exemple().client, adresse_electronique },
+    });
+    const t = traduit(avec({ valeur: '123456789_COMPTA', schema: '0225' }));
+    expect(t.invoice.buyer.electronicAddress).toEqual({
+      value: '123456789_COMPTA',
+      scheme: '0225',
+    });
+    expect(
+      traduit(avec({ valeur: 'compta@exemple.be', schema: 'EM' })).invoice.buyer.electronicAddress,
+    ).toEqual({ value: 'compta@exemple.be', scheme: 'EM' });
+    const inconnu = lireDemande(avec({ valeur: 'x', schema: '9999' }));
+    expect(inconnu.ok).toBe(false);
+    if (!inconnu.ok) expect(inconnu.champ).toBe('client.adresse_electronique.schema');
+    const vide = lireDemande(avec({ valeur: '', schema: 'EM' }));
+    expect(vide.ok).toBe(false);
+    if (!vide.ok) expect(vide.champ).toBe('client.adresse_electronique.valeur');
+    const enTrop = lireDemande(avec({ valeur: 'x', schema: 'EM', autre: 1 }));
+    expect(enTrop.ok).toBe(false);
+  });
+
+  it('particulier', () => {
+    const { siren, tva, ...client } = exemple().client;
+    const t = traduit({ ...exemple(), client: { ...client, particulier: true } });
+    expect(t.invoice.buyer.consumer).toBe(true);
+    expect(t.invoice.buyer.electronicAddress).toBe(undefined);
+    expect(lireDemande({ ...exemple(), client: { ...client, particulier: 'oui' } }).ok).toBe(false);
+  });
+
   it('paiement, dates et formats', () => {
     expect(lireDemande({ ...exemple(), paiement: { date: '2026-12-14', moyen: 'carte' } }).ok).toBe(
       true,

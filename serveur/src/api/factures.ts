@@ -1,0 +1,381 @@
+/**
+ * `POST /v1/factures` (spec API § 6) : le corps du contrat devient une facture émise par le cœur
+ * d'émission (`emission.ts`), comme le Studio l'émettrait pour la même saisie.
+ *
+ * L'ordre des contrôles : corps (10 Mio, 413 `TAILLE`), JSON (400 `CORPS`), `Idempotency-Key`
+ * (1 à 255 caractères), contrat (`lireDemande`), profil (403 `PROFIL` sans SIREN), traduction
+ * (`traduire`), rejeu hors transaction, paiement, devise d'un avoir ; puis la transaction, sous le
+ * verrou de la numérotation : rejeu de nouveau (deux appels simultanés de la même clé se suivent),
+ * quota du mois (402 `QUOTA`), client rapproché, émission, paiement. Le rejeu rend la facture déjà
+ * émise (200) si le corps est le même (empreinte SHA-256 du texte reçu), 409 `IDEMPOTENCE` sinon.
+ *
+ * Tout refus survient avant la validation de la transaction : aucun numéro n'est consommé. Seul un
+ * PDF déjà déposé peut rester sans facture (un paiement refusé par la base) : la purge l'efface.
+ */
+import { createHash } from 'node:crypto';
+import { fromDecimal, type Invoice, type IsoDate, MoneyError } from 'facturx-sdk';
+import { Hono } from 'hono';
+import postgres, { type Sql } from 'postgres';
+import type { Numbering } from '../../../site-src/shared/numerotation.ts';
+import {
+  type CompanyProfile,
+  defaultAppearance,
+  defaultCompany,
+  fill,
+} from '../../../site-src/studio/library.ts';
+import type { Dependances } from '../app.js';
+import { aujourdhui } from '../commun/contexte.js';
+import { cheminInadmissible, examinerJson, lireTexte, PLAFOND_CORPS } from '../commun/corps.js';
+import type { ApparenceEmise } from '../commun/pdf.js';
+import { systeme } from '../db.js';
+import { emettreSousVerrou, SANS_NUMERO, verrouillerNumerotation } from '../emission.js';
+import { controlerDeviseDeLAvoir } from '../routes/emettre.js';
+import type { Appelant, EnvApi } from './authentification.js';
+import { rapprocherClient } from './clients.js';
+import { type DemandeFacture, lireDemande, type Traduction, traduire } from './contrat.js';
+import { erreurApi } from './erreurs.js';
+import { facturesConsommees, OFFRES, offreActive } from './offres.js';
+import { type LigneFacture, presenterFacture } from './presentation.js';
+
+/** Durée de validité de l'URL signée du PDF, en secondes. */
+const DUREE_URL = 3600;
+
+const CONTRAINTE_IDEMPOTENCE = 'factures_cle_idempotence_key';
+
+/** Le chemin de `cheminInadmissible` (`.lignes[0].libelle`) en chemin pointé (`lignes.0.libelle`). */
+const cheminPointe = (chemin: string): string =>
+  chemin.replace(/\[(\d+)\]/g, '.$1').replace(/^\./, '');
+
+const corps = (message: string, champ?: string): Response =>
+  erreurApi(400, 'CORPS', message, champ === undefined ? {} : { champ });
+
+/** Le corps reçu, en JSON ; 400 `CORPS` s'il n'en est pas, ou porte un texte que la base refuse. */
+function lireJson(texte: string): unknown {
+  const exces = examinerJson(texte);
+  if (exces !== undefined) throw corps(exces);
+  let valeur: unknown;
+  try {
+    valeur = JSON.parse(texte);
+  } catch {
+    throw corps('Le corps n’est pas du JSON.');
+  }
+  const inadmissible = cheminInadmissible(valeur);
+  if (inadmissible !== undefined) {
+    throw corps(
+      'Le texte contient un caractère nul ou un demi-substitut isolé.',
+      cheminPointe(inadmissible),
+    );
+  }
+  return valeur;
+}
+
+/** Ce que la demande devient avant toute émission : la demande lue et sa traduction. */
+interface Preparation {
+  demande: DemandeFacture;
+  t: Traduction;
+}
+
+/**
+ * Lit la demande, le profil de l'entreprise (complété comme le Studio le complète), son apparence par
+ * défaut et sa numérotation, puis traduit la demande en facture. Lève 400 `CORPS` ou 403 `PROFIL`.
+ */
+async function preparer(
+  deps: Dependances,
+  entrepriseId: string,
+  valeur: unknown,
+  jour: string,
+): Promise<Preparation> {
+  const lue = lireDemande(valeur);
+  if (!lue.ok) throw corps(lue.message, lue.champ);
+
+  const [ligne] = await systeme(
+    deps.sql,
+    (q) => q<
+      {
+        profil: unknown;
+        apparence: unknown;
+        gabarit: string;
+        prochain: number;
+        annuelle: boolean;
+        annee: number;
+      }[]
+    >`
+      select e.profil, e.apparence_defaut as apparence, n.gabarit, n.prochain, n.annuelle, n.annee
+        from public.entreprises e
+        join public.numerotation n on n.entreprise_id = e.id
+       where e.id = ${entrepriseId}`,
+  );
+  if (!ligne) throw new Error('entreprise ou numérotation absente');
+  const profil = fill(defaultCompany(), ligne.profil) as CompanyProfile;
+  if (!profil.seller?.siren?.trim()) {
+    throw erreurApi(
+      403,
+      'PROFIL',
+      'Renseignez le SIREN de l’entreprise dans le profil du Studio avant d’émettre par l’API.',
+    );
+  }
+  const apparence =
+    ligne.apparence == null
+      ? null
+      : (fill(defaultAppearance(), ligne.apparence) as unknown as ApparenceEmise);
+  const numerotation: Numbering = {
+    pattern: ligne.gabarit,
+    next: ligne.prochain,
+    yearly: ligne.annuelle,
+    year: ligne.annee,
+  };
+  const traduite = traduire(lue.demande, profil, numerotation, apparence, jour);
+  if (!traduite.ok) {
+    const [premiere] = traduite.anomalies;
+    throw corps(premiere?.message ?? 'corps invalide', premiere?.path);
+  }
+  return { demande: lue.demande, t: traduite.t };
+}
+
+/** Le paiement à enregistrer avec la facture, vérifié ; montant en centimes. */
+interface PaiementAEnregistrer {
+  date: string;
+  moyen: string;
+  montant: number;
+}
+
+/**
+ * Le paiement de la demande, s'il y en a un, contrôlé avant la transaction (Décision 11) : pas sur un
+ * avoir, pas sur une facture au net à payer nul, un montant positif qui n'excède pas le net à payer
+ * (par défaut, le net à payer), une date ni antérieure à la facture ni postérieure à aujourd'hui.
+ * Le déclencheur de `paiements` refait ces contrôles dans la transaction.
+ */
+function controlerPaiement(
+  d: DemandeFacture,
+  invoice: Invoice,
+  jour: string,
+): PaiementAEnregistrer | undefined {
+  const p = d.paiement;
+  if (!p) return undefined;
+  if (d.type === 'avoir') throw corps('Un avoir ne reçoit pas de paiement.', 'paiement');
+  const net = invoice.totals.amountDueForPayment as number;
+  if (net <= 0) {
+    throw corps('Le net à payer est nul : aucun paiement à enregistrer.', 'paiement');
+  }
+  const montant = p.montant === undefined ? net : fromDecimal(p.montant, 2);
+  if (montant <= 0) throw corps('Le montant du paiement doit être positif.', 'paiement.montant');
+  if (montant > net) {
+    throw corps('Le montant du paiement dépasse le net à payer.', 'paiement.montant');
+  }
+  if (p.date < invoice.issueDate || p.date > jour) {
+    throw corps(
+      'La date du paiement ne peut être ni antérieure à la facture, ni future.',
+      'paiement.date',
+    );
+  }
+  return { date: p.date, moyen: p.moyen, montant };
+}
+
+type LigneRejeu = LigneFacture & { empreinte_requete: Uint8Array | null };
+
+/** La facture de l'entreprise émise sous cette `Idempotency-Key`, s'il y en a une. */
+async function factureDeLaCle(
+  q: Sql,
+  entrepriseId: string,
+  cle: string,
+): Promise<LigneRejeu | undefined> {
+  const [l] = await q<
+    (Omit<LigneRejeu, 'ht' | 'ttc' | 'net_a_payer'> & {
+      ht: string;
+      ttc: string;
+      net_a_payer: string;
+    })[]
+  >`
+    select id, numero, type_code, date_emission::text, date_echeance::text, devise, ht, ttc,
+           net_a_payer, pdf_chemin, empreinte_requete
+      from public.factures
+     where entreprise_id = ${entrepriseId} and cle_idempotence = ${cle}`;
+  // Les `bigint` arrivent en texte : des centimes, entiers sûrs.
+  return l && { ...l, ht: Number(l.ht), ttc: Number(l.ttc), net_a_payer: Number(l.net_a_payer) };
+}
+
+/** Le rejeu : la facture déjà émise si le corps est le même, 409 `IDEMPOTENCE` sinon. */
+function rejouer(ligne: LigneRejeu, empreinte: Buffer): LigneFacture {
+  if (!ligne.empreinte_requete || !empreinte.equals(Buffer.from(ligne.empreinte_requete))) {
+    throw erreurApi(
+      409,
+      'IDEMPOTENCE',
+      'Cette Idempotency-Key a déjà servi pour une autre demande : choisissez-en une nouvelle.',
+    );
+  }
+  const { empreinte_requete: _, ...facture } = ligne;
+  return facture;
+}
+
+/** La réponse : la facture et l'URL signée de son PDF, valable `DUREE_URL` secondes. */
+async function repondre(
+  deps: Dependances,
+  ligne: LigneFacture,
+  statut: 200 | 201,
+): Promise<Response> {
+  const debut = Date.now();
+  const url = await deps.stockage.urlSignee('factures', ligne.pdf_chemin, DUREE_URL);
+  const expire = new Date(debut + DUREE_URL * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  return new Response(JSON.stringify(presenterFacture(ligne, 'live', { url, expire_le: expire })), {
+    status: statut,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+  });
+}
+
+/**
+ * Un avoir cite le numéro d'une facture de l'entreprise (`facture_origine`) ; la date de celle-ci
+ * (BT-26, BR-FR-CO-05) est lue ici et posée sur la facture et le formulaire. Un numéro inconnu :
+ * 422 `ORIGINE`, sans dire s'il existe dans une autre entreprise. Une facture émise ne change plus :
+ * la lecture n'a pas besoin du verrou.
+ */
+async function daterLesFacturesCitees(q: Sql, entrepriseId: string, t: Traduction): Promise<void> {
+  const citees = t.invoice.references?.precedingInvoices ?? [];
+  if (citees.length === 0) return;
+  const numeros = citees.map((p) => p.id);
+  const trouvees = await q<{ numero: string; date: string }[]>`
+    select numero, date_emission::text as date from public.factures
+     where entreprise_id = ${entrepriseId} and numero = any(${numeros}::text[])`;
+  const dates = new Map(trouvees.map((f) => [f.numero, f.date]));
+  const absentes = citees.filter((p) => !dates.has(p.id));
+  if (absentes.length > 0) {
+    throw erreurApi(422, 'ORIGINE', `L’avoir cite une facture inconnue : ${SANS_NUMERO}.`, {
+      anomalies: absentes.map((p) => ({
+        code: 'ORIGINE',
+        path: 'facture_origine',
+        message: `Aucune facture ${p.id} parmi celles de l’entreprise.`,
+      })),
+    });
+  }
+  t.invoice = {
+    ...t.invoice,
+    references: {
+      ...t.invoice.references,
+      precedingInvoices: citees.map((p) => ({ ...p, issueDate: dates.get(p.id) as IsoDate })),
+    },
+  };
+  for (const p of t.form.references.precedingInvoices) {
+    p.issueDate = dates.get(p.id.trim()) ?? p.issueDate;
+  }
+}
+
+/** Le mode test (tâche 7). */
+async function emettreEnTest(
+  _deps: Dependances,
+  _appelant: Appelant,
+  _valeur: unknown,
+): Promise<Response> {
+  throw new Error('mode test : tâche 7');
+}
+
+export function factures(deps: Dependances): Hono<EnvApi> {
+  const app = new Hono<EnvApi>();
+
+  app.post('/factures', async (c) => {
+    const appelant = c.get('appelant');
+    const e = appelant.entrepriseId;
+    const req = c.req.raw;
+    const jour = aujourdhui(req, deps.config);
+
+    let texte: string;
+    try {
+      texte = await lireTexte(req, PLAFOND_CORPS);
+    } catch (refus) {
+      if (refus instanceof Response && refus.status === 413) {
+        return erreurApi(413, 'TAILLE', 'Le corps de la requête dépasse 10 Mo.');
+      }
+      throw refus;
+    }
+    const valeur = lireJson(texte);
+    if (appelant.mode === 'test') return emettreEnTest(deps, appelant, valeur);
+
+    const cle = c.req.header('idempotency-key');
+    if (cle === undefined || cle.length < 1 || cle.length > 255) {
+      return corps('En-tête Idempotency-Key attendu, de 1 à 255 caractères.', 'Idempotency-Key');
+    }
+    const empreinte = createHash('sha256').update(texte).digest();
+    const { demande, t } = await preparer(deps, e, valeur, jour);
+
+    try {
+      // Le rejeu, d'abord hors transaction : un appel répété n'attend pas le verrou.
+      const deja = await systeme(deps.sql, (q) => factureDeLaCle(q, e, cle));
+      if (deja) return await repondre(deps, rejouer(deja, empreinte), 200);
+
+      const paiement = controlerPaiement(demande, t.invoice, jour);
+      await systeme(deps.sql, async (q) => {
+        await daterLesFacturesCitees(q, e, t);
+        await controlerDeviseDeLAvoir(q, e, t.invoice);
+      });
+
+      let resultat: { ligne: LigneFacture; rejeu: boolean };
+      try {
+        resultat = await systeme(deps.sql, async (tx) => {
+          const etat = await verrouillerNumerotation(tx, e);
+
+          // Le rejeu, de nouveau : un appel simultané de la même clé a pu émettre pendant l'attente.
+          const rejeu = await factureDeLaCle(tx, e, cle);
+          if (rejeu) return { ligne: rejouer(rejeu, empreinte), rejeu: true };
+
+          // Le quota du mois, exact sous le verrou : les émissions de l'entreprise se suivent.
+          const active = await offreActive(tx, e, jour);
+          const quota = OFFRES[active.offre].factures;
+          const consommees = await facturesConsommees(tx, e, active);
+          if (consommees >= quota) {
+            throw erreurApi(
+              402,
+              'QUOTA',
+              `Quota du mois atteint : ${quota} factures émises par l’API ; ${SANS_NUMERO}.`,
+              { details: { quota, consommees } },
+            );
+          }
+
+          const clientId = await rapprocherClient(tx, e, t.acheteur);
+          const emise = await emettreSousVerrou(tx, deps.stockage, etat, {
+            factureId: crypto.randomUUID(),
+            entrepriseId: e,
+            emisePar: appelant.creePar,
+            origine: 'api',
+            invoice: t.invoice,
+            form: t.form,
+            appearance: t.appearance,
+            clientId,
+            brouillonId: null,
+            aujourdhui: jour,
+            cleApiId: appelant.cleId,
+            cleIdempotence: cle,
+            empreinteRequete: empreinte,
+          });
+          if (paiement) {
+            await tx`
+              insert into public.paiements (entreprise_id, facture_id, date, montant, moyen, cree_par)
+              values (${e}, ${emise.id}, ${paiement.date}, ${paiement.montant}, ${paiement.moyen},
+                      ${appelant.creePar})`;
+          }
+          const ligne = await factureDeLaCle(tx, e, cle);
+          if (!ligne) throw new Error('facture émise introuvable');
+          const { empreinte_requete: _, ...facture } = ligne;
+          return { ligne: facture, rejeu: false };
+        });
+      } catch (echec) {
+        if (echec instanceof postgres.PostgresError) {
+          // Un paiement que le déclencheur refuse (à l'horloge de la base) : rien n'est émis.
+          if (echec.code === 'P0001' && echec.message.startsWith('PAIEMENT_')) {
+            return corps('Le paiement est refusé : aucune facture n’a été émise.', 'paiement');
+          }
+          // Une course perdue malgré le verrou : la facture de l'autre appel est le rejeu.
+          if (echec.code === '23505' && echec.constraint_name === CONTRAINTE_IDEMPOTENCE) {
+            const gagnante = await systeme(deps.sql, (q) => factureDeLaCle(q, e, cle));
+            if (gagnante) return await repondre(deps, rejouer(gagnante, empreinte), 200);
+          }
+        }
+        throw echec;
+      }
+      return await repondre(deps, resultat.ligne, resultat.rejeu ? 200 : 201);
+    } catch (echec) {
+      // Des montants admis un à un dont une somme dépasse l'entier sûr du SDK.
+      if (echec instanceof MoneyError) return corps('Montant trop grand.', 'lignes');
+      throw echec;
+    }
+  });
+
+  return app;
+}
