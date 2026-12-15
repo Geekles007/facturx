@@ -3,6 +3,7 @@ import { getCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { Sql } from 'postgres';
+import { routesApi } from './api/index.js';
 import {
   type Auth,
   effacerTemoin,
@@ -222,6 +223,9 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
       return c.json({ base: 'indisponible' }, 503);
     }
   });
+
+  // L'API publique par clé, hors de `/serveur` : pas d'`Origin`, ses erreurs à son format.
+  app.route('/v1', routesApi(deps));
 
   app.notFound((c) =>
     c.json(

@@ -1,0 +1,126 @@
+/** `/v1` : authentification par clé, format d'erreur, limites de débit, `GET /v1/compte`. */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as offres from '../../src/api/offres.ts';
+import { app, arreter, config, creerCompte, demarrer } from '../routes/harnais.ts';
+import { appelerApi, cleDe, demanderSuppression } from './aide.ts';
+
+beforeAll(() => demarrer());
+afterAll(arreter);
+
+// biome-ignore lint/suspicious/noExplicitAny: le JSON des réponses se lit champ par champ
+type Corps = Record<string, any>;
+const lire = async (r: Response): Promise<Corps> => (await r.json()) as Corps;
+
+describe('/v1 : la clé', () => {
+  it('sans clé, clé inconnue, clé mal formée : 401 CLE, même message', async () => {
+    const compte = await creerCompte();
+    const bonne = await cleDe(compte);
+    const inconnue = `fx_live_${'a'.repeat(43)}`;
+    const mal = bonne.slice(0, -1);
+    const reponses = [
+      await appelerApi('GET', '/v1/compte', null),
+      await appelerApi('GET', '/v1/compte', inconnue),
+      await appelerApi('GET', '/v1/compte', mal),
+    ];
+    const corps: Corps[] = [];
+    for (const r of reponses) {
+      expect(r.status).toBe(401);
+      expect(r.headers.get('content-type')).toBe('application/json; charset=utf-8');
+      corps.push(await lire(r));
+    }
+    for (const c of corps) expect(c.code).toBe('CLE');
+    expect(new Set(corps.map((c) => c.message)).size).toBe(1);
+  });
+
+  it('clé révoquée : un appel réussit, la révocation, puis 401 CLE', async () => {
+    const compte = await creerCompte();
+    const cle = await cleDe(compte);
+    expect((await appelerApi('GET', '/v1/compte', cle)).status).toBe(200);
+    const liste = await app().request('/serveur/donnees/cles-api', {
+      headers: { cookie: compte.cookie, origin: config().facturxOrigine },
+    });
+    const [ligne] = (await liste.json()) as Corps[];
+    const rev = await app().request(`/serveur/donnees/cles-api/${ligne?.id}/revocation`, {
+      method: 'POST',
+      headers: { cookie: compte.cookie, origin: config().facturxOrigine },
+    });
+    expect(rev.status).toBe(200);
+    const apres = await appelerApi('GET', '/v1/compte', cle);
+    expect(apres.status).toBe(401);
+    expect((await lire(apres)).code).toBe('CLE');
+  });
+
+  it('compte en suppression : 403 SUPPRESSION', async () => {
+    const compte = await creerCompte();
+    const cle = await cleDe(compte);
+    await demanderSuppression(compte.entrepriseId);
+    const r = await appelerApi('GET', '/v1/compte', cle);
+    expect(r.status).toBe(403);
+    expect((await lire(r)).code).toBe('SUPPRESSION');
+  });
+});
+
+describe('/v1 : routes', () => {
+  it('GET /v1/compte : Découverte, quota de 10 factures, mode live', async () => {
+    const compte = await creerCompte();
+    const cle = await cleDe(compte);
+    const r = await appelerApi('GET', '/v1/compte', cle);
+    expect(r.status).toBe(200);
+    const c = await lire(r);
+    expect(c.offre).toBe('decouverte');
+    expect(c.mode).toBe('live');
+    expect(c.factures).toEqual({ quota: 10, consommees: 0 });
+    expect(c.validations).toEqual({ quota: 100, consommees: 0 });
+    expect(c.periode.debut).toMatch(/^\d{4}-\d{2}-01$/);
+    expect(c.entreprise).toHaveProperty('siren');
+  });
+
+  it('pas besoin d’Origin sur un POST /v1/…, et /v1/inconnu : 404 INTROUVABLE au format /v1', async () => {
+    const compte = await creerCompte();
+    const cle = await cleDe(compte);
+    const r = await appelerApi('POST', '/v1/inconnu', cle, {});
+    expect(r.status).toBe(404);
+    expect((await lire(r)).code).toBe('INTROUVABLE');
+    // Hors de /v1, l'Origin reste exigée.
+    const hors = await app().request('/serveur/emettre', { method: 'POST', body: '{}' });
+    expect(hors.status).toBe(403);
+  });
+});
+
+describe('/v1 : limites', () => {
+  it('121e requête de la minute : 429 LIMITE, Retry-After entre 1 et 60', async () => {
+    const compte = await creerCompte();
+    const cle = await cleDe(compte);
+    // Une minute entamée juste avant sa fin romprait le décompte : on attend le début d'une minute.
+    if (new Date().getUTCSeconds() >= 55) await new Promise((r) => setTimeout(r, 6000));
+    for (let i = 0; i < 120; i++) {
+      expect((await appelerApi('GET', '/v1/compte', cle)).status).toBe(200);
+    }
+    const r = await appelerApi('GET', '/v1/compte', cle);
+    expect(r.status).toBe(429);
+    expect((await lire(r)).code).toBe('LIMITE');
+    const attente = Number(r.headers.get('retry-after'));
+    expect(attente).toBeGreaterThanOrEqual(1);
+    expect(attente).toBeLessThanOrEqual(60);
+  });
+});
+
+describe('/v1 : journaux', () => {
+  it('la clé n’apparaît pas dans les journaux : son préfixe, oui', async () => {
+    const compte = await creerCompte();
+    const cle = await cleDe(compte);
+    const espion = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const faux = vi.spyOn(offres, 'offreActive').mockRejectedValue(new Error('panne'));
+    try {
+      const r = await appelerApi('GET', '/v1/compte', cle);
+      expect(r.status).toBe(500);
+      expect((await lire(r)).code).toBe('INTERNE');
+      const journal = espion.mock.calls.map((a) => a.join(' ')).join('\n');
+      expect(journal).toContain(cle.slice(0, 12));
+      expect(journal).not.toContain(cle);
+    } finally {
+      faux.mockRestore();
+      espion.mockRestore();
+    }
+  });
+});
