@@ -183,6 +183,31 @@ export type TableExport =
   | 'clients'
   | 'produits';
 
+/** Le mode d'une clé d'API : `live` émet de vraies factures, `test` des spécimens sans rien enregistrer. */
+export type ModeCle = 'live' | 'test';
+
+/** Une clé d'API telle que la rend le serveur : jamais la clé complète, seulement son préfixe. */
+export interface CleApi {
+  id: string;
+  nom: string;
+  mode: ModeCle;
+  /** Les 12 premiers caractères de la clé (`fx_live_AbCd`). */
+  prefixe: string;
+  cree_le: string;
+  derniere_utilisation_le: string | null;
+  revoquee_le: string | null;
+}
+
+/** `GET /serveur/donnees/api` : l'offre, sa période (`AAAA-MM-JJ`) et ce qui en est consommé. */
+export interface UsageApi {
+  offre: string;
+  periode_debut: string;
+  periode_fin: string;
+  factures: { quota: number; consommees: number };
+  validations: { quota: number; consommees: number };
+  cles_live: { quota: number; actives: number };
+}
+
 export interface InfoFichier {
   chemin: string;
   taille: number;
@@ -337,6 +362,19 @@ export interface Serveur {
 
   // --- fichiers de l'entreprise (logo, polices) ---
   /** `GET /donnees/fichiers`. */
+  /** `GET /donnees/cles-api` : les clés (révoquées comprises), récentes d'abord. */
+  clesApi(): Promise<CleApi[]>;
+  /**
+   * `POST /donnees/cles-api` : crée une clé ; la réponse porte la clé complète (`cle`), la seule fois
+   * qu'elle est rendue. 402 `ABONNEMENT` (clés live de l'offre), 409 `REGLE` (10 clés actives),
+   * 403 `NON_CONFIRME`, 400 `CORPS` (nom).
+   */
+  creerCleApi(nom: string, mode: ModeCle): Promise<CleApi & { cle: string }>;
+  /** `POST /donnees/cles-api/:id/revocation` : révoque (idempotent) ; 404 si ce n'est pas une clé du compte. */
+  revoquerCleApi(id: string): Promise<CleApi>;
+  /** `GET /donnees/api` : l'offre et l'usage du mois. */
+  usageApi(): Promise<UsageApi>;
+
   listerFichiers: Liste<InfoFichier>;
   /** `GET /donnees/fichiers/<chemin>` : les octets, ou `undefined` si absent (404). */
   lireFichier(chemin: string): Promise<Uint8Array | undefined>;
@@ -593,6 +631,11 @@ export function serveurHttp(base = '/serveur', options: { fetch?: typeof fetch }
       json('POST', '/importer', { corps, ...(o?.delaiMs ? { delaiMs: o.delaiMs } : {}) }),
     relancer: (corps, o) =>
       json('POST', '/relancer', { corps, ...(o?.delaiMs ? { delaiMs: o.delaiMs } : {}) }),
+
+    clesApi: () => json('GET', '/donnees/cles-api'),
+    creerCleApi: (nom, mode) => json('POST', '/donnees/cles-api', { corps: { nom, mode } }),
+    revoquerCleApi: (id) => json('POST', `/donnees/cles-api/${seg(id)}/revocation`),
+    usageApi: () => json('GET', '/donnees/api'),
 
     listerFichiers: liste('/donnees/fichiers'),
     lireFichier: async (chemin) => {

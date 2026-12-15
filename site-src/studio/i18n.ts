@@ -875,6 +875,7 @@ const fr = {
       clients: 'Clients',
       catalogue: 'Catalogue',
       entreprise: 'Entreprise',
+      api: 'API',
       chargement:
         "Le module des factures n'a pas pu être chargé : vérifiez votre connexion, puis rechargez la page (votre saisie est enregistrée avant).",
     },
@@ -1222,6 +1223,78 @@ const fr = {
         "L'export n'a pas abouti : réessayez dans un instant. Aucune archive n'a été produite.",
       tropGrand:
         "Le compte dépasse ce qu'une archive zip simple peut contenir (65 535 fichiers, 4 Go, ou quelques centaines de Mo de PDF) : aucune archive n'a été produite. Écrivez-nous pour obtenir vos données.",
+    },
+    /** La rubrique « API » : les clés, l'usage du mois et l'offre (spec API § 10). */
+    api: {
+      titre: 'API',
+      intro:
+        "Émettez et validez des factures depuis votre propre logiciel : créez une clé, puis appelez l'API avec elle. Voici ce que votre offre en permet ce mois-ci.",
+      documentation: "Lire la documentation de l'API",
+      usage: {
+        titre: 'Usage du mois',
+        offre: (nom: string) => `Offre ${nom}`,
+        offres: { decouverte: 'Découverte', starter: 'Starter', pro: 'Pro', business: 'Business' },
+        factures: "Factures émises par l'API",
+        validations: 'Fichiers validés',
+        clesLive: 'Clés live actives',
+        sur: (n: number, quota: number) => `${n} / ${quota}`,
+        renouvellement: (date: string) => `Le quota se renouvelle le ${date}.`,
+      },
+      lecture: 'Chargement…',
+      lectureEchec: 'La lecture a échoué : réessayez dans un instant.',
+      reessayer: 'Réessayer',
+      cles: {
+        titre: 'Clés',
+        aucune: 'Aucune clé pour le moment : créez la première ci-dessous.',
+        liste: 'Vos clés',
+        nom: 'Nom',
+        prefixe: 'Début de la clé',
+        mode: 'Mode',
+        derniere: 'Dernière utilisation',
+        jamais: 'Jamais utilisée',
+        revoquee: (date: string) => `Révoquée le ${date}`,
+        revoquer: 'Révoquer',
+        revoquerLa: (nom: string) => `Révoquer la clé ${nom}`,
+        modes: { live: 'Live', test: 'Test' },
+      },
+      creer: {
+        titre: 'Créer une clé',
+        nom: 'Nom de la clé',
+        nomAide: "Pour la reconnaître : le logiciel ou l'usage. 80 caractères au plus.",
+        mode: 'Mode',
+        modeLive: 'Live : de vraies factures',
+        modeTest: "Test : des spécimens, rien d'enregistré",
+        bouton: 'Créer la clé',
+        enCours: 'Création…',
+      },
+      cree: {
+        titre: 'Votre nouvelle clé',
+        libelle: "Clé d'API",
+        avertissement:
+          'Copiez-la maintenant : elle ne sera plus jamais montrée. Si vous la perdez, révoquez-la et créez-en une autre.',
+        fermer: "J'ai copié la clé",
+      },
+      revocation: {
+        titre: 'Révoquer cette clé ?',
+        corps: (nom: string, prefixe: string) =>
+          `La clé « ${nom} » (${prefixe}…) cessera aussitôt de fonctionner : les logiciels qui l'emploient seront refusés. Cela ne peut pas être annulé.`,
+        garder: 'Garder la clé',
+        confirmer: 'Révoquer la clé',
+      },
+      erreurs: {
+        abonnement: (cles?: number) =>
+          cles === undefined
+            ? 'Votre offre ne permet pas de clé live de plus.'
+            : cles === 1
+              ? "Votre offre ne permet qu'une clé live."
+              : `Votre offre ne permet que ${cles} clés live.`,
+        clesMax:
+          'Vous avez atteint le maximum de 10 clés actives : révoquez-en une, puis recommencez.',
+        nom: 'Le nom doit compter de 1 à 80 caractères.',
+        reseau: 'Le serveur ne répond pas : réessayez dans un instant.',
+        session: 'Votre session a expiré : reconnectez-vous, puis recommencez.',
+        generique: 'La demande a échoué : réessayez dans un instant.',
+      },
     },
     /** La page Entreprise (spec § 10) : profil vendeur, logo, numérotation, et le compte. */
     entreprise: {
@@ -2179,6 +2252,7 @@ const en: Strings = {
       clients: 'Clients',
       catalogue: 'Catalogue',
       entreprise: 'Company',
+      api: 'API',
       chargement:
         'The invoices module could not be loaded: check your connection, then reload the page (what you typed is saved first).',
     },
@@ -2509,6 +2583,76 @@ const en: Strings = {
       echec: 'The export did not complete: try again in a moment. No archive was produced.',
       tropGrand:
         'The account exceeds what a plain zip archive can hold (65,535 files, 4 GB, or a few hundred MB of PDFs): no archive was produced. Write to us to get your data.',
+    },
+    api: {
+      titre: 'API',
+      intro:
+        'Issue and validate invoices from your own software: create a key, then call the API with it. Here is what your plan allows this month.',
+      documentation: 'Read the API documentation',
+      usage: {
+        titre: 'Usage this month',
+        offre: (nom: string) => `${nom} plan`,
+        offres: { decouverte: 'Discovery', starter: 'Starter', pro: 'Pro', business: 'Business' },
+        factures: 'Invoices issued by the API',
+        validations: 'Files validated',
+        clesLive: 'Active live keys',
+        sur: (n: number, quota: number) => `${n} / ${quota}`,
+        renouvellement: (date: string) => `The quota renews on ${date}.`,
+      },
+      lecture: 'Loading…',
+      lectureEchec: 'Loading failed: try again in a moment.',
+      reessayer: 'Try again',
+      cles: {
+        titre: 'Keys',
+        aucune: 'No keys yet: create the first one below.',
+        liste: 'Your keys',
+        nom: 'Name',
+        prefixe: 'Start of the key',
+        mode: 'Mode',
+        derniere: 'Last used',
+        jamais: 'Never used',
+        revoquee: (date: string) => `Revoked on ${date}`,
+        revoquer: 'Revoke',
+        revoquerLa: (nom: string) => `Revoke the key ${nom}`,
+        modes: { live: 'Live', test: 'Test' },
+      },
+      creer: {
+        titre: 'Create a key',
+        nom: 'Key name',
+        nomAide: 'To recognise it: the software or the use. 80 characters at most.',
+        mode: 'Mode',
+        modeLive: 'Live: real invoices',
+        modeTest: 'Test: specimens, nothing saved',
+        bouton: 'Create the key',
+        enCours: 'Creating…',
+      },
+      cree: {
+        titre: 'Your new key',
+        libelle: 'API key',
+        avertissement:
+          'Copy it now: it will never be shown again. If you lose it, revoke it and create another one.',
+        fermer: 'I have copied the key',
+      },
+      revocation: {
+        titre: 'Revoke this key?',
+        corps: (nom: string, prefixe: string) =>
+          `The key "${nom}" (${prefixe}…) will stop working at once: any software using it will be refused. This cannot be undone.`,
+        garder: 'Keep the key',
+        confirmer: 'Revoke the key',
+      },
+      erreurs: {
+        abonnement: (cles?: number) =>
+          cles === undefined
+            ? 'Your plan does not allow another live key.'
+            : cles === 1
+              ? 'Your plan allows only one live key.'
+              : `Your plan allows only ${cles} live keys.`,
+        clesMax: 'You have reached the maximum of 10 active keys: revoke one, then try again.',
+        nom: 'The name must be 1 to 80 characters long.',
+        reseau: 'The server is not responding: try again in a moment.',
+        session: 'Your session has expired: sign in again, then try again.',
+        generique: 'The request failed: try again in a moment.',
+      },
     },
     entreprise: {
       titre: 'Company',

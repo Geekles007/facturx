@@ -147,6 +147,39 @@ describe.skipIf(process.env.FACTURX_SERVEUR_TESTS !== '1')(
         });
       });
 
+      it('clés d’API : créer (la clé une fois), lister, révoquer, et l’usage de l’offre', async () => {
+        const { serveur } = await site.compte();
+        expect(await serveur.clesApi()).toEqual([]);
+        const creee = await serveur.creerCleApi('Essais', 'test');
+        expect(creee).toMatchObject({ nom: 'Essais', mode: 'test', revoquee_le: null });
+        expect(creee.cle.startsWith('fx_test_')).toBe(true);
+        expect(creee.cle.startsWith(creee.prefixe)).toBe(true);
+        // La liste ne rend jamais la clé complète.
+        const liste = await serveur.clesApi();
+        expect(liste.map((c) => c.id)).toEqual([creee.id]);
+        expect(JSON.stringify(liste)).not.toContain(creee.cle);
+        // Offre Découverte : une seule clé live, la seconde est refusée en 402 ABONNEMENT.
+        await serveur.creerCleApi('Prod', 'live');
+        const refusee = await refus(serveur.creerCleApi('Prod bis', 'live'));
+        expect([refusee.status, refusee.code]).toEqual([402, 'ABONNEMENT']);
+        const usage = await serveur.usageApi();
+        expect(usage).toMatchObject({
+          offre: 'decouverte',
+          factures: { quota: 10, consommees: 0 },
+          validations: { quota: 100, consommees: 0 },
+          cles_live: { quota: 1, actives: 1 },
+        });
+        // Révoquer : la clé reste listée, datée ; une seconde fois ne change rien.
+        const revoquee = await serveur.revoquerCleApi(creee.id);
+        expect(revoquee.revoquee_le).not.toBeNull();
+        expect((await serveur.revoquerCleApi(creee.id)).revoquee_le).toBe(revoquee.revoquee_le);
+        expect((await serveur.clesApi()).find((c) => c.id === creee.id)?.revoquee_le).toBe(
+          revoquee.revoquee_le,
+        );
+        // Une clé inconnue : 404.
+        expect((await refus(serveur.revoquerCleApi(crypto.randomUUID()))).status).toBe(404);
+      });
+
       it('une réponse hors du format du serveur n’est jamais une exception d’une autre sorte', async () => {
         const nav = site.navigateur();
         const e = await refus(nav.serveur.urlPdf(crypto.randomUUID()));
