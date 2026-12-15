@@ -113,8 +113,9 @@ export interface Invoice {
   businessProcess?: BusinessProcessCode;
   /**
    * Règle FR BR-FR-20 — Traitement attendu (`B2B` e-invoicing, `B2BINT`, `B2C`, `OUTOFSCOPE`, `ARCHIVEONLY`),
-   * écrit comme note `BAR`. En `B2B`, l'adresse électronique 0225 de l'acheteur (ou du vendeur en
-   * autofacturation) devient obligatoire et doit commencer par son SIREN (BR-FR-12/13/21/22).
+   * écrit comme note `BAR`. En `B2B`, l'adresse électronique de l'acheteur (ou du vendeur en
+   * autofacturation) doit être en schéma 0225 et commencer par son SIREN (BR-FR-21/22). Leur présence,
+   * elle, est exigée quel que soit le traitement : BT-49 sauf particulier (BR-FR-12), BT-34 toujours (BR-FR-13).
    */
   processing?: ProcessingCode;
   /** BT-10 — Référence acheteur (ex. code service Chorus Pro). Règle FR : obligatoire vers le secteur public. */

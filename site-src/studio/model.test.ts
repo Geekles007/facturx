@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { transform } from 'esbuild';
 import { centsToString, toCiiXml, validateInvoice } from 'facturx-sdk';
 import { describe, expect, it } from 'vitest';
+import { anchorOf, sectionOf } from './anchors.js';
 import { generateCode } from './codegen.js';
 import { importBytes } from './importer.js';
 import {
@@ -89,6 +90,23 @@ describe('formulaire → facture', () => {
     const codes = validateInvoice(invoice).issues.map((i) => i.code);
     expect(codes).toContain('BR-FR-11');
     expect(codes).toContain('BR-FR-12');
+  });
+
+  it('vendeur sans adresse électronique : BR-FR-13 la réclame, rien n’est inventé à sa place', () => {
+    // Le schematron officiel exige BT-34 sur toute facture. Le Studio ne remplit pas l'adresse
+    // en silence : l'anomalie mène au champ du vendeur, où « Utiliser le SIREN » la propose.
+    const form = sampleForm(TODAY);
+    form.seller.electronicAddress = { value: '', scheme: '0225' };
+    const { invoice } = buildInvoice(form);
+    expect(invoice.seller.electronicAddress).toBeUndefined();
+    const issues = validateInvoice(invoice).issues.filter((i) => i.code === 'BR-FR-13');
+    expect(issues.map((i) => i.path)).toEqual(['seller.electronicAddress']);
+    const field = anchorOf('seller.electronicAddress');
+    expect(field).toBe('seller.electronicAddress.value');
+    expect(sectionOf(field)).toBe('seller');
+    // Ce que propose le bouton : le SIREN en chiffres, schéma 0225. La facture redevient valide.
+    form.seller.electronicAddress = { value: form.seller.siren.replace(/\D/g, ''), scheme: '0225' };
+    expect(validateInvoice(buildInvoice(form).invoice).issues).toEqual([]);
   });
 
   it('répartit une remise globale entre les taux de TVA, au prorata', () => {

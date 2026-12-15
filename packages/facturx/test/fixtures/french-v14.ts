@@ -2,7 +2,8 @@ import { cents, computeTotals, type Invoice, type InvoiceDraft } from '../../src
 import { simpleDraft } from './invoices.js';
 
 /**
- * Règles du schematron BR-FR v1.4.0.04 que le SDK applique depuis D71 : notes `BAR` (BR-FR-31),
+ * Règles du schematron BR-FR v1.4.0.04 que le SDK applique depuis D71 : adresse électronique du
+ * vendeur (BR-FR-13, depuis 1.11), notes `BAR` (BR-FR-31),
  * identifiants à 9 chiffres (BR-FR-32), avoirs (BR-FR-CO-03 et 05), échéance (BR-FR-CO-07), cadres
  * de facturation (BR-FR-CO-08 et 09) et identifiants globaux (BR-FR-CO-10). Les mêmes cas servent
  * au SDK (test/validate.test.ts) et à la chaîne officielle (test/schematron.test.ts) : les verdicts
@@ -10,7 +11,7 @@ import { simpleDraft } from './invoices.js';
  */
 
 /** Codes de ces règles, tels que le SDK les émet ; le schematron les suffixe (`BR-FR-CO-09_BT-23-1`). */
-export const V14_RULE = /^BR-FR-(31|32|CO-03|CO-05|CO-07|CO-08|CO-09|CO-10)(?![0-9])/;
+export const V14_RULE = /^BR-FR-(13|31|32|CO-03|CO-05|CO-07|CO-08|CO-09|CO-10)(?![0-9])/;
 
 /** La facture de référence variée par `setup`, avec `prepaid` déjà réglé (BT-113). */
 function variant(setup: (d: InvoiceDraft) => void, prepaid?: number): Invoice {
@@ -35,6 +36,33 @@ const GLN = (n: number) => ({ scheme: '0088', value: `301234567890${n}` });
  * ils diffèrent, les codes que relève la chaîne officielle.
  */
 export const V14_CASES: [string, () => Invoice, string[], string[]?][] = [
+  [
+    'vendeur sans adresse électronique (BT-34), facture ordinaire',
+    () =>
+      variant((d) => {
+        delete d.seller.electronicAddress;
+      }),
+    ['BR-FR-13 @ seller.electronicAddress'],
+  ],
+  [
+    'vendeur sans adresse électronique (BT-34), acheteur particulier en B2C',
+    () =>
+      variant((d) => {
+        delete d.seller.electronicAddress;
+        d.processing = 'B2C';
+        d.buyer.consumer = true;
+      }),
+    ['BR-FR-13 @ seller.electronicAddress'],
+  ],
+  [
+    'vendeur sans adresse électronique (BT-34), hors e-invoicing (OUTOFSCOPE)',
+    () =>
+      variant((d) => {
+        delete d.seller.electronicAddress;
+        d.processing = 'OUTOFSCOPE';
+      }),
+    ['BR-FR-13 @ seller.electronicAddress'],
+  ],
   [
     'deux notes BAR portant un traitement',
     () =>
