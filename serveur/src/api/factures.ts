@@ -25,7 +25,13 @@ import {
 } from '../../../site-src/studio/library.ts';
 import type { Dependances } from '../app.js';
 import { aujourdhui } from '../commun/contexte.js';
-import { cheminInadmissible, examinerJson, lireTexte, PLAFOND_CORPS } from '../commun/corps.js';
+import {
+  cheminInadmissible,
+  examinerJson,
+  lireTexte,
+  PLAFOND_CORPS,
+  UUID,
+} from '../commun/corps.js';
 import { type ApparenceEmise, produirePdf } from '../commun/pdf.js';
 import { systeme } from '../db.js';
 import {
@@ -35,6 +41,7 @@ import {
   verifierDate,
   verrouillerNumerotation,
 } from '../emission.js';
+import { coderCurseur } from '../routes/donnees/commun.js';
 import { controlerDeviseDeLAvoir } from '../routes/emettre.js';
 import type { Appelant, EnvApi } from './authentification.js';
 import { rapprocherClient } from './clients.js';
@@ -42,7 +49,7 @@ import { type DemandeFacture, lireDemande, type Traduction, traduire } from './c
 import { erreurApi } from './erreurs.js';
 import { compterAppel } from './limites.js';
 import { facturesConsommees, OFFRES, offreActive } from './offres.js';
-import { type LigneFacture, presenterFacture } from './presentation.js';
+import { type LigneFacture, presenterFacture, type StatutPaiement } from './presentation.js';
 
 /** Durée de validité de l'URL signée du PDF, en secondes. */
 const DUREE_URL = 3600;
@@ -354,6 +361,71 @@ async function emettreEnTest(
   }
 }
 
+/** Factures par page de `GET /v1/factures`. */
+const PAR_PAGE = 100;
+
+/** Une date `AAAA-MM-JJ` qui existe au calendrier. */
+function dateValide(v: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
+/**
+ * Le curseur de `?curseur` : `[date, numero]` de la dernière facture rendue (même codage que les
+ * routes du Studio : JSON puis base64url). Illisible : 400 `CORPS`, `champ: 'curseur'`.
+ */
+function lireCurseurListe(brut: string | undefined): [string, string] | undefined {
+  if (brut === undefined || brut === '') return undefined;
+  try {
+    const v: unknown = JSON.parse(Buffer.from(brut, 'base64url').toString('utf8'));
+    if (
+      Array.isArray(v) &&
+      v.length === 2 &&
+      typeof v[0] === 'string' &&
+      typeof v[1] === 'string' &&
+      dateValide(v[0]) &&
+      v[1].isWellFormed() &&
+      !v[1].includes('\0')
+    ) {
+      return [v[0], v[1]];
+    }
+  } catch {
+    // Rien : refusé plus bas.
+  }
+  throw corps('Curseur illisible.', 'curseur');
+}
+
+/** Une date de filtre : absente, ou `AAAA-MM-JJ` valide ; sinon 400 `CORPS`. */
+function dateDeFiltre(valeur: string | undefined, champ: string): string | undefined {
+  if (valeur === undefined || valeur === '') return undefined;
+  if (!dateValide(valeur)) throw corps('Date attendue au format AAAA-MM-JJ.', champ);
+  return valeur;
+}
+
+type LigneLue = Omit<LigneFacture, 'ht' | 'ttc' | 'net_a_payer'> & {
+  ht: string;
+  ttc: string;
+  net_a_payer: string;
+  statut: string | null;
+  reste_du: string | null;
+};
+
+/** La ligne lue (les `bigint` arrivent en texte : des centimes, entiers sûrs) et son statut de paiement. */
+function versLigne(l: LigneLue): { ligne: LigneFacture; statut?: StatutPaiement } {
+  const { statut, reste_du, ...brut } = l;
+  const ligne: LigneFacture = {
+    ...brut,
+    ht: Number(l.ht),
+    ttc: Number(l.ttc),
+    net_a_payer: Number(l.net_a_payer),
+  };
+  // Un avoir n'a pas de ligne dans `suivi_factures` : pas de bloc `paiement`.
+  return statut === null || reste_du === null
+    ? { ligne }
+    : { ligne, statut: { statut, reste_du: Number(reste_du) } };
+}
+
 export function factures(deps: Dependances): Hono<EnvApi> {
   const app = new Hono<EnvApi>();
 
@@ -462,6 +534,86 @@ export function factures(deps: Dependances): Hono<EnvApi> {
       if (echec instanceof MoneyError) return corps('Montant trop grand.', 'lignes');
       throw echec;
     }
+  });
+
+  /** Une facture de l'entreprise de la clé live ; rien pour un autre `id`, un non-UUID ou une clé test. */
+  async function trouver(appelant: Appelant, id: string) {
+    if (appelant.mode === 'test' || !UUID.test(id)) return undefined;
+    const [l] = await systeme(
+      deps.sql,
+      (q) => q<LigneLue[]>`
+        select f.id, f.numero, f.type_code, f.date_emission::text, f.date_echeance::text, f.devise,
+               f.ht, f.ttc, f.net_a_payer, f.pdf_chemin, s.statut, s.reste_du
+          from public.factures f
+          left join public.suivi_factures s on s.facture_id = f.id
+         where f.entreprise_id = ${appelant.entrepriseId} and f.id = ${id}`,
+    );
+    return l && versLigne(l);
+  }
+
+  const introuvable = () => erreurApi(404, 'INTROUVABLE', 'Facture introuvable.');
+
+  // Les routes à segment fixe (`/pdf`) n'entrent pas en conflit avec `/:id` : Hono les distingue.
+  app.get('/factures/:id/pdf', async (c) => {
+    const trouvee = await trouver(c.get('appelant'), c.req.param('id'));
+    if (!trouvee) return introuvable();
+    const octets = await deps.stockage.lire('factures', trouvee.ligne.pdf_chemin);
+    if (!octets) throw new Error('PDF d’une facture émise absent du stockage');
+    return new Response(Buffer.from(octets), {
+      headers: {
+        'content-type': 'application/pdf',
+        'content-disposition': `attachment; filename="${trouvee.ligne.numero.replace(/["\\\r\n]/g, '_')}.pdf"`,
+      },
+    });
+  });
+
+  app.get('/factures/:id', async (c) => {
+    const trouvee = await trouver(c.get('appelant'), c.req.param('id'));
+    if (!trouvee) return introuvable();
+    const debut = Date.now();
+    const url = await deps.stockage.urlSignee('factures', trouvee.ligne.pdf_chemin, DUREE_URL);
+    const expire = new Date(debut + DUREE_URL * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    return c.json(
+      presenterFacture(trouvee.ligne, 'live', { url, expire_le: expire }, trouvee.statut),
+    );
+  });
+
+  app.get('/factures', async (c) => {
+    const appelant = c.get('appelant');
+    const depuis = dateDeFiltre(c.req.query('depuis'), 'depuis');
+    const jusqua = dateDeFiltre(c.req.query('jusqu_a'), 'jusqu_a');
+    const curseur = lireCurseurListe(c.req.query('curseur'));
+    // Une clé test ne lit rien de live (décision 8).
+    if (appelant.mode === 'test') return c.json({ factures: [], suivant: null });
+
+    const e = appelant.entrepriseId;
+    const lues = await systeme(
+      deps.sql,
+      (q) => q<LigneLue[]>`
+        select f.id, f.numero, f.type_code, f.date_emission::text, f.date_echeance::text, f.devise,
+               f.ht, f.ttc, f.net_a_payer, f.pdf_chemin, s.statut, s.reste_du
+          from public.factures f
+          left join public.suivi_factures s on s.facture_id = f.id
+         where f.entreprise_id = ${e}
+           ${depuis ? q`and f.date_emission >= ${depuis}::date` : q``}
+           ${jusqua ? q`and f.date_emission <= ${jusqua}::date` : q``}
+           ${curseur ? q`and (f.date_emission, f.numero) < (${curseur[0]}::date, ${curseur[1]}::text)` : q``}
+         order by f.date_emission desc, f.numero desc
+         limit ${PAR_PAGE + 1}`,
+    );
+    const page = lues.slice(0, PAR_PAGE);
+    const derniere = page.at(-1);
+    const suivant =
+      lues.length > PAR_PAGE && derniere
+        ? coderCurseur([derniere.date_emission, derniere.numero])
+        : null;
+    return c.json({
+      factures: page.map((l) => {
+        const { ligne, statut } = versLigne(l);
+        return presenterFacture(ligne, 'live', undefined, statut);
+      }),
+      suivant,
+    });
   });
 
   return app;

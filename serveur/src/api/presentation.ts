@@ -37,7 +37,8 @@ export interface FactureApi {
   total_ttc: string;
   net_a_payer: string;
   mode: ModeCle;
-  pdf: PdfApi;
+  /** Absent d'une liste : l'URL signée se demande facture par facture. */
+  pdf?: PdfApi;
   paiement?: { statut: string; reste_du: string };
 }
 
@@ -49,7 +50,7 @@ const montant = (centimes: number): string => centsToString(centimes as Cents);
 export function presenterFacture(
   ligne: LigneFacture,
   mode: ModeCle,
-  pdf: PdfApi,
+  pdf: PdfApi | undefined,
   statut?: StatutPaiement,
 ): FactureApi {
   return {
@@ -64,7 +65,7 @@ export function presenterFacture(
     total_ttc: montant(ligne.ttc),
     net_a_payer: montant(ligne.net_a_payer),
     mode,
-    pdf,
+    ...(pdf && { pdf }),
     ...(statut && {
       paiement: { statut: statut.statut, reste_du: montant(statut.reste_du) },
     }),
