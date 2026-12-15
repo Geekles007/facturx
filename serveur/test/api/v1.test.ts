@@ -138,7 +138,17 @@ describe('/v1 : erreurs levées par le cœur', () => {
           throw anomalies([{ code: 'BR-1', path: 'lignes.0', message: 'm' }], 'Facture refusée.');
         });
         a.get('/leve-limite', () => {
-          throw erreur(429, 'LIMITE', 'Trop vite.', { reessayerApres: 7 });
+          throw erreur(429, 'LIMITE', 'Trop vite.', {
+            reessayerApres: new Date(Date.now() + 30_000).toISOString(),
+          });
+        });
+        a.get('/leve-passee', () => {
+          throw erreur(429, 'LIMITE', 'Trop vite.', {
+            reessayerApres: new Date(Date.now() - 5_000).toISOString(),
+          });
+        });
+        a.get('/leve-illisible', () => {
+          throw erreur(429, 'LIMITE', 'Trop vite.', { reessayerApres: 'bientôt' });
         });
         a.get('/leve-champ', () => {
           throw erreur(400, 'CORPS', 'Champ invalide.', { champ: 'x' });
@@ -158,7 +168,11 @@ describe('/v1 : erreurs levées par le cœur', () => {
 
     const l = await appeler('/leve-limite');
     expect(l.status).toBe(429);
-    expect(l.headers.get('retry-after')).toBe('7');
+    const attente = Number(l.headers.get('retry-after'));
+    expect(attente).toBeGreaterThanOrEqual(29);
+    expect(attente).toBeLessThanOrEqual(31);
+    expect((await appeler('/leve-passee')).headers.get('retry-after')).toBe('1');
+    expect((await appeler('/leve-illisible')).headers.get('retry-after')).toBe('60');
     expect((await lire(l)).code).toBe('LIMITE');
 
     const c = await appeler('/leve-champ');
