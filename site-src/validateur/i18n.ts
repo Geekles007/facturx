@@ -28,6 +28,8 @@ export interface Strings {
   notJudged: string;
   /** Pourquoi le SDK ne se prononce pas hors EN 16931. */
   notApplicable: (profile: string) => string;
+  /** Pourquoi les schematrons Factur-X et BR-FR ne jugent pas un UBL. */
+  notApplicableUbl: string;
   download: string;
   analysing: (filename: string) => string;
   interrupted: string;
@@ -62,6 +64,7 @@ const fr: Strings = {
   judgeDetail: {
     sdk: 'modèle EN 16931 et règles françaises',
     cen: 'schematron officiel CII',
+    'cen-ubl': 'schematron officiel UBL',
     facturx: 'schematron du profil 1.09.2',
     'facturx-basicwl': 'schematron du profil 1.09.2',
     'facturx-extended': 'schematron du profil 1.09.2',
@@ -81,6 +84,8 @@ const fr: Strings = {
   notJudged: 'Analyse terminée — profil non couvert, rien n’a été jugé.',
   notApplicable: (profile) =>
     `Le SDK ne couvre que le profil EN 16931 : il ne se prononce pas sur un fichier ${profile}.`,
+  notApplicableUbl:
+    'Les schematrons Factur-X et BR-FR sont écrits pour le CII : ils ne jugent pas un XML UBL.',
   download: 'Télécharger le rapport JSON',
   analysing: (f) => `Analyse de ${f}…`,
   interrupted: 'Analyse interrompue.',
@@ -108,6 +113,7 @@ const en: Strings = {
   judgeDetail: {
     sdk: 'EN 16931 model and French rules',
     cen: 'official CII schematron',
+    'cen-ubl': 'official UBL schematron',
     facturx: 'profile 1.09.2 schematron',
     'facturx-basicwl': 'profile 1.09.2 schematron',
     'facturx-extended': 'profile 1.09.2 schematron',
@@ -127,6 +133,8 @@ const en: Strings = {
   notJudged: 'Analysis complete — profile not covered, nothing was judged.',
   notApplicable: (profile) =>
     `The SDK only covers the EN 16931 profile: it does not rule on the ${profile} profile.`,
+  notApplicableUbl:
+    'The Factur-X and BR-FR schematrons are written for CII: they do not judge a UBL XML file.',
   download: 'Download the JSON report',
   analysing: (f) => `Analysing ${f}…`,
   interrupted: 'Analysis interrupted.',

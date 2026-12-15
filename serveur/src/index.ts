@@ -1,15 +1,25 @@
+import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
-import { creerApp } from './app.js';
+import { creerApp, resumer } from './app.js';
 import { brevoEnvoyeur } from './auth/courriels.js';
 import { creerAuth, fermerAuth } from './auth/index.js';
 import { lireConfig } from './config.js';
 import { connecter } from './db.js';
 import { s3Stockage } from './stockage.js';
+import { creerValidateur } from './validateur.js';
 
 const config = lireConfig();
 const sql = connecter(config.databaseUrl);
 const auth = creerAuth(config, sql, brevoEnvoyeur(config));
-const app = creerApp({ config, sql, stockage: s3Stockage(config), auth });
+// Les jeux de règles de `POST /v1/validations` : `/app/regles` dans l'image, ceux du site en local.
+const validateur = creerValidateur(
+  process.env.FACTURX_REGLES ??
+    fileURLToPath(new URL('../../site/validateur/schemas', import.meta.url)),
+);
+void validateur.prechauffer().catch((e: unknown) => {
+  console.error(JSON.stringify({ regles: 'indisponibles', erreur: resumer(e) }));
+});
+const app = creerApp({ config, sql, stockage: s3Stockage(config), auth, validateur });
 
 const port = Number(process.env.PORT ?? 3000);
 serve({ fetch: app.fetch, port }, () => {

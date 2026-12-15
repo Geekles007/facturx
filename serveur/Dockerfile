@@ -30,6 +30,9 @@ COPY . .
 # Le SDK d'abord (le serveur l'embarque depuis son dist/), puis le serveur : polices copiées dans
 # serveur/polices/, bundles dans serveur/dist/ (index, migrer-cli, purger-cli).
 RUN pnpm build && pnpm serveur:build
+# Les jeux de règles officiels de `POST /v1/validations` (schematrons compilés et bases de codes),
+# téléchargés comme pour le site : site/validateur/schemas/<version>/.
+RUN pnpm validator:fetch
 # Les dépendances de production du serveur seules, sans liens vers l'espace de travail.
 RUN pnpm --filter facturx-serveur deploy --prod --legacy /deploie
 
@@ -46,6 +49,8 @@ COPY --from=build /app/serveur/package.json /app/serveur/LICENSE ./
 COPY --from=build /app/serveur/dist ./dist
 COPY --from=build /app/serveur/migrations ./migrations
 COPY --from=build /app/serveur/polices ./polices
+COPY --from=build /app/site/validateur/schemas ./regles
+ENV FACTURX_REGLES=/app/regles
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

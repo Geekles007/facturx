@@ -27,6 +27,7 @@ import * as importer from './routes/importer.js';
 import * as relancer from './routes/relancer.js';
 import * as suppression from './routes/suppression.js';
 import type { Stockage } from './stockage.js';
+import type { ValidateurDeFichiers } from './validateur.js';
 
 /** Les routes GET de Better Auth qui lisent un jeton dans l'adresse, fermées (voir `creerApp`). */
 const ROUTES_A_JETON = /^\/serveur\/auth\/(verify-email|reset-password)(\/|$)/i;
@@ -37,6 +38,8 @@ export interface Dependances {
   sql: Sql;
   stockage: Stockage;
   auth: Auth;
+  /** Les jeux de règles officiels de `POST /v1/validations`. */
+  validateur: ValidateurDeFichiers;
 }
 
 /** Ce que les middlewares posent sur le contexte : Better Auth, puis l'utilisateur de la session. */

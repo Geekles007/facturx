@@ -27,6 +27,7 @@ import { lireConfig } from '../src/config.ts';
 import { connecter, systeme } from '../src/db.ts';
 import { migrer } from '../src/migrer.ts';
 import { type Bucket, type Stockage, s3Stockage } from '../src/stockage.ts';
+import { creerValidateur } from '../src/validateur.ts';
 
 /** Postgres de la pile (`hôte:port`), MinIO et Mailpit. */
 export const PILE = {
@@ -183,6 +184,14 @@ const prefixes: string[] = [];
  * Un stockage sur MinIO dont tous les chemins sont confinés à un préfixe unique : deux tests ne se
  * croisent pas. `nettoyerStockages()` efface ce qu'ils ont laissé.
  */
+/**
+ * Le validateur des tests, sur les jeux de règles du site (`pnpm validator:fetch`) : chacun n'est lu
+ * qu'à sa première utilisation, les tests qui ne valident rien ne paient rien.
+ */
+export const validateurDeTest = creerValidateur(
+  fileURLToPath(new URL('../../site/validateur/schemas', import.meta.url)),
+);
+
 export function stockageDeTest(): Stockage {
   const reel = s3Stockage(configDeTest);
   const prefixe = `test-${randomUUID()}/`;

@@ -31,6 +31,7 @@ import {
   ouvrirSession,
   stockageDeTest,
   urlDe,
+  validateurDeTest,
 } from '../aide.ts';
 import type { CorpsJson } from './outils.ts';
 
@@ -94,6 +95,7 @@ export async function demarrer(surcharge: Partial<Config> = {}): Promise<void> {
     sql: sqlDeTest,
     stockage: stockageActif,
     auth: authDeTest,
+    validateur: validateurDeTest,
   });
 }
 

@@ -16,6 +16,7 @@ import {
   detruireBases,
   nombreDeCourriels,
   urlDe,
+  validateurDeTest,
 } from './aide.ts';
 
 const ORIGINE = configDeTest.facturxOrigine;
@@ -29,7 +30,7 @@ beforeAll(async () => {
   sql = await baseDeTest();
   const config = { ...configDeTest, databaseUrl: urlDe(sql) };
   auth = creerAuth(config, sql, mailpitEnvoyeur);
-  app = creerApp({ config, sql, stockage: {} as Stockage, auth });
+  app = creerApp({ config, sql, stockage: {} as Stockage, auth, validateur: validateurDeTest });
   // Une route de données type : la session exigée, l'utilisateur rendu.
   app.get('/serveur/essai/moi', exigerSession, (c) => c.json(c.get('utilisateur')));
 });
@@ -174,7 +175,13 @@ describe('inscription', () => {
   it('FACTURX_INSCRIPTIONS fermé : 403 INSCRIPTIONS_FERMEES, ni compte ni courriel ; la connexion reste', async () => {
     const config = { ...configDeTest, databaseUrl: urlDe(sql), facturxInscriptions: false };
     const fermee = creerAuth(config, sql, mailpitEnvoyeur);
-    const appFermee = creerApp({ config, sql, stockage: {} as Stockage, auth: fermee });
+    const appFermee = creerApp({
+      config,
+      sql,
+      stockage: {} as Stockage,
+      auth: fermee,
+      validateur: validateurDeTest,
+    });
     try {
       const ip = nouvelleIp();
       const email = adresse('fermee');

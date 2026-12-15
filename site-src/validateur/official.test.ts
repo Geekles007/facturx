@@ -117,3 +117,19 @@ describe.skipIf(!available)('exemples officiels de France_RFE', () => {
     expect(await runSchematron('extended-ctc-fr', xml)).toEqual([]);
   }, 60_000);
 });
+
+const ublGolden = new URL('../../packages/facturx/test/golden/ubl/simple.xml', import.meta.url)
+  .pathname;
+
+describe.skipIf(!existsSync(join(schemasDir, SEF_FILES['cen-ubl'])))('UBL', () => {
+  it('la facture UBL de référence : acceptée par le SDK et le schematron CEN UBL', async () => {
+    const report = await analyze(
+      { filename: 'facture.xml', bytes: readFileSync(ublGolden) },
+      { extractPdf: async () => undefined, runSchematron },
+    );
+    expect(report.source.kind).toBe('ubl');
+    const statut = Object.fromEntries(report.judges.map((j) => [j.id, j.status]));
+    expect(statut).toMatchObject({ sdk: 'ok', 'cen-ubl': 'ok' });
+    expect(report.ok).toBe(true);
+  }, 60_000);
+});

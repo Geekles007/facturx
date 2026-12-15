@@ -11,6 +11,7 @@ import { compte } from './compte.js';
 import { erreurApi, versErreurApi } from './erreurs.js';
 import { factures } from './factures.js';
 import { compterAppel } from './limites.js';
+import { validations } from './validations.js';
 
 /** Requêtes par minute et par clé, toutes routes. */
 const REQUETES_PAR_MINUTE = 120;
@@ -62,6 +63,7 @@ export function routesApi(deps: Dependances, ajouter?: (app: Hono<EnvApi>) => vo
 
   app.route('/', compte(deps));
   app.route('/', factures(deps));
+  app.route('/', validations(deps));
   ajouter?.(app);
 
   app.all('*', () => erreurApi(404, 'INTROUVABLE', 'Cette adresse n’existe pas.'));

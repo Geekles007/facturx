@@ -47,6 +47,7 @@ import {
   PILE,
   stockageDeTest,
   urlDe,
+  validateurDeTest,
 } from './aide.ts';
 
 const ACTIF = process.env.FACTURX_MIGRATION_TESTS === '1';
@@ -377,7 +378,7 @@ interface Serveur {
 function serveurSur(sql: Sql, stockage: Stockage): Serveur {
   const config = { ...configDeTest, databaseUrl: urlDe(sql) };
   const auth = creerAuth(config, sql, mailpitEnvoyeur);
-  return { app: creerApp({ config, sql, stockage, auth }), auth };
+  return { app: creerApp({ config, sql, stockage, auth, validateur: validateurDeTest }), auth };
 }
 
 async function appeler(

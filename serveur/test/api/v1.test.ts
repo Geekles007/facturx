@@ -4,6 +4,7 @@ import { erreurApi, versErreurApi } from '../../src/api/erreurs.ts';
 import { routesApi } from '../../src/api/index.ts';
 import * as offres from '../../src/api/offres.ts';
 import { anomalies, erreur } from '../../src/commun/erreurs.ts';
+import { validateurDeTest } from '../aide.ts';
 import { app, arreter, config, creerCompte, demarrer, sql, stockage } from '../routes/harnais.ts';
 import { appelerApi, cleDe, demanderSuppression } from './aide.ts';
 
@@ -133,7 +134,13 @@ describe('/v1 : erreurs levées par le cœur', () => {
     const compte = await creerCompte();
     const cle = await cleDe(compte);
     const sousApp = routesApi(
-      { config: config(), sql: sql(), stockage: stockage(), auth: undefined as never },
+      {
+        config: config(),
+        sql: sql(),
+        stockage: stockage(),
+        auth: undefined as never,
+        validateur: validateurDeTest,
+      },
       (a) => {
         a.get('/leve-anomalies', () => {
           throw anomalies([{ code: 'BR-1', path: 'lignes.0', message: 'm' }], 'Facture refusée.');

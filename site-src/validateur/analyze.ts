@@ -7,15 +7,22 @@
 import {
   FacturXParseError,
   fromCiiXml,
+  type Invoice,
   type Issue,
+  parseUblDocument,
+  parseXml,
   readCiiGuideline,
+  UBL_NAMESPACES,
   validateInvoice,
+  type XmlNode,
+  XmlParseError,
 } from 'facturx-sdk';
 
 /** Identifiants des jeux de règles, dans l'ordre d'affichage. */
 export const JUDGES = [
   { id: 'sdk', name: 'facturx-sdk', detail: 'modèle EN 16931 et règles françaises' },
   { id: 'cen', name: 'EN 16931 (CEN)', detail: 'schematron officiel CII' },
+  { id: 'cen-ubl', name: 'EN 16931 (CEN) UBL', detail: 'schematron officiel UBL' },
   { id: 'facturx', name: 'Factur-X EN 16931', detail: 'schematron du profil 1.09.2' },
   { id: 'facturx-basicwl', name: 'Factur-X BASIC WL', detail: 'schematron du profil 1.09.2' },
   { id: 'facturx-extended', name: 'Factur-X EXTENDED', detail: 'schematron du profil 1.09.2' },
@@ -130,7 +137,8 @@ export interface DocumentInfo {
 }
 
 export interface AnalysisReport {
-  source: { kind: 'pdf' | 'xml'; filename: string; bytes: number };
+  /** `xml` : un XML CII ; `ubl` : un XML UBL 2.1 ; `pdf` : un PDF Factur-X (CII embarqué). */
+  source: { kind: 'pdf' | 'xml' | 'ubl'; filename: string; bytes: number };
   document: DocumentInfo;
   /** Profil reconnu à son BT-24, qui fixe les jeux de règles appliqués. */
   profile?: { id: ProfileId; name: string } | undefined;
@@ -139,7 +147,7 @@ export interface AnalysisReport {
   judges: JudgeReport[];
   /** Vrai seulement si chaque juge applicable s'est prononcé sans relever d'anomalie bloquante. */
   ok: boolean;
-  /** Échec avant toute analyse (PDF illisible, XML absent ou hors CII). */
+  /** Échec avant toute analyse (PDF illisible, XML absent, ni CII ni UBL). */
   error?: { code: string; message: string; path?: string | undefined };
 }
 
@@ -209,6 +217,69 @@ export function simplifyLocation(location: string): string {
 
 const blocking = (findings: Finding[]) => findings.some((f) => f.severity !== 'tolerated');
 
+/** La syntaxe d'un XML, reconnue à sa racine. */
+type Syntax = 'cii' | 'ubl' | undefined;
+
+const RSM = 'urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100';
+const CBC = 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2';
+
+function syntaxOf(root: XmlNode): Syntax {
+  if (root.ns === RSM && root.local === 'CrossIndustryInvoice') return 'cii';
+  if (root.ns === UBL_NAMESPACES.invoice && root.local === 'Invoice') return 'ubl';
+  if (root.ns === UBL_NAMESPACES.creditNote && root.local === 'CreditNote') return 'ubl';
+  return undefined;
+}
+
+const ublText = (root: XmlNode, local: string): string | undefined =>
+  root.children.find((c) => c.ns === CBC && c.local === local)?.text.trim() || undefined;
+
+/**
+ * Le profil d'un UBL d'après sa spécification (BT-24) : l'EN 16931 lui-même ou l'une de ses
+ * restrictions (`#compliant#`, Peppol BIS par exemple), que le schematron CEN UBL juge entièrement.
+ * Une extension (`#conformant#`) ou une autre spécification n'a pas de jeu de règles ici.
+ */
+function ublProfile(guidelineId: string): (typeof PROFILES)[number] | undefined {
+  const en16931 = PROFILES[0];
+  const base = en16931.guidelines[0];
+  return guidelineId === base || guidelineId.startsWith(`${base}#compliant#`) ? en16931 : undefined;
+}
+
+/** Le juge SDK : la facture lue (`read`) puis validée ; une lecture impossible est un échec. */
+function sdkJudge(read: () => Invoice): JudgeReport {
+  const sdk: JudgeReport = { ...judgeMeta('sdk'), status: 'ok', findings: [] };
+  try {
+    const result = validateInvoice(read());
+    sdk.findings = result.issues.map(issueToFinding);
+    sdk.status = result.ok ? 'ok' : 'failed';
+  } catch (error) {
+    if (!(error instanceof FacturXParseError)) throw error;
+    sdk.status = 'failed';
+    sdk.note = "Le SDK n'a pas pu construire une facture typée à partir de ce document.";
+    sdk.findings = [
+      { code: error.code, message: error.message, path: error.path, severity: 'fatal' },
+    ];
+  }
+  return sdk;
+}
+
+/** Exécute un schematron et en fait un rapport de juge ; un moteur en échec laisse le juge `skipped`. */
+async function schematronJudge(id: SchematronId, xml: string, deps: AnalyzeDeps) {
+  const judge: JudgeReport = { ...judgeMeta(id), status: 'ok', findings: [] };
+  deps.onProgress?.(`Schematron ${judge.name}`);
+  try {
+    const failures = await deps.runSchematron(id, xml);
+    judge.findings = failures.map(failureToFinding);
+    judge.status = blocking(judge.findings) ? 'failed' : 'ok';
+  } catch (error) {
+    judge.status = 'skipped';
+    judge.note = (error as Error).message;
+  }
+  return judge;
+}
+
+const UNKNOWN_FORMAT_MESSAGE =
+  'Ce XML n’est ni une facture CII (rsm:CrossIndustryInvoice) ni une facture UBL 2.1 (Invoice ou CreditNote).';
+
 /** Analyse un fichier Factur-X (PDF ou XML) et renvoie le verdict de chaque juge. */
 export async function analyze(
   file: { filename: string; bytes: Uint8Array },
@@ -249,6 +320,20 @@ export async function analyze(
     xml = new TextDecoder('utf-8').decode(file.bytes).replace(/^﻿/, '');
   }
 
+  // La syntaxe se lit à la racine : CII (seule admise dans un PDF Factur-X) ou UBL.
+  let root: XmlNode;
+  try {
+    root = parseXml(xml);
+  } catch (error) {
+    if (error instanceof XmlParseError) return fail('MALFORMED', error.message);
+    throw error;
+  }
+  const syntax = syntaxOf(root);
+  if (syntax === undefined || (syntax === 'ubl' && kind === 'pdf')) {
+    return fail('UNKNOWN_FORMAT', UNKNOWN_FORMAT_MESSAGE, root.name);
+  }
+  if (syntax === 'ubl') return analyzeUbl(report, root, xml, deps);
+
   let profile: (typeof PROFILES)[number] | undefined;
   try {
     const { guidelineId, businessProcessId } = readCiiGuideline(xml);
@@ -268,44 +353,67 @@ export async function analyze(
   report.profile = { id: profile.id, name: profile.name };
 
   // Juge 1 — le SDK : lecture en objet typé puis validation complète. Il ne couvre que l'EN 16931.
-  const sdk: JudgeReport = { ...judgeMeta('sdk'), status: 'ok', findings: [] };
   if (profile.id !== 'en16931') {
-    sdk.status = 'na';
-    sdk.note = `Le SDK ne couvre que le profil EN 16931 : il ne se prononce pas sur un fichier ${profile.name}.`;
+    report.judges.push({
+      ...judgeMeta('sdk'),
+      status: 'na',
+      note: `Le SDK ne couvre que le profil EN 16931 : il ne se prononce pas sur un fichier ${profile.name}.`,
+      findings: [],
+    });
   } else {
     deps.onProgress?.(deps.steps?.sdk ?? 'Lecture et validation par le SDK');
-    try {
-      const invoice = fromCiiXml(xml, { validate: false });
-      const result = validateInvoice(invoice);
-      sdk.findings = result.issues.map(issueToFinding);
-      sdk.status = result.ok ? 'ok' : 'failed';
-    } catch (error) {
-      if (!(error instanceof FacturXParseError)) throw error;
-      sdk.status = 'failed';
-      sdk.note = "Le SDK n'a pas pu construire une facture typée à partir de ce document.";
-      sdk.findings = [
-        { code: error.code, message: error.message, path: error.path, severity: 'fatal' },
-      ];
-    }
+    report.judges.push(sdkJudge(() => fromCiiXml(xml, { validate: false })));
   }
-  report.judges.push(sdk);
 
   // Les schematrons officiels du profil, sur le XML tel quel, même si le SDK a échoué.
   for (const id of profile.schematrons) {
-    const judge: JudgeReport = { ...judgeMeta(id), status: 'ok', findings: [] };
-    deps.onProgress?.(`Schematron ${judge.name}`);
-    try {
-      const failures = await deps.runSchematron(id, xml);
-      judge.findings = failures.map(failureToFinding);
-      judge.status = blocking(judge.findings) ? 'failed' : 'ok';
-    } catch (error) {
-      judge.status = 'skipped';
-      judge.note = (error as Error).message;
-    }
-    report.judges.push(judge);
+    report.judges.push(await schematronJudge(id, xml, deps));
   }
 
   // Un juge qui n'a pas pu s'exécuter n'est pas un juge satisfait : le verdict reste incomplet.
+  report.ok = report.judges.every((j) => j.status === 'ok' || j.status === 'na');
+  return report;
+}
+
+/**
+ * Un XML UBL 2.1 : le SDK (la lecture UBL donne le même `Invoice` que le CII) et le schematron CEN
+ * UBL. Les schematrons Factur-X et BR-FR, écrits pour le CII, ne s'y appliquent pas.
+ */
+async function analyzeUbl(
+  report: AnalysisReport,
+  root: XmlNode,
+  xml: string,
+  deps: AnalyzeDeps,
+): Promise<AnalysisReport> {
+  report.source.kind = 'ubl';
+  const guidelineId = ublText(root, 'CustomizationID');
+  if (guidelineId === undefined) {
+    report.error = {
+      code: 'MISSING',
+      message: 'Identifiant de spécification absent (BT-24)',
+      path: `${root.local}/cbc:CustomizationID`,
+    };
+    return report;
+  }
+  report.document.guidelineId = guidelineId;
+  report.document.businessProcessId = ublText(root, 'ProfileID');
+  const profile = ublProfile(guidelineId);
+  if (!profile) {
+    report.unsupportedProfile = true;
+    return report;
+  }
+  report.profile = { id: profile.id, name: profile.name };
+
+  deps.onProgress?.(deps.steps?.sdk ?? 'Lecture et validation par le SDK');
+  report.judges.push(sdkJudge(() => parseUblDocument(xml).invoice));
+  report.judges.push(await schematronJudge('cen-ubl', xml, deps));
+  report.judges.push({
+    ...judgeMeta('facturx'),
+    status: 'na',
+    note: 'Les schematrons Factur-X et BR-FR sont écrits pour le CII : ils ne jugent pas un UBL.',
+    findings: [],
+  });
+
   report.ok = report.judges.every((j) => j.status === 'ok' || j.status === 'na');
   return report;
 }
