@@ -1,7 +1,9 @@
 /**
  * La validation de fichiers de `POST /v1/validations` : l'orchestration du validateur en ligne
  * (`site-src/validateur/analyze.ts`), avec Saxon-JS sous Node pour les schematrons officiels et
- * l'extraction Factur-X du SDK pour les PDF.
+ * l'extraction Factur-X du SDK pour les PDF. Le serveur ne l'appelle pas lui-même : il tourne dans le
+ * travailleur des validations (`validateur-travailleur.ts`, lancé par `validateur-isole.ts`), car
+ * Saxon juge en mode synchrone.
  *
  * Les jeux de règles sont ceux du site (`pnpm validator:fetch`) : `<dossier>/<RULES_VERSION>/*.sef.json.gz`,
  * chacun lu et décompressé à sa première utilisation, puis gardé en mémoire. Les bases de codes que
@@ -33,11 +35,16 @@ import {
 } from '../../site-src/validateur/analyze.ts';
 import { parseSvrl, RULES_VERSION, SEF_FILES } from '../../site-src/validateur/regles.ts';
 import { PLAFOND_CORPS } from './commun/corps.js';
+import { PLAFOND_XML } from './validateur-commun.js';
 
 /** Le rapport du validateur, et la facture lue quand le document en est une (pour son résumé). */
 export type RapportDeValidation = AnalysisReport & { facture?: Invoice | undefined };
 
 export interface ValidateurDeFichiers {
+  /**
+   * Le rapport du fichier. Le validateur isolé (`validateur-isole.ts`) rejette par `AnalyseRefusee`
+   * une analyse qu'il ne mène pas à terme (file pleine, échéance dépassée).
+   */
   analyser(fichier: { filename: string; bytes: Uint8Array }): Promise<RapportDeValidation>;
   /** Charge tous les jeux de règles : la première validation n'attend pas leur lecture. */
   prechauffer(): Promise<void>;
@@ -47,12 +54,12 @@ export interface ValidateurDeFichiers {
 export const DOCTYPE = /<!doctype/i;
 
 /**
- * Les limites de lecture d'un PDF reçu : le PDF et son XML au plus 10 Mio (`PLAFOND_CORPS`), comme
- * un XML envoyé seul, et non les 64 Mio que le SDK admet par défaut.
+ * Les limites de lecture d'un PDF reçu : le PDF au plus 10 Mio (`PLAFOND_CORPS`), son XML 2 Mio
+ * (`PLAFOND_XML`), comme un XML envoyé seul, et non les 64 Mio que le SDK admet par défaut.
  */
 export const LIMITES: Limits = {
   ...DEFAULT_LIMITS,
-  xmlBytes: PLAFOND_CORPS,
+  xmlBytes: PLAFOND_XML,
   pdfBytes: PLAFOND_CORPS,
 };
 

@@ -212,7 +212,8 @@
     <li>Le verdict <code>valide</code> est vrai si aucun juge ne signale d’<code>erreur</code>. Les juges sont <code>sdk</code>, <code>schematron-en16931</code>, <code>schematron-facturx</code>, <code>schematron-facturx-basicwl</code>, <code>schematron-facturx-extended</code>, <code>schematron-extended-ctc-fr</code> et <code>regles-francaises</code>&nbsp;; les gravités sont <code>erreur</code>, <code>avertissement</code> et <code>toleree</code>.</li>
     <li>Profils contrôlés&nbsp;: EN 16931, BASIC WL, EXTENDED et EXTENDED-CTC-FR en CII, EN 16931 en UBL. Un profil sans jeu de règles officiel (MINIMUM, BASIC, UBL hors EN 16931) répond 200 avec <code>valide: false</code> et un contrôle <code>profil</code> qui dit quels profils sont contrôlés.</li>
     <li><b>La conformité PDF/A-3 du PDF n’est pas contrôlée</b>&nbsp;: seul le XML embarqué est jugé.</li>
-    <li>Le PDF et le XML qu’il embarque font 10&nbsp;Mio au plus&nbsp;; un XML embarqué trop gros donne 422 <code>AUCUN_XML</code>. Un fichier illisible (422) compte dans le quota.</li>
+    <li>Un PDF fait 10&nbsp;Mio au plus&nbsp;; le XML jugé, envoyé seul ou embarqué dans le PDF, 2&nbsp;Mio. Un XML envoyé seul plus gros donne 413 <code>TAILLE</code>, un XML embarqué plus gros 422 <code>AUCUN_XML</code>. Un fichier illisible (422) compte dans le quota.</li>
+    <li>L’analyse d’un fichier dure 20&nbsp;secondes au plus&nbsp;: au-delà, elle est interrompue (422 <code>DELAI</code>). Les validations s’analysent une à une&nbsp;; trois au plus attendent leur tour, et au-delà la demande est refusée (429 <code>LIMITE</code>, <code>Retry-After: 15</code>). Ni l’une ni l’autre ne compte dans le quota, pas plus qu’une erreur du serveur (500).</li>
     <li>Les messages des juges restent dans leur langue d’origine (schematrons officiels en anglais, SDK en français).</li>
     </ul>
     </section>
@@ -228,7 +229,10 @@
     <tr><td>Factures émises par l’API (offre Découverte)</td><td>10 par mois civil (heure de Paris)</td></tr>
     <tr><td>Validations (offre Découverte)</td><td>100 par mois civil</td></tr>
     <tr><td>Clés live actives (offre Découverte)</td><td>1 (10 clés actives au plus, live et test)</td></tr>
-    <tr><td>Corps de requête, fichier à valider</td><td>10&nbsp;Mio</td></tr>
+    <tr><td>Corps de requête, PDF à valider</td><td>10&nbsp;Mio</td></tr>
+    <tr><td>XML à valider (envoyé seul ou embarqué dans un PDF)</td><td>2&nbsp;Mio</td></tr>
+    <tr><td>Analyse d’un fichier</td><td>20&nbsp;secondes (422 <code>DELAI</code> au-delà)</td></tr>
+    <tr><td>Validations en attente</td><td>3, en plus de celle en cours (429 <code>LIMITE</code>, <code>Retry-After: 15</code>)</td></tr>
     <tr><td>URL signée du PDF</td><td>3&nbsp;600 secondes</td></tr>
     </tbody>
     </table>
@@ -255,14 +259,15 @@
     <tr><td><code>DATE</code></td><td>409</td><td>Date d’émission refusée : postérieure à aujourd’hui, ou antérieure à la dernière facture (ou au 1er janvier d’une numérotation annuelle). <code>details</code> donne les bornes.</td></tr>
     <tr><td><code>DOUBLON</code></td><td>409</td><td>Le numéro à attribuer est déjà pris et le gabarit n’en offre pas d’autre.</td></tr>
     <tr><td><code>IDEMPOTENCE</code></td><td>409</td><td>Cette <code>Idempotency-Key</code> a déjà servi avec un autre corps.</td></tr>
-    <tr><td><code>TAILLE</code></td><td>413</td><td>Corps ou fichier de plus de 10&nbsp;Mio.</td></tr>
+    <tr><td><code>TAILLE</code></td><td>413</td><td>Corps ou PDF de plus de 10&nbsp;Mio, ou XML à valider de plus de 2&nbsp;Mio.</td></tr>
     <tr><td><code>TYPE</code></td><td>415</td><td>Type de fichier non pris en charge (validations : PDF ou XML).</td></tr>
     <tr><td><code>ANOMALIES</code></td><td>422</td><td>La facture ne respecte pas les règles EN 16931 ou françaises. <code>anomalies</code> liste les règles en défaut.</td></tr>
     <tr><td><code>ORIGINE</code></td><td>422</td><td>L’avoir cite une facture que l’entreprise n’a pas émise.</td></tr>
-    <tr><td><code>AUCUN_XML</code></td><td>422</td><td>Validations : le PDF ne porte aucun XML Factur-X lisible (ou il dépasse 10&nbsp;Mio).</td></tr>
+    <tr><td><code>AUCUN_XML</code></td><td>422</td><td>Validations : le PDF ne porte aucun XML Factur-X lisible (ou il dépasse 2&nbsp;Mio).</td></tr>
     <tr><td><code>XML_ILLISIBLE</code></td><td>422</td><td>Validations : XML mal formé ou refusé (une déclaration <code>DOCTYPE</code> est refusée).</td></tr>
     <tr><td><code>FORMAT_INCONNU</code></td><td>422</td><td>Validations : le XML n’est ni du CII ni de l’UBL lisible.</td></tr>
-    <tr><td><code>LIMITE</code></td><td>429</td><td>Trop de requêtes. L’en-tête <code>Retry-After</code> dit combien de secondes attendre.</td></tr>
+    <tr><td><code>DELAI</code></td><td>422</td><td>Validations : l’analyse du fichier a dépassé 20&nbsp;secondes. La validation n’est pas décomptée.</td></tr>
+    <tr><td><code>LIMITE</code></td><td>429</td><td>Trop de requêtes, ou trop de validations en attente. L’en-tête <code>Retry-After</code> dit combien de secondes attendre.</td></tr>
     <tr><td><code>REQUETE</code></td><td>4xx</td><td>Autre refus de requête : le statut varie, <code>message</code> dit le motif.</td></tr>
     <tr><td><code>INTERNE</code></td><td>500</td><td>Erreur du serveur. <code>details.requete</code> est l’identifiant à citer.</td></tr>
     </tbody>

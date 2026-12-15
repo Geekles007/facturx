@@ -6,18 +6,20 @@ import { creerAuth, fermerAuth } from './auth/index.js';
 import { lireConfig } from './config.js';
 import { connecter } from './db.js';
 import { s3Stockage } from './stockage.js';
-import { creerValidateur } from './validateur.js';
+import { creerValidateurIsole } from './validateur-isole.js';
 
 const config = lireConfig();
 const sql = connecter(config.databaseUrl);
 const auth = creerAuth(config, sql, brevoEnvoyeur(config));
 // Les jeux de règles de `POST /v1/validations` : `/app/regles` dans l'image, ceux du site en local.
-const validateur = creerValidateur(
+// L'analyse tourne dans un travailleur (`dist/validateur-travailleur.js`), qui les charge au démarrage.
+const validateur = creerValidateurIsole(
   process.env.FACTURX_REGLES ??
     fileURLToPath(new URL('../../site/validateur/schemas', import.meta.url)),
 );
-// En production (ou quand le dossier est imposé), des règles absentes arrêtent le démarrage : sinon le
-// conteneur passerait son contrôle de santé et chaque validation, décomptée, finirait en 500.
+// Le travailleur dit s'il a chargé les règles avant que le serveur écoute. En production (ou quand le
+// dossier est imposé), des règles absentes arrêtent le démarrage : sinon le conteneur passerait son
+// contrôle de santé et chaque validation finirait en 500.
 try {
   await validateur.prechauffer();
 } catch (e) {

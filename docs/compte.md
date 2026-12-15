@@ -224,6 +224,8 @@ Coolify construit et déploie l'application `serveur` et le site à chaque push 
 
 **Les règles de validation.** `POST /v1/validations` s'appuie sur les schematrons officiels. En production, **le serveur refuse de démarrer si les règles manquent** (`FACTURX_REGLES`, qui vaut `/app/regles` dans l'image) : il écrit `{"regles":"indisponibles",…}` et sort en 1. Le build Docker les **télécharge** (`pnpm validator:fetch`) : il lui faut donc le **réseau au moment de la construction**. Un build sans réseau échoue, il ne produit pas une image sans règles.
 
+**L'analyse des fichiers** tourne dans un travailleur (`dist/validateur-travailleur.js`, à côté de `dist/index.js`), qui charge les règles au démarrage : le serveur n'écoute qu'une fois qu'il a répondu. Une analyse à la fois, trois au plus en attente (au-delà, 429 `LIMITE` avec `Retry-After: 15`) ; 20 s au plus chacune (au-delà, le travailleur est arrêté puis relancé, et la réponse est 422 `DELAI`). Le XML jugé fait 2 Mio au plus, le PDF 10 Mio. Ni `LIMITE`, ni `DELAI`, ni une erreur du serveur ne consomment de validation. Le contrôle de santé et le Studio ne l'attendent jamais.
+
 **Mise en service**, dans l'ordre :
 
 1. **DNS** : chez le registraire de `ibird.dev`, créer l'enregistrement `api` en `A` vers `<ip-du-serveur>` (le serveur de Coolify, comme pour `facturx`). Ajouter l'enregistrement `AAAA` seulement si le site en a un.

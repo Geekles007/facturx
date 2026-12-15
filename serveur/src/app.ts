@@ -83,7 +83,8 @@ export type CodeErreur =
   | 'TYPE'
   | 'AUCUN_XML'
   | 'XML_ILLISIBLE'
-  | 'FORMAT_INCONNU';
+  | 'FORMAT_INCONNU'
+  | 'DELAI';
 
 /** Le code d'une `HTTPException` de Hono (un corps trop gros, par exemple), selon son statut. */
 function codeDuStatut(statut: number): CodeErreur {

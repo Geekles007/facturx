@@ -156,7 +156,7 @@
             }
           },
           "413": {
-            "description": "Corps de plus de 10 Mio (`TAILLE`).",
+            "description": "Corps trop gros (`TAILLE`) : 10 Mio au plus, 2 Mio pour un XML à valider.",
             "content": {
               "application/json": {
                 "schema": {
@@ -166,7 +166,7 @@
             }
           },
           "422": {
-            "description": "Facture ou fichier refusé (`ANOMALIES`, `ORIGINE`, `AUCUN_XML`, `XML_ILLISIBLE`, `FORMAT_INCONNU`).",
+            "description": "Facture ou fichier refusé (`ANOMALIES`, `ORIGINE`, `AUCUN_XML`, `XML_ILLISIBLE`, `FORMAT_INCONNU`), ou analyse de plus de 20 s (`DELAI`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -176,7 +176,7 @@
             }
           },
           "429": {
-            "description": "Trop de requêtes (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
+            "description": "Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
             "content": {
               "application/json": {
                 "schema": {
@@ -283,7 +283,7 @@
             }
           },
           "429": {
-            "description": "Trop de requêtes (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
+            "description": "Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
             "content": {
               "application/json": {
                 "schema": {
@@ -376,7 +376,7 @@
             }
           },
           "429": {
-            "description": "Trop de requêtes (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
+            "description": "Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
             "content": {
               "application/json": {
                 "schema": {
@@ -470,7 +470,7 @@
             }
           },
           "429": {
-            "description": "Trop de requêtes (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
+            "description": "Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
             "content": {
               "application/json": {
                 "schema": {
@@ -508,7 +508,7 @@
           "Validations"
         ],
         "summary": "Valider un fichier de facture",
-        "description": "Juge un PDF Factur-X (`application/pdf`) ou un XML CII ou UBL (`application/xml`) avec les règles officielles, sans rien conserver. Le fichier, comme le XML embarqué d’un PDF, pèse 10 Mio au plus. La conformité PDF/A-3 n’est pas contrôlée. Un profil sans jeu de règles officiel (MINIMUM, BASIC, UBL hors EN 16931) répond 200 `valide: false` avec un contrôle `profil`. Les messages des juges restent dans leur langue d’origine.",
+        "description": "Juge un PDF Factur-X (`application/pdf`) ou un XML CII ou UBL (`application/xml`) avec les règles officielles, sans rien conserver. Un PDF pèse 10 Mio au plus ; le XML jugé, envoyé seul ou embarqué dans le PDF, 2 Mio. L’analyse dure 20 s au plus (sinon 422 `DELAI`) ; trois au plus attendent leur tour (sinon 429 `LIMITE`, `Retry-After: 15`) ; ni l’une ni l’autre ne décompte de validation. La conformité PDF/A-3 n’est pas contrôlée. Un profil sans jeu de règles officiel (MINIMUM, BASIC, UBL hors EN 16931) répond 200 `valide: false` avec un contrôle `profil`. Les messages des juges restent dans leur langue d’origine.",
         "requestBody": {
           "required": true,
           "content": {
@@ -568,7 +568,7 @@
             }
           },
           "413": {
-            "description": "Corps de plus de 10 Mio (`TAILLE`).",
+            "description": "Corps trop gros (`TAILLE`) : 10 Mio au plus, 2 Mio pour un XML à valider.",
             "content": {
               "application/json": {
                 "schema": {
@@ -588,7 +588,7 @@
             }
           },
           "422": {
-            "description": "Facture ou fichier refusé (`ANOMALIES`, `ORIGINE`, `AUCUN_XML`, `XML_ILLISIBLE`, `FORMAT_INCONNU`).",
+            "description": "Facture ou fichier refusé (`ANOMALIES`, `ORIGINE`, `AUCUN_XML`, `XML_ILLISIBLE`, `FORMAT_INCONNU`), ou analyse de plus de 20 s (`DELAI`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -598,7 +598,7 @@
             }
           },
           "429": {
-            "description": "Trop de requêtes (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
+            "description": "Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
             "content": {
               "application/json": {
                 "schema": {
@@ -669,7 +669,7 @@
             }
           },
           "429": {
-            "description": "Trop de requêtes (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
+            "description": "Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1440,6 +1440,7 @@
               "AUCUN_XML",
               "XML_ILLISIBLE",
               "FORMAT_INCONNU",
+              "DELAI",
               "LIMITE",
               "REQUETE",
               "INTERNE"

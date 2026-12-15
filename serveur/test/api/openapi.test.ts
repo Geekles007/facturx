@@ -35,6 +35,7 @@ const CODES_ERREUR = [
   'AUCUN_XML',
   'XML_ILLISIBLE',
   'FORMAT_INCONNU',
+  'DELAI',
   'LIMITE',
   'REQUETE',
   'INTERNE',
@@ -47,10 +48,10 @@ const DESCRIPTIONS_ERREUR: Record<number, string> = {
   403: 'Adresse non confirmée, suppression demandée ou SIREN du profil absent (`NON_CONFIRME`, `SUPPRESSION`, `PROFIL`).',
   404: 'Ressource introuvable (`INTROUVABLE`).',
   409: 'Date refusée, numéro pris ou clé d’idempotence réutilisée (`DATE`, `DOUBLON`, `IDEMPOTENCE`).',
-  413: 'Corps de plus de 10 Mio (`TAILLE`).',
+  413: 'Corps trop gros (`TAILLE`) : 10 Mio au plus, 2 Mio pour un XML à valider.',
   415: 'Type de fichier non pris en charge (`TYPE`).',
-  422: 'Facture ou fichier refusé (`ANOMALIES`, `ORIGINE`, `AUCUN_XML`, `XML_ILLISIBLE`, `FORMAT_INCONNU`).',
-  429: 'Trop de requêtes (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.',
+  422: 'Facture ou fichier refusé (`ANOMALIES`, `ORIGINE`, `AUCUN_XML`, `XML_ILLISIBLE`, `FORMAT_INCONNU`), ou analyse de plus de 20 s (`DELAI`).',
+  429: 'Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.',
   500: 'Erreur interne (`INTERNE`) ; `details.requete` est à citer au support.',
 };
 
@@ -286,8 +287,10 @@ function construireOpenApi(): Record<string, unknown> {
           summary: 'Valider un fichier de facture',
           description:
             'Juge un PDF Factur-X (`application/pdf`) ou un XML CII ou UBL (`application/xml`) avec les ' +
-            'règles officielles, sans rien conserver. Le fichier, comme le XML embarqué d’un PDF, pèse ' +
-            '10 Mio au plus. La conformité PDF/A-3 n’est pas contrôlée. Un profil sans jeu de règles ' +
+            'règles officielles, sans rien conserver. Un PDF pèse 10 Mio au plus ; le XML jugé, envoyé ' +
+            'seul ou embarqué dans le PDF, 2 Mio. L’analyse dure 20 s au plus (sinon 422 `DELAI`) ; ' +
+            'trois au plus attendent leur tour (sinon 429 `LIMITE`, `Retry-After: 15`) ; ni l’une ni ' +
+            'l’autre ne décompte de validation. La conformité PDF/A-3 n’est pas contrôlée. Un profil sans jeu de règles ' +
             'officiel (MINIMUM, BASIC, UBL hors EN 16931) répond 200 `valide: false` avec un contrôle ' +
             '`profil`. Les messages des juges restent dans leur langue d’origine.',
           requestBody: {

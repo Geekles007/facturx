@@ -212,7 +212,8 @@
     <li><code>valide</code> is true when no judge reports an <code>erreur</code>. The judges are <code>sdk</code>, <code>schematron-en16931</code>, <code>schematron-facturx</code>, <code>schematron-facturx-basicwl</code>, <code>schematron-facturx-extended</code>, <code>schematron-extended-ctc-fr</code> and <code>regles-francaises</code>; severities are <code>erreur</code>, <code>avertissement</code> (warning) and <code>toleree</code> (tolerated).</li>
     <li>Checked profiles: EN 16931, BASIC WL, EXTENDED and EXTENDED-CTC-FR in CII, EN 16931 in UBL. A profile without an official rule set (MINIMUM, BASIC, UBL outside EN 16931) answers 200 with <code>valide: false</code> and a <code>profil</code> check saying which profiles are checked.</li>
     <li><b>PDF/A-3 conformance of the PDF is not checked</b>: only the embedded XML is judged.</li>
-    <li>The PDF and the XML it embeds are each 10&nbsp;MiB at most; an oversized embedded XML returns 422 <code>AUCUN_XML</code>. An unreadable file (422) still counts against the quota.</li>
+    <li>A PDF is 10&nbsp;MiB at most; the judged XML, sent alone or embedded in the PDF, 2&nbsp;MiB. A larger XML sent alone returns 413 <code>TAILLE</code>, a larger embedded XML 422 <code>AUCUN_XML</code>. An unreadable file (422) still counts against the quota.</li>
+    <li>Analysing a file takes 20&nbsp;seconds at most: beyond that it is stopped (422 <code>DELAI</code>). Validations are analysed one at a time; at most three wait for their turn, and beyond that the request is refused (429 <code>LIMITE</code>, <code>Retry-After: 15</code>). Neither counts against the quota, nor does a server error (500).</li>
     <li>Judge messages stay in their original language (official schematrons in English, SDK in French).</li>
     </ul>
     </section>
@@ -228,7 +229,10 @@
     <tr><td>Invoices issued through the API (Découverte plan)</td><td>10 per calendar month (Paris time)</td></tr>
     <tr><td>Validations (Découverte plan)</td><td>100 per calendar month</td></tr>
     <tr><td>Active live keys (Découverte plan)</td><td>1 (10 active keys at most, live and test together)</td></tr>
-    <tr><td>Request body, file to validate</td><td>10&nbsp;MiB</td></tr>
+    <tr><td>Request body, PDF to validate</td><td>10&nbsp;MiB</td></tr>
+    <tr><td>XML to validate (sent alone or embedded in a PDF)</td><td>2&nbsp;MiB</td></tr>
+    <tr><td>Analysis of a file</td><td>20&nbsp;seconds (422 <code>DELAI</code> beyond)</td></tr>
+    <tr><td>Waiting validations</td><td>3, besides the one running (429 <code>LIMITE</code>, <code>Retry-After: 15</code>)</td></tr>
     <tr><td>Signed PDF URL</td><td>3,600 seconds</td></tr>
     </tbody>
     </table>
@@ -255,14 +259,15 @@
     <tr><td><code>DATE</code></td><td>409</td><td>Issue date refused: later than today, or earlier than the last invoice (or than 1 January with yearly numbering). <code>details</code> gives the bounds.</td></tr>
     <tr><td><code>DOUBLON</code></td><td>409</td><td>The number to assign is already taken and the pattern offers no other.</td></tr>
     <tr><td><code>IDEMPOTENCE</code></td><td>409</td><td>This <code>Idempotency-Key</code> was already used with a different body.</td></tr>
-    <tr><td><code>TAILLE</code></td><td>413</td><td>Body or file over 10&nbsp;MiB.</td></tr>
+    <tr><td><code>TAILLE</code></td><td>413</td><td>Body or PDF over 10&nbsp;MiB, or XML to validate over 2&nbsp;MiB.</td></tr>
     <tr><td><code>TYPE</code></td><td>415</td><td>Unsupported file type (validations: PDF or XML).</td></tr>
     <tr><td><code>ANOMALIES</code></td><td>422</td><td>The invoice breaks the EN 16931 or French rules. <code>anomalies</code> lists the failing rules.</td></tr>
     <tr><td><code>ORIGINE</code></td><td>422</td><td>The credit note cites an invoice the company did not issue.</td></tr>
-    <tr><td><code>AUCUN_XML</code></td><td>422</td><td>Validations: the PDF carries no readable Factur-X XML (or it exceeds 10&nbsp;MiB).</td></tr>
+    <tr><td><code>AUCUN_XML</code></td><td>422</td><td>Validations: the PDF carries no readable Factur-X XML (or it exceeds 2&nbsp;MiB).</td></tr>
     <tr><td><code>XML_ILLISIBLE</code></td><td>422</td><td>Validations: malformed or refused XML (a <code>DOCTYPE</code> declaration is refused).</td></tr>
     <tr><td><code>FORMAT_INCONNU</code></td><td>422</td><td>Validations: the XML is neither readable CII nor UBL.</td></tr>
-    <tr><td><code>LIMITE</code></td><td>429</td><td>Too many requests. The <code>Retry-After</code> header says how many seconds to wait.</td></tr>
+    <tr><td><code>DELAI</code></td><td>422</td><td>Validations: analysing the file took more than 20&nbsp;seconds. The validation is not counted.</td></tr>
+    <tr><td><code>LIMITE</code></td><td>429</td><td>Too many requests, or too many validations waiting. The <code>Retry-After</code> header says how many seconds to wait.</td></tr>
     <tr><td><code>REQUETE</code></td><td>4xx</td><td>Other request refusal: the status varies, <code>message</code> gives the reason.</td></tr>
     <tr><td><code>INTERNE</code></td><td>500</td><td>Server error. <code>details.requete</code> is the identifier to quote.</td></tr>
     </tbody>

@@ -2,10 +2,14 @@
  * `POST /v1/validations` (spec API § 6) : un fichier de facture produit ailleurs, jugé par les règles
  * officielles, sans rien émettre ni conserver.
  *
- * L'ordre : `Content-Type` (PDF ou XML, sinon 415 `TYPE`), corps lu en octets (10 Mio, 413 `TAILLE`),
- * quota du mois décompté (402 `QUOTA_VALIDATIONS`) — un fichier illisible a consommé le service et
- * compte —, puis l'analyse (`ValidateurDeFichiers`). Un fichier qu'on ne lit pas comme une facture
- * répond 422 : `AUCUN_XML`, `XML_ILLISIBLE`, `FORMAT_INCONNU`.
+ * L'ordre : `Content-Type` (PDF ou XML, sinon 415 `TYPE`), corps lu en octets (PDF 10 Mio, XML
+ * 2 Mio, 413 `TAILLE`), quota du mois décompté (402 `QUOTA_VALIDATIONS`) — un fichier illisible a
+ * consommé le service et compte —, puis l'analyse (`ValidateurDeFichiers`, dans un travailleur). Un
+ * fichier qu'on ne lit pas comme une facture répond 422 : `AUCUN_XML`, `XML_ILLISIBLE`,
+ * `FORMAT_INCONNU`.
+ *
+ * Une analyse que le serveur ne mène pas à terme rend la validation décomptée : file d'attente
+ * pleine (429 `LIMITE`, `Retry-After: 15`), échéance de 20 s dépassée (422 `DELAI`), panne (500).
  *
  * Le fichier reste en mémoire le temps de la requête : ni base, ni stockage. Le journal n'en garde
  * qu'une ligne : taille, format, verdict et durée (jamais un nom, jamais un contenu).
@@ -20,6 +24,7 @@ import { aujourdhui } from '../commun/contexte.js';
 import { lireOctets, PLAFOND_CORPS } from '../commun/corps.js';
 import { systeme } from '../db.js';
 import type { RapportDeValidation } from '../validateur.js';
+import { AnalyseRefusee, PLAFOND_XML } from '../validateur-commun.js';
 import type { EnvApi } from './authentification.js';
 import { erreurApi } from './erreurs.js';
 import { OFFRES, type OffreActive, offreActive } from './offres.js';
@@ -80,6 +85,24 @@ export async function compterValidation(
     returning nombre`;
   return lignes.length > 0;
 }
+
+/**
+ * Rend une validation décomptée par `compterValidation` : l'analyse n'a pas abouti du fait du serveur
+ * (file pleine, échéance, panne). Jamais sous zéro.
+ */
+export async function rendreValidation(
+  q: Sql,
+  entrepriseId: string,
+  periode: OffreActive,
+): Promise<void> {
+  await q`
+    update public.compteurs_validations set nombre = nombre - 1
+     where entreprise_id = ${entrepriseId} and periode_debut = ${periode.periodeDebut}::date
+       and nombre > 0`;
+}
+
+/** Les secondes que dit `Retry-After` quand la file des analyses est pleine. */
+const ATTENTE_FILE_PLEINE = 15;
 
 /** Le type annoncé du fichier : PDF, XML (paramètres admis, `charset=…`), sinon `undefined`. */
 function typeDuFichier(entete: string | undefined): 'pdf' | 'xml' | undefined {
@@ -197,12 +220,18 @@ export function validations(deps: Dependances): Hono<EnvApi> {
         'Envoyez le fichier en application/pdf (PDF Factur-X) ou application/xml (CII ou UBL).',
       );
     }
+    // Un XML envoyé seul est jugé tel quel : 2 Mio au plus, comme celui qu'un PDF embarque.
+    const plafond = attendu === 'xml' ? PLAFOND_XML : PLAFOND_CORPS;
     let octets: Uint8Array;
     try {
-      octets = await lireOctets(c.req.raw, PLAFOND_CORPS);
+      octets = await lireOctets(c.req.raw, plafond);
     } catch (e) {
       if (e instanceof Response && e.status === 413) {
-        return erreurApi(413, 'TAILLE', 'Le fichier dépasse 10 Mo.');
+        return erreurApi(
+          413,
+          'TAILLE',
+          attendu === 'xml' ? 'Le fichier XML dépasse 2 Mo.' : 'Le fichier dépasse 10 Mo.',
+        );
       }
       throw e;
     }
@@ -253,12 +282,32 @@ export function validations(deps: Dependances): Hono<EnvApi> {
       return erreurApi(erreur.statut, erreur.code, erreur.message);
     }
 
-    const rapport = await deps.validateur.analyser({ filename: '', bytes: octets });
-    if (rapport.error) {
+    let rapport: RapportDeValidation;
+    let reponse: ReturnType<typeof presenter> | undefined;
+    try {
+      rapport = await deps.validateur.analyser({ filename: '', bytes: octets });
+      if (!rapport.error) reponse = presenter(rapport);
+    } catch (e) {
+      // Le serveur n'a pas jugé le fichier : la validation n'est pas consommée.
+      await systeme(deps.sql, (q) => rendreValidation(q, entrepriseId, periode));
+      journaliser(null, false);
+      if (e instanceof AnalyseRefusee && e.motif === 'FILE_PLEINE') {
+        return erreurApi(
+          429,
+          'LIMITE',
+          'Trop de validations en cours : réessayez dans quelques secondes.',
+          { details: { retry_apres: ATTENTE_FILE_PLEINE } },
+        );
+      }
+      if (e instanceof AnalyseRefusee && e.motif === 'DELAI') {
+        return erreurApi(422, 'DELAI', 'L’analyse du fichier a dépassé 20 secondes.');
+      }
+      throw e;
+    }
+    if (!reponse) {
       journaliser(null, false);
       return refus(rapport);
     }
-    const reponse = presenter(rapport);
     journaliser(reponse.format, reponse.valide);
     return c.json(reponse);
   });

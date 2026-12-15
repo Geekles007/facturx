@@ -197,11 +197,11 @@ describe('POST /v1/validations', () => {
   });
 
   describe('fichiers piégés', () => {
-    it('PDF dont le XML embarqué dépasse 10 Mio : 422 AUCUN_XML (TOO_LARGE à l’extraction)', async () => {
+    it('PDF dont le XML embarqué dépasse 2 Mio : 422 AUCUN_XML (TOO_LARGE à l’extraction)', async () => {
       const { cle } = await compteEtCle();
       const gros = golden('simple.xml').replace(
         '</rsm:CrossIndustryInvoice>',
-        `<!--${' '.repeat(10 * 1024 * 1024)}--></rsm:CrossIndustryInvoice>`,
+        `<!--${' '.repeat(2 * 1024 * 1024)}--></rsm:CrossIndustryInvoice>`,
       );
       const pdf = await pdfAvecXml(gros);
       expect(pdf.length).toBeLessThan(1024 * 1024);
@@ -277,10 +277,10 @@ describe('POST /v1/validations', () => {
     expect(corps.code).toBe('TYPE');
   });
 
-  it('10 Mio + 1 octet : 413 TAILLE, annoncé ou envoyé par morceaux', async () => {
+  it('PDF de 10 Mio + 1 octet : 413 TAILLE, annoncé ou envoyé par morceaux', async () => {
     const { cle } = await compteEtCle();
     const octets = new Uint8Array(10 * 1024 * 1024 + 1).fill(0x20);
-    const annonce = await valider(cle, octets);
+    const annonce = await valider(cle, octets, 'application/pdf');
     expect(annonce.r.status).toBe(413);
     expect(annonce.corps.code).toBe('TAILLE');
 
@@ -292,7 +292,7 @@ describe('POST /v1/validations', () => {
     });
     const r = await app().request('/v1/validations', {
       method: 'POST',
-      headers: { authorization: `Bearer ${cle}`, 'content-type': 'application/xml' },
+      headers: { authorization: `Bearer ${cle}`, 'content-type': 'application/pdf' },
       body: flux,
       duplex: 'half',
     } as RequestInit);
