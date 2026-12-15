@@ -539,6 +539,56 @@ pre,
   }
 }
 
+/* Encart API de l'accueil (site avec compte) : la carte du Studio, avec un appel en regard */
+.api-encart {
+  padding: 0 0 96px;
+}
+.api-encart-carte {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 40px;
+  align-items: center;
+  padding: 34px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background:
+    radial-gradient(120% 140% at 100% 0%, var(--accent-soft), transparent 58%), var(--surface);
+  box-shadow: var(--shadow);
+}
+.api-encart-carte h2 {
+  margin-top: 12px;
+  font-size: clamp(24px, 2.7vw, 33px);
+  max-width: 22ch;
+}
+.api-encart-carte .pitch {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 15.5px;
+  line-height: 1.55;
+}
+.api-encart-carte b {
+  color: var(--fg);
+  font-weight: 600;
+}
+.api-encart-carte .actions {
+  margin-top: 24px;
+}
+.api-encart-carte pre {
+  margin: 0;
+  padding: 18px 20px;
+  overflow-x: auto;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  border-radius: var(--r);
+  font: 13px / 1.65 var(--mono);
+}
+@media (max-width: 860px) {
+  .api-encart-carte {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+}
+
 /* Showcase */
 .showcase {
   padding: 24px 0 96px;

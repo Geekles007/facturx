@@ -112,6 +112,17 @@ describe('pagePubliee', () => {
     expect(liensVersLeCompte(html)).toEqual(['cgu/', '../sous-traitance/#x', '/en/cgu']);
   });
 
+  it('les pages sous une page du compte en sont aussi (api/docs/, api/tarifs/)', () => {
+    const html =
+      '<a href="api/docs/">a</a><a href="../api/tarifs/#offre-pro">b</a><a href="/en/api/pricing/">c</a>' +
+      '<a href="https://exemple.test/api/docs/">d</a><a href="apiculture/">e</a>';
+    expect(liensVersLeCompte(html)).toEqual([
+      'api/docs/',
+      '../api/tarifs/#offre-pro',
+      '/en/api/pricing/',
+    ]);
+  });
+
   it('le compte est offert avec FACTURX_COMPTE=1, sans aucune variable de Supabase', () => {
     expect(compteOffert({ FACTURX_COMPTE: '1' })).toBe(true);
     expect(compteOffert({ FACTURX_COMPTE: ' 1 ' })).toBe(true);

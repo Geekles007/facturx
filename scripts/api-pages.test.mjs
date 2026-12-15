@@ -15,7 +15,7 @@ const openapi = JSON.parse(lire('site/api/openapi.json'));
 const { OFFRES } = await import('../serveur/src/api/offres.ts');
 
 /** Les sections de la documentation, les mêmes en français et en anglais. */
-export const SECTIONS = [
+const SECTIONS = [
   'demarrage',
   'authentification',
   'mode-test',
@@ -47,42 +47,43 @@ function codesErreur(doc) {
   return [...new Set(trouves)];
 }
 
-describe.each([
-  ['fr', 'site/api/docs/index.html', ['curl', 'Node', 'Python']],
-])('documentation (%s)', (_langue, fichier, exemples) => {
-  const docs = lire(fichier);
+describe.each([['fr', 'site/api/docs/index.html', ['curl', 'Node', 'Python']]])(
+  'documentation (%s)',
+  (_langue, fichier, exemples) => {
+    const docs = lire(fichier);
 
-  it('couvre chaque route du schéma', () => {
-    for (const chemin of Object.keys(openapi.paths)) expect(docs).toContain(`/v1${chemin}`);
-  });
+    it('couvre chaque route du schéma', () => {
+      for (const chemin of Object.keys(openapi.paths)) expect(docs).toContain(`/v1${chemin}`);
+    });
 
-  it('explique chaque code d’erreur de /v1', () => {
-    for (const code of codesErreur(openapi)) expect(docs).toContain(`<code>${code}</code>`);
-  });
+    it('explique chaque code d’erreur de /v1', () => {
+      for (const code of codesErreur(openapi)) expect(docs).toContain(`<code>${code}</code>`);
+    });
 
-  it('a ses sections, un menu qui y mène, et des exemples curl, Node et Python', () => {
-    for (const id of SECTIONS) {
-      expect(docs).toContain(`id="${id}"`);
-      expect(docs).toContain(`href="#${id}"`);
-    }
-    for (const langage of exemples) expect(docs).toContain(`<summary>${langage}</summary>`);
-  });
-
-  it('décrit chaque champ du corps de POST /v1/factures', () => {
-    const nouvelle = openapi.components.schemas.NouvelleFacture;
-    const champs = [];
-    const parcourir = (schema, prefixe) => {
-      for (const [nom, sous] of Object.entries(schema.properties ?? {})) {
-        const chemin = prefixe ? `${prefixe}.${nom}` : nom;
-        champs.push(chemin);
-        parcourir(sous, chemin);
-        if (sous.items) parcourir(sous.items, `${chemin}[]`);
+    it('a ses sections, un menu qui y mène, et des exemples curl, Node et Python', () => {
+      for (const id of SECTIONS) {
+        expect(docs).toContain(`id="${id}"`);
+        expect(docs).toContain(`href="#${id}"`);
       }
-    };
-    parcourir(nouvelle, '');
-    for (const chemin of champs) expect(docs, chemin).toContain(`<code>${chemin}</code>`);
-  });
-});
+      for (const langage of exemples) expect(docs).toContain(`<summary>${langage}</summary>`);
+    });
+
+    it('décrit chaque champ du corps de POST /v1/factures', () => {
+      const nouvelle = openapi.components.schemas.NouvelleFacture;
+      const champs = [];
+      const parcourir = (schema, prefixe) => {
+        for (const [nom, sous] of Object.entries(schema.properties ?? {})) {
+          const chemin = prefixe ? `${prefixe}.${nom}` : nom;
+          champs.push(chemin);
+          parcourir(sous, chemin);
+          if (sous.items) parcourir(sous.items, `${chemin}[]`);
+        }
+      };
+      parcourir(nouvelle, '');
+      for (const chemin of champs) expect(docs, chemin).toContain(`<code>${chemin}</code>`);
+    });
+  },
+);
 
 /** Un nombre écrit comme les pages l'écrivent : `1&nbsp;000` en français, `1,000` en anglais. */
 const nombre = (n, langue) =>
@@ -95,51 +96,102 @@ function carteDe(html, offre) {
   return html.slice(debut, html.indexOf('</article>', debut));
 }
 
-describe.each([
-  ['fr', 'site/api/tarifs/index.html', 'Bientôt', '&nbsp;€'],
-])('tarifs (%s)', (langue, fichier, bientot, euro) => {
-  const tarifs = lire(fichier);
+describe.each([['fr', 'site/api/tarifs/index.html', 'Bientôt', '&nbsp;€']])(
+  'tarifs (%s)',
+  (langue, fichier, bientot, euro) => {
+    const tarifs = lire(fichier);
 
-  it('affichent les quotas d’OFFRES et les prix de la spec', () => {
-    for (const [offre, q] of Object.entries(OFFRES)) {
-      const carte = carteDe(tarifs, offre);
-      expect(carte, offre).toContain(`>${nombre(q.factures, langue)}<`);
-      expect(carte, offre).toContain(`>${nombre(q.validations, langue)}<`);
-      expect(carte, offre).toContain(`>${q.clesLive}<`);
-    }
-    for (const [offre, prix] of [['decouverte', 0], ['starter', 29], ['pro', 119], ['business', 399]]) {
-      expect(carteDe(tarifs, offre), offre).toContain(`${prix}${euro}`);
-    }
-  });
+    it('affichent les quotas d’OFFRES et les prix de la spec', () => {
+      for (const [offre, q] of Object.entries(OFFRES)) {
+        const carte = carteDe(tarifs, offre);
+        expect(carte, offre).toContain(`>${nombre(q.factures, langue)}<`);
+        expect(carte, offre).toContain(`>${nombre(q.validations, langue)}<`);
+        expect(carte, offre).toContain(`>${q.clesLive}<`);
+      }
+      for (const [offre, prix] of [
+        ['decouverte', 0],
+        ['starter', 29],
+        ['pro', 119],
+        ['business', 399],
+      ]) {
+        expect(carteDe(tarifs, offre), offre).toContain(`${prix}${euro}`);
+      }
+    });
 
-  it('aucune offre payante ne se souscrit encore', () => {
-    for (const offre of ['starter', 'pro', 'business']) {
-      expect(carteDe(tarifs, offre)).toContain(bientot);
-      expect(carteDe(tarifs, offre)).not.toMatch(/<a\s/);
-    }
-  });
-});
+    it('aucune offre payante ne se souscrit encore', () => {
+      for (const offre of ['starter', 'pro', 'business']) {
+        expect(carteDe(tarifs, offre)).toContain(bientot);
+        expect(carteDe(tarifs, offre)).not.toMatch(/<a\s/);
+      }
+    });
+  },
+);
 
-describe.each([['fr', 'site/api/index.html', 'tarifs/']])('entrée (%s)', (_langue, fichier, tarifs) => {
-  const entree = lire(fichier);
+describe.each([['fr', 'site/api/index.html', 'tarifs/']])(
+  'entrée (%s)',
+  (_langue, fichier, tarifs) => {
+    const entree = lire(fichier);
 
-  it('mène à la documentation et aux tarifs', () => {
-    expect(entree).toContain('href="docs/"');
-    expect(entree).toContain(`href="${tarifs}"`);
-  });
+    it('mène à la documentation et aux tarifs', () => {
+      expect(entree).toContain('href="docs/"');
+      expect(entree).toContain(`href="${tarifs}"`);
+    });
 
-  it('garde les anciennes ancres, qui renvoient à la documentation', () => {
-    for (const [ancienne, nouvelle] of [
-      ['demarrage', 'demarrage'],
-      ['authentification', 'authentification'],
-      ['contrat', 'contrat'],
-      ['test', 'mode-test'],
-      ['lectures', 'lire'],
-      ['validations', 'valider'],
-      ['limites', 'quotas'],
-      ['erreurs', 'erreurs'],
-    ]) {
-      expect(entree, ancienne).toMatch(new RegExp(`id="${ancienne}"[^>]*>[\\s\\S]{0,400}?href="docs/#${nouvelle}"`));
-    }
-  });
+    it('garde les anciennes ancres, qui renvoient à la documentation', () => {
+      for (const [ancienne, nouvelle] of [
+        ['demarrage', 'demarrage'],
+        ['authentification', 'authentification'],
+        ['contrat', 'contrat'],
+        ['test', 'mode-test'],
+        ['lectures', 'lire'],
+        ['validations', 'valider'],
+        ['limites', 'quotas'],
+        ['erreurs', 'erreurs'],
+      ]) {
+        expect(entree, ancienne).toMatch(
+          new RegExp(`id="${ancienne}"[^>]*>[\\s\\S]{0,400}?href="docs/#${nouvelle}"`),
+        );
+      }
+    });
+  },
+);
+
+/** Les pages qui portent le menu principal, et le chemin de chacune vers `api/`. */
+const MENUS = [
+  ['fr', 'site/index.html', 'api/'],
+  ['fr', 'site/validateur/index.html', '../api/'],
+  ['fr', 'site/cgu/index.html', '../api/'],
+  ['fr', 'site/confidentialite/index.html', '../api/'],
+  ['fr', 'site/sous-traitance/index.html', '../api/'],
+  ['fr', 'site/api/index.html', './'],
+  ['fr', 'site/api/tarifs/index.html', '../'],
+  ['fr', 'site/api/docs/index.html', '../'],
+];
+
+describe('l’API dans le menu et sur l’accueil', () => {
+  it.each(MENUS)(
+    '%s %s : lien « API » marqué compte dans le menu principal',
+    (_l, fichier, chemin) => {
+      const menu =
+        /<nav aria-label="(?:Navigation principale|Main navigation)">([\s\S]*?)<\/nav>/.exec(
+          lire(fichier),
+        )?.[1];
+      expect(menu).toMatch(
+        new RegExp(`<a data-compte href="${chemin.replace(/\./g, '\\.')}"[^>]*>API</a>`),
+      );
+    },
+  );
+
+  it.each([['site/index.html', 'docs/', 'tarifs/']])(
+    '%s : un encart API, marqué compte, mène à la doc et aux tarifs',
+    (fichier, docs, tarifs) => {
+      const html = lire(fichier);
+      const debut = html.indexOf('<section id="api"');
+      expect(debut).toBeGreaterThan(0);
+      const encart = html.slice(debut, html.indexOf('</section>', debut));
+      expect(encart).toMatch(/^<section id="api"[^>]*data-compte/);
+      expect(encart).toContain(`href="api/${docs}"`);
+      expect(encart).toContain(`href="api/${tarifs}"`);
+    },
+  );
 });
