@@ -141,6 +141,53 @@ async function premierNumeroLibre(
 }
 
 /**
+ * Le contrôle de date de l'étape 5 : 409 `DATE` (avec `details {min, max}`) si `issueDate` sort des
+ * bornes. `derniere` est la date de la dernière facture de l'entreprise, `null` s'il n'y en a pas.
+ * Le mode test de l'API le refait sans verrou, sur la même règle.
+ */
+export function verifierDate(
+  issueDate: string,
+  aujourdhui: string,
+  derniere: string | null,
+  etat: Pick<EtatNumerotation, 'annuelle' | 'annee'>,
+): void {
+  const bornes = controlerDate(
+    issueDate,
+    aujourdhui,
+    derniere ?? undefined,
+    etat.annuelle ? `${String(etat.annee).padStart(4, '0')}-01-01` : undefined,
+  );
+  if (bornes) {
+    throw erreur(
+      409,
+      'DATE',
+      `La date d’émission sort des dates admises : ${SANS_NUMERO}.`,
+      bornes,
+    );
+  }
+}
+
+/**
+ * L'étape 7 : valide la facture numérotée. Un corps qui n'a pas la forme d'une facture peut faire
+ * lever le SDK : c'est une anomalie, pas une panne. Lève 422 `ANOMALIES`.
+ */
+export function validerFacture(numerotee: Invoice): Invoice {
+  let resultat: ReturnType<typeof validateInvoice>;
+  try {
+    resultat = validateInvoice(numerotee);
+  } catch {
+    throw anomalies(
+      [{ code: 'CORPS', path: 'invoice', message: 'La facture est illisible.' }],
+      `La facture est illisible : ${SANS_NUMERO}.`,
+    );
+  }
+  if (!resultat.ok) {
+    throw anomalies(resultat.issues, `La facture comporte des anomalies : ${SANS_NUMERO}.`);
+  }
+  return resultat.invoice;
+}
+
+/**
  * Les étapes 5 à 10 de l'émission, sous le verrou que `verrouillerNumerotation` a posé et dont `etat`
  * est la lecture : date, numéro, validation, origine d'un avoir, PDF, enregistrement, numérotation.
  */
@@ -157,20 +204,7 @@ export async function emettreSousVerrou(
   // numérotation annuelle, avant le 1er janvier de son année (Ruling 30).
   const [{ derniere }] = await tx<[{ derniere: string | null }]>`
     select max(date_emission)::text as derniere from public.factures where entreprise_id = ${e}`;
-  const bornes = controlerDate(
-    invoice.issueDate,
-    d.aujourdhui,
-    derniere ?? undefined,
-    etat.annuelle ? `${String(etat.annee).padStart(4, '0')}-01-01` : undefined,
-  );
-  if (bornes) {
-    throw erreur(
-      409,
-      'DATE',
-      `La date d’émission sort des dates admises : ${SANS_NUMERO}.`,
-      bornes,
-    );
-  }
+  verifierDate(invoice.issueDate, d.aujourdhui, derniere, etat);
 
   // 6. Attribuer le numéro : le premier libre de la numérotation (Ruling 55).
   const numbering: Numbering = {
@@ -216,21 +250,8 @@ export async function emettreSousVerrou(
     if (invoice.remittanceInformation === invoice.id) numerotee.remittanceInformation = numero;
   }
 
-  // 7. Valider la facture numérotée. Un corps qui n'a pas la forme d'une facture peut faire
-  // lever le SDK : c'est une anomalie, pas une panne.
-  let resultat: ReturnType<typeof validateInvoice>;
-  try {
-    resultat = validateInvoice(numerotee);
-  } catch {
-    throw anomalies(
-      [{ code: 'CORPS', path: 'invoice', message: 'La facture est illisible.' }],
-      `La facture est illisible : ${SANS_NUMERO}.`,
-    );
-  }
-  if (!resultat.ok) {
-    throw anomalies(resultat.issues, `La facture comporte des anomalies : ${SANS_NUMERO}.`);
-  }
-  const facture = resultat.invoice;
+  // 7. Valider la facture numérotée.
+  const facture = validerFacture(numerotee);
   // Sérialisés ici, avant le dépôt du PDF : le SDK laisse passer une propriété inconnue, et une
   // imbrication que `toPortableJson` ne sait pas écrire le ferait lever à l'étape 10, PDF déposé.
   const factureJson = serialiser(

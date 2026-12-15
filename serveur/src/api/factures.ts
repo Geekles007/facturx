@@ -12,7 +12,7 @@
  * Tout refus survient avant la validation de la transaction : aucun numéro n'est consommé. Seul un
  * PDF déjà déposé peut rester sans facture (un paiement refusé par la base) : la purge l'efface.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import { fromDecimal, type Invoice, type IsoDate, MoneyError } from 'facturx-sdk';
 import { Hono } from 'hono';
 import postgres, { type Sql } from 'postgres';
@@ -26,14 +26,21 @@ import {
 import type { Dependances } from '../app.js';
 import { aujourdhui } from '../commun/contexte.js';
 import { cheminInadmissible, examinerJson, lireTexte, PLAFOND_CORPS } from '../commun/corps.js';
-import type { ApparenceEmise } from '../commun/pdf.js';
+import { type ApparenceEmise, produirePdf } from '../commun/pdf.js';
 import { systeme } from '../db.js';
-import { emettreSousVerrou, SANS_NUMERO, verrouillerNumerotation } from '../emission.js';
+import {
+  emettreSousVerrou,
+  SANS_NUMERO,
+  validerFacture,
+  verifierDate,
+  verrouillerNumerotation,
+} from '../emission.js';
 import { controlerDeviseDeLAvoir } from '../routes/emettre.js';
 import type { Appelant, EnvApi } from './authentification.js';
 import { rapprocherClient } from './clients.js';
 import { type DemandeFacture, lireDemande, type Traduction, traduire } from './contrat.js';
 import { erreurApi } from './erreurs.js';
+import { compterAppel } from './limites.js';
 import { facturesConsommees, OFFRES, offreActive } from './offres.js';
 import { type LigneFacture, presenterFacture } from './presentation.js';
 
@@ -258,13 +265,93 @@ async function daterLesFacturesCitees(q: Sql, entrepriseId: string, t: Traductio
   }
 }
 
-/** Le mode test (tâche 7). */
+/** Le numéro d'une facture d'essai : `TEST-AAAAMMJJ-XXXXXX` (6 caractères base36 en majuscules). */
+export function numeroDeTest(jour: string): string {
+  let suffixe = '';
+  for (let i = 0; i < 6; i++) suffixe += randomInt(36).toString(36).toUpperCase();
+  return `TEST-${jour.replaceAll('-', '')}-${suffixe}`;
+}
+
+/** Les plafonds du mode test : 100 émissions par jour et par clé. */
+const EMISSIONS_TEST_PAR_JOUR = 100;
+
+/**
+ * Le mode test (spec API § 6) : les contrôles de l'émission live, sans rien écrire. La date est
+ * contrôlée sans verrou (lecture seule, `max(date_emission)`), la facture reçoit un numéro d'essai,
+ * est validée, et son PDF « SPÉCIMEN » rendu puis rendu en base64 : ni facture, ni client, ni
+ * paiement, ni PDF stocké, ni numéro consommé, ni quota du mois. `Idempotency-Key` est facultative
+ * et sans effet.
+ */
 async function emettreEnTest(
-  _deps: Dependances,
-  _appelant: Appelant,
-  _valeur: unknown,
+  deps: Dependances,
+  appelant: Appelant,
+  valeur: unknown,
+  jour: string,
+  cle: string | undefined,
 ): Promise<Response> {
-  throw new Error('mode test : tâche 7');
+  const e = appelant.entrepriseId;
+  if (cle !== undefined && (cle.length < 1 || cle.length > 255)) {
+    return corps('En-tête Idempotency-Key de 1 à 255 caractères attendu.', 'Idempotency-Key');
+  }
+  const { demande, t } = await preparer(deps, e, valeur, jour);
+  try {
+    controlerPaiement(demande, t.invoice, jour);
+    const etat = await systeme(deps.sql, async (q) => {
+      await daterLesFacturesCitees(q, e, t);
+      await controlerDeviseDeLAvoir(q, e, t.invoice);
+      const [ligne] = await q<{ derniere: string | null; annuelle: boolean; annee: number }[]>`
+        select (select max(date_emission)::text from public.factures where entreprise_id = ${e})
+                 as derniere, n.annuelle, n.annee
+          from public.numerotation n where n.entreprise_id = ${e}`;
+      if (!ligne) throw new Error('numérotation absente pour l’entreprise');
+      return ligne;
+    });
+    verifierDate(t.invoice.issueDate, jour, etat.derniere, etat);
+
+    const numero = numeroDeTest(jour);
+    const numerotee: Invoice = { ...t.invoice, id: numero };
+    if (typeof t.invoice.id === 'string' && t.invoice.id !== '') {
+      if (t.invoice.remittanceInformation === t.invoice.id)
+        numerotee.remittanceInformation = numero;
+    }
+    const facture = validerFacture(numerotee);
+
+    // Le plafond du jour ne compte que les essais qui vont jusqu'au rendu, le coûteux.
+    const attente = await systeme(deps.sql, (q) =>
+      compterAppel(q, appelant.cleId, 'test_jour', EMISSIONS_TEST_PAR_JOUR, new Date()),
+    );
+    if (attente !== undefined) {
+      return erreurApi(
+        429,
+        'LIMITE',
+        `Plus de ${EMISSIONS_TEST_PAR_JOUR} émissions test aujourd’hui avec cette clé : réessayez demain.`,
+        { details: { retry_apres: attente } },
+      );
+    }
+
+    const pdf = await produirePdf(facture, t.appearance, e, deps.stockage, { specimen: true });
+    const ligne: LigneFacture = {
+      id: crypto.randomUUID(),
+      numero,
+      type_code: facture.typeCode,
+      date_emission: facture.issueDate,
+      date_echeance: facture.paymentTerms?.dueDate ?? null,
+      devise: facture.currency,
+      ht: facture.totals.taxExclusiveAmount as number,
+      ttc: facture.totals.taxInclusiveAmount as number,
+      net_a_payer: facture.totals.amountDueForPayment as number,
+      pdf_chemin: '',
+    };
+    return new Response(
+      JSON.stringify(
+        presenterFacture(ligne, 'test', { base64: Buffer.from(pdf).toString('base64') }),
+      ),
+      { status: 201, headers: { 'content-type': 'application/json; charset=utf-8' } },
+    );
+  } catch (echec) {
+    if (echec instanceof MoneyError) return corps('Montant trop grand.', 'lignes');
+    throw echec;
+  }
 }
 
 export function factures(deps: Dependances): Hono<EnvApi> {
@@ -286,9 +373,9 @@ export function factures(deps: Dependances): Hono<EnvApi> {
       throw refus;
     }
     const valeur = lireJson(texte);
-    if (appelant.mode === 'test') return emettreEnTest(deps, appelant, valeur);
-
     const cle = c.req.header('idempotency-key');
+    if (appelant.mode === 'test') return emettreEnTest(deps, appelant, valeur, jour, cle);
+
     if (cle === undefined || cle.length < 1 || cle.length > 255) {
       return corps('En-tête Idempotency-Key attendu, de 1 à 255 caractères.', 'Idempotency-Key');
     }
