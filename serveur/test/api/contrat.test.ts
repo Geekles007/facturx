@@ -207,4 +207,30 @@ describe('contrat de POST /v1/factures', () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.anomalies[0]?.path).toBe('lignes.1.prix_unitaire_ht');
   });
+
+  it('montant trop grand : une erreur du contrat, jamais une exception', () => {
+    const corps = exemple();
+    corps.lignes[0]!.quantite = '999999999';
+    corps.lignes[0]!.prix_unitaire_ht = '999999999999.99';
+    const r = traduire(lire(corps), profil(), numerotation, apparence(), AUJOURDHUI);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.anomalies[0]?.code).toBe('CORPS');
+      expect(r.anomalies[0]?.path).toMatch(/^lignes(\.0\.|$)/);
+    }
+  });
+
+  it('total du document trop grand : plusieurs lignes chacune sous la limite', () => {
+    const corps = exemple();
+    corps.lignes = Array.from({ length: 1000 }, () => ({
+      libelle: 'x',
+      quantite: '9999999',
+      unite: 'C62',
+      prix_unitaire_ht: '99999999999.99',
+      tva: '20',
+    }));
+    const r = traduire(lire(corps), profil(), numerotation, apparence(), AUJOURDHUI);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.anomalies[0]?.path).toBe('lignes');
+  });
 });

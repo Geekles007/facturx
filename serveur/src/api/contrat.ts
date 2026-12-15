@@ -6,7 +6,7 @@
  * (ni route ni base) ; la route appelle `lireDemande` puis `traduire`, et le cœur d'émission valide.
  */
 
-import { type Invoice, type Issue, isValidIsoDate } from 'facturx-sdk';
+import { type Invoice, isValidIsoDate, MoneyError } from 'facturx-sdk';
 import { z } from 'zod';
 import type { Numbering } from '../../../site-src/shared/numerotation.ts';
 import { EXEMPT_CATEGORIES } from '../../../site-src/studio/catalog.ts';
@@ -201,9 +201,18 @@ const MESSAGES: Record<InputError['kind'], string> = {
   gross: 'prix brut inférieur au prix',
 };
 
-/** Une anomalie de traduction : le code `CORPS` n'est pas une règle du SDK, la route le reprend tel quel. */
-const anomalie = (path: string, message: string): Issue =>
-  ({ code: 'CORPS', path, message }) as unknown as Issue;
+/** Une anomalie de traduction, au chemin du contrat ; la route en fait le `champ` de /v1. */
+export interface AnomalieCorps {
+  code: 'CORPS';
+  path: string;
+  message: string;
+}
+
+const anomalie = (path: string, message: string): AnomalieCorps => ({
+  code: 'CORPS',
+  path,
+  message,
+});
 
 /**
  * Traduit la demande en facture : le formulaire du Studio, posé sur le profil de l'entreprise
@@ -216,8 +225,8 @@ export function traduire(
   numerotation: Numbering,
   apparence: ApparenceEmise | null,
   aujourdhui: string,
-): { ok: true; t: Traduction } | { ok: false; anomalies: Issue[] } {
-  const refus: Issue[] = [];
+): { ok: true; t: Traduction } | { ok: false; anomalies: AnomalieCorps[] } {
+  const refus: AnomalieCorps[] = [];
   const form = newInvoiceForm(profil, numerotation, d.date ?? aujourdhui);
 
   form.typeCode = TYPES[d.type];
@@ -277,7 +286,15 @@ export function traduire(
   }
   if (refus.length) return { ok: false, anomalies: refus };
 
-  const { invoice, errors } = buildInvoice(form);
+  let construit: ReturnType<typeof buildInvoice>;
+  try {
+    construit = buildInvoice(form);
+  } catch (e) {
+    // Des montants permis un à un dont le produit ou la somme dépasse l'entier sûr du SDK.
+    if (!(e instanceof MoneyError)) throw e;
+    return { ok: false, anomalies: [anomalie('lignes', 'Montant trop grand.')] };
+  }
+  const { invoice, errors } = construit;
   if (errors.length) {
     return {
       ok: false,
