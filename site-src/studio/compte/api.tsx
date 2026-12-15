@@ -16,6 +16,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { formatDate, t } from '../i18n.js';
 import { Button, Dialog, Field, IconButton, Input, Select } from '../ui.js';
 import { type CleApi, ErreurServeur, type ModeCle, serveurHttp, type UsageApi } from './serveur.js';
+import { aujourdhuiParis } from './suivi.js';
 
 const estObjet = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -43,12 +44,8 @@ export function messageDeLEchec(erreur: unknown): string {
   }
 }
 
-/** Le lendemain d'une date `AAAA-MM-JJ` : le jour où le quota du mois qui finit se renouvelle. */
-function lendemain(jour: string): string {
-  const [a, m, j] = jour.split('-').map(Number);
-  if (!a || !m || !j) return jour;
-  return new Date(Date.UTC(a, m - 1, j + 1)).toISOString().slice(0, 10);
-}
+/** Le jour (`AAAA-MM-JJ`) d'un horodatage du serveur (UTC), à Paris : 23 h 30 UTC est déjà le lendemain. */
+const jourParis = (iso: string): string => aujourdhuiParis(new Date(iso));
 
 /** Une ligne de l'usage : le libellé, `n / quota`, et la jauge. */
 function compteur(libelle: string, n: number, quota: number) {
@@ -75,7 +72,8 @@ export function Api({ fermer }: { fermer: () => void }) {
   const [erreur, setErreur] = useState<string>();
   // La clé complète : seulement le temps du dialogue.
   const [cleCreee, setCleCreee] = useState<string>();
-  const [copiee, setCopiee] = useState(false);
+  // `oui` : copiée ; `non` : le presse-papiers a refusé (la clé reste à sélectionner à la main).
+  const [copie, setCopie] = useState<'oui' | 'non'>();
   const [aRevoquer, setARevoquer] = useState<CleApi>();
   const [erreurRevocation, setErreurRevocation] = useState<string>();
 
@@ -111,7 +109,7 @@ export function Api({ fermer }: { fermer: () => void }) {
     try {
       const creee = await serveurHttp().creerCleApi(propre, mode);
       setCleCreee(creee.cle);
-      setCopiee(false);
+      setCopie(undefined);
       setNom('');
     } catch (e) {
       setErreur(messageDeLEchec(e));
@@ -142,9 +140,14 @@ export function Api({ fermer }: { fermer: () => void }) {
   const copier = () => {
     const cle = cleCreee;
     if (cle === undefined) return;
-    navigator.clipboard?.writeText(cle).then(
-      () => setCopiee(true),
-      () => undefined,
+    const presse = navigator.clipboard;
+    if (!presse) {
+      setCopie('non');
+      return;
+    }
+    presse.writeText(cle).then(
+      () => setCopie('oui'),
+      () => setCopie('non'),
     );
   };
 
@@ -181,7 +184,7 @@ export function Api({ fermer }: { fermer: () => void }) {
               <p>
                 <strong>{phrases.usage.offre(nomOffre)}</strong>
                 {' · '}
-                {phrases.usage.renouvellement(formatDate(lendemain(usage.periode_fin)))}
+                {phrases.usage.renouvellement(formatDate(usage.periode_fin))}
               </p>
               <dl class="api-usage">
                 {compteur(phrases.usage.factures, usage.factures.consommees, usage.factures.quota)}
@@ -221,9 +224,9 @@ export function Api({ fermer }: { fermer: () => void }) {
                   </code>
                   <span class="ligne-cle-usage">
                     {cle.revoquee_le
-                      ? phrases.cles.revoquee(formatDate(cle.revoquee_le))
+                      ? phrases.cles.revoquee(formatDate(jourParis(cle.revoquee_le)))
                       : cle.derniere_utilisation_le
-                        ? `${phrases.cles.derniere} : ${formatDate(cle.derniere_utilisation_le)}`
+                        ? `${phrases.cles.derniere} : ${formatDate(jourParis(cle.derniere_utilisation_le))}`
                         : phrases.cles.jamais}
                   </span>
                   {!cle.revoquee_le && (
@@ -292,7 +295,7 @@ export function Api({ fermer }: { fermer: () => void }) {
         open={cleCreee !== undefined}
         onClose={() => {
           setCleCreee(undefined);
-          setCopiee(false);
+          setCopie(undefined);
         }}
         title={phrases.cree.titre}
       >
@@ -303,15 +306,19 @@ export function Api({ fermer }: { fermer: () => void }) {
             </p>
             <p class="cle-creee-libelle">{phrases.cree.libelle}</p>
             <code class="cle-creee">{cleCreee}</code>
+            <p class="sr-only" role="status">
+              {copie === 'oui' ? t.app.copied : copie === 'non' ? phrases.cree.copieImpossible : ''}
+            </p>
+            {copie === 'non' && <p class="field-issue">{phrases.cree.copieImpossible}</p>}
             <div class="row-actions">
-              <Button icon={copiee ? 'check' : 'copy'} onClick={copier}>
-                {copiee ? t.app.copied : t.app.copy}
+              <Button icon={copie === 'oui' ? 'check' : 'copy'} onClick={copier}>
+                {copie === 'oui' ? t.app.copied : t.app.copy}
               </Button>
               <Button
                 variant="primary"
                 onClick={() => {
                   setCleCreee(undefined);
-                  setCopiee(false);
+                  setCopie(undefined);
                 }}
               >
                 {phrases.cree.fermer}

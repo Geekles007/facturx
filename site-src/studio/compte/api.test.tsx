@@ -140,7 +140,7 @@ const ACTIVE: CleApi = {
   mode: 'live',
   prefixe: 'fx_live_AbCd',
   cree_le: '2026-12-01T09:00:00.000Z',
-  derniere_utilisation_le: '2026-12-10T14:30:00.000Z',
+  derniere_utilisation_le: '2026-12-10T23:30:00.000Z',
   revoquee_le: null,
 };
 const REVOQUEE: CleApi = {
@@ -155,7 +155,8 @@ const REVOQUEE: CleApi = {
 const USAGE: UsageApi = {
   offre: 'decouverte',
   periode_debut: '2026-12-01',
-  periode_fin: '2026-12-31',
+  // La fin de période est exclue : c'est le jour du renouvellement.
+  periode_fin: '2027-01-01',
   factures: { quota: 10, consommees: 3 },
   validations: { quota: 100, consommees: 42 },
   cles_live: { quota: 1, actives: 1 },
@@ -220,12 +221,13 @@ describe('la rubrique API du Studio', () => {
     const vu = texte(arbre);
     expect(vu).toContain('3 / 10');
     expect(vu).toContain('42 / 100');
-    // La période finit le 31 décembre : le quota revient le lendemain.
     expect(vu).toContain(phrases.usage.renouvellement(formatDate('2027-01-01')));
     for (const cle of [ACTIVE, REVOQUEE]) {
       expect(vu).toContain(cle.nom);
       expect(vu).toContain(cle.prefixe);
     }
+    // 23 h 30 UTC le 10 décembre : il est 0 h 30 le 11 à Paris.
+    expect(vu).toContain(`${phrases.cles.derniere} : ${formatDate('2026-12-11')}`);
     // Le nom n'est jamais accompagné de la clé complète : seul le préfixe est connu.
     expect(vu).not.toContain(CLE_COMPLETE);
     expect(
@@ -260,6 +262,29 @@ describe('la rubrique API du Studio', () => {
     expect(dialogue(apres)?.props.open).toBe(false);
     expect(JSON.stringify(h.cases)).not.toContain(CLE_COMPLETE);
     expect(texte(apres)).not.toContain(CLE_COMPLETE);
+  });
+
+  test('la copie est annoncée, et son refus aussi', async () => {
+    faux.creerCleApi.mockResolvedValue({ ...ACTIVE, id: 'k-3', cle: CLE_COMPLETE });
+    const ecrire = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText: ecrire } });
+    let arbre = await creer('Essais', 'test');
+    const contenu = () => [...parcourir(dialogue(afficher())?.props.children)];
+    const annonce = (a: VNode[]) => a.find((v) => v.props.role === 'status');
+    expect(annonce(arbre)).toBeDefined();
+    agir(bouton(contenu(), t.app.copy), 'onClick');
+    await attendre();
+    expect(ecrire).toHaveBeenCalledWith(CLE_COMPLETE);
+    arbre = contenu();
+    expect(texte([annonce(arbre) as VNode])).toBe(t.app.copied);
+
+    // Le presse-papiers refuse : la phrase le dit, annoncée aussi.
+    ecrire.mockRejectedValue(new Error('refusé'));
+    agir(bouton(arbre, t.app.copy) ?? bouton(arbre, t.app.copied), 'onClick');
+    await attendre();
+    arbre = contenu();
+    expect(texte([annonce(arbre) as VNode])).toBe(phrases.cree.copieImpossible);
+    expect(texte(arbre)).toContain(phrases.cree.copieImpossible);
   });
 
   test('fermer le panneau avant le dialogue n’en garde rien, et rien n’est conservé dans le navigateur', async () => {

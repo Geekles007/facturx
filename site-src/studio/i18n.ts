@@ -1273,6 +1273,7 @@ const fr = {
         avertissement:
           'Copiez-la maintenant : elle ne sera plus jamais montrée. Si vous la perdez, révoquez-la et créez-en une autre.',
         fermer: "J'ai copié la clé",
+        copieImpossible: 'Copie impossible : sélectionnez la clé, puis copiez-la à la main.',
       },
       revocation: {
         titre: 'Révoquer cette clé ?',
@@ -2632,6 +2633,7 @@ const en: Strings = {
         avertissement:
           'Copy it now: it will never be shown again. If you lose it, revoke it and create another one.',
         fermer: 'I have copied the key',
+        copieImpossible: 'Copy failed: select the key, then copy it by hand.',
       },
       revocation: {
         titre: 'Revoke this key?',

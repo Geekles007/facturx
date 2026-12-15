@@ -360,8 +360,6 @@ export interface Serveur {
     o?: OptionsAppel,
   ): Promise<{ id: string; niveau: number; incertain?: boolean }>;
 
-  // --- fichiers de l'entreprise (logo, polices) ---
-  /** `GET /donnees/fichiers`. */
   /** `GET /donnees/cles-api` : les clés (révoquées comprises), récentes d'abord. */
   clesApi(): Promise<CleApi[]>;
   /**
@@ -375,6 +373,8 @@ export interface Serveur {
   /** `GET /donnees/api` : l'offre et l'usage du mois. */
   usageApi(): Promise<UsageApi>;
 
+  // --- fichiers de l'entreprise (logo, polices) ---
+  /** `GET /donnees/fichiers`. */
   listerFichiers: Liste<InfoFichier>;
   /** `GET /donnees/fichiers/<chemin>` : les octets, ou `undefined` si absent (404). */
   lireFichier(chemin: string): Promise<Uint8Array | undefined>;
