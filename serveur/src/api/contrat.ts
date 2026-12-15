@@ -279,6 +279,11 @@ export function traduire(
     countryCode: d.client.adresse.pays,
   };
   form.buyer = acheteur;
+  // BT-34 : l'adresse du profil, sinon le SIREN du vendeur en `0225`, comme pour l'acheteur. Les
+  // règles BR-FR officielles (BR-FR-13) l'exigent sur toute facture.
+  if (!form.seller.electronicAddress.value.trim() && form.seller.siren.trim()) {
+    form.seller.electronicAddress = { value: form.seller.siren.trim(), scheme: '0225' };
+  }
 
   const motifs: Record<string, string> = {};
   form.lines = d.lignes.map((l, i) => {

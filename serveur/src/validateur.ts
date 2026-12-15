@@ -15,7 +15,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { DEFAULT_LIMITS, type Invoice, parseCiiDocument, parseUblDocument } from 'facturx-sdk';
+import {
+  DEFAULT_LIMITS,
+  type Invoice,
+  type Limits,
+  parseCiiDocument,
+  parseUblDocument,
+} from 'facturx-sdk';
 import { extractFacturX } from 'facturx-sdk/pdf';
 import SaxonJS from 'saxon-js';
 import {
@@ -26,6 +32,7 @@ import {
   type SchematronId,
 } from '../../site-src/validateur/analyze.ts';
 import { parseSvrl, RULES_VERSION, SEF_FILES } from '../../site-src/validateur/regles.ts';
+import { PLAFOND_CORPS } from './commun/corps.js';
 
 /** Le rapport du validateur, et la facture lue quand le document en est une (pour son résumé). */
 export type RapportDeValidation = AnalysisReport & { facture?: Invoice | undefined };
@@ -38,6 +45,16 @@ export interface ValidateurDeFichiers {
 
 /** Un `DOCTYPE`, quelle que soit sa casse : une DTD ou des entités, que rien ici n'accepte. */
 export const DOCTYPE = /<!doctype/i;
+
+/**
+ * Les limites de lecture d'un PDF reçu : le PDF et son XML au plus 10 Mio (`PLAFOND_CORPS`), comme
+ * un XML envoyé seul, et non les 64 Mio que le SDK admet par défaut.
+ */
+export const LIMITES: Limits = {
+  ...DEFAULT_LIMITS,
+  xmlBytes: PLAFOND_CORPS,
+  pdfBytes: PLAFOND_CORPS,
+};
 
 /** La facture du document, si le SDK sait la lire (tout profil CII, ou UBL) ; sinon `undefined`. */
 function lireFacture(xml: string, rapport: AnalysisReport): Invoice | undefined {
@@ -66,16 +83,24 @@ export function creerValidateur(dossier: string): ValidateurDeFichiers {
   };
 
   const runSchematron = async (id: SchematronId, xml: string): Promise<FailedAssert[]> => {
-    if (DOCTYPE.test(xml)) throw new Error('DOCTYPE refusé');
-    const resultat = SaxonJS.transform(
-      {
-        stylesheetInternal: jeu(id),
-        stylesheetBaseURI: base,
-        sourceText: xml,
-        destination: 'serialized',
-      },
-      'sync',
-    );
+    if (DOCTYPE.test(xml)) throw new Error('DOCTYPE');
+    let resultat: { principalResult: unknown };
+    try {
+      resultat = SaxonJS.transform(
+        {
+          stylesheetInternal: jeu(id),
+          stylesheetBaseURI: base,
+          sourceText: xml,
+          destination: 'serialized',
+        },
+        'sync',
+      );
+    } catch (e) {
+      // Le message de Saxon peut citer le document : seul son code d'erreur remonte (note du juge,
+      // puis journal d'un 500).
+      const code = (e as { code?: unknown }).code;
+      throw new Error(typeof code === 'string' ? code : 'SAXON');
+    }
     return parseSvrl(String(resultat.principalResult));
   };
 
@@ -87,7 +112,7 @@ export function creerValidateur(dossier: string): ValidateurDeFichiers {
         : new TextDecoder('utf-8').decode(fichier.bytes).replace(/^\uFEFF/, '');
       const rapport: RapportDeValidation = await analyze(fichier, {
         extractPdf: async (octets) => {
-          const extrait = await extractFacturX(octets, { limits: DEFAULT_LIMITS });
+          const extrait = await extractFacturX(octets, { limits: LIMITES });
           if (!extrait) return undefined;
           xml = extrait.xml;
           return {

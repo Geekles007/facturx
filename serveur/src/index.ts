@@ -16,9 +16,16 @@ const validateur = creerValidateur(
   process.env.FACTURX_REGLES ??
     fileURLToPath(new URL('../../site/validateur/schemas', import.meta.url)),
 );
-void validateur.prechauffer().catch((e: unknown) => {
+// En production (ou quand le dossier est imposé), des règles absentes arrêtent le démarrage : sinon le
+// conteneur passerait son contrôle de santé et chaque validation, décomptée, finirait en 500.
+try {
+  await validateur.prechauffer();
+} catch (e) {
   console.error(JSON.stringify({ regles: 'indisponibles', erreur: resumer(e) }));
-});
+  if (process.env.NODE_ENV === 'production' || process.env.FACTURX_REGLES !== undefined) {
+    process.exit(1);
+  }
+}
 const app = creerApp({ config, sql, stockage: s3Stockage(config), auth, validateur });
 
 const port = Number(process.env.PORT ?? 3000);

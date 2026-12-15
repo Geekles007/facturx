@@ -4,6 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { embedFacturX } from 'facturx-sdk/pdf';
 import { PDFDocument } from 'pdf-lib';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { aujourdhuiParis } from '../../src/commun/dates.ts';
@@ -43,19 +44,19 @@ async function valider(
 }
 
 /**
- * Un compte au profil complet, avec l'adresse électronique du vendeur (BT-34) : les règles BR-FR
- * officielles (BR-FR-13) l'exigent sur toute facture, et le PDF émis doit leur être conforme.
+ * Un compte au profil complet, sans adresse électronique du vendeur (BT-34) : l'API pose son SIREN en
+ * 0225, et le PDF émis passe BR-FR-13.
  */
+/** Un PDF d'une page blanche qui porte `xml` en pièce jointe Factur-X. */
+async function pdfAvecXml(xml: string): Promise<Uint8Array> {
+  const document = await PDFDocument.create();
+  document.addPage();
+  return await embedFacturX(await document.save(), { xml });
+}
+
 async function compteEtCle(): Promise<{ compte: Compte; cle: string }> {
   const compte = await creerCompte();
   await profilComplet(compte.entrepriseId);
-  await base(
-    (q) => q`
-      update entreprises
-         set profil = jsonb_set(profil, '{seller,electronicAddress}',
-                                '{"scheme": "0225", "value": "443061841"}'::jsonb)
-       where id = ${compte.entrepriseId}`,
-  );
   return { compte, cle: await cleDe(compte) };
 }
 
@@ -157,7 +158,72 @@ describe('POST /v1/validations', () => {
     expect(corps.facture).toMatchObject({ numero: 'F-2026-0001', date: '2026-09-11' });
   });
 
+  it('profil sans jeu de règles (MINIMUM) : 200, non valide, un contrôle « profil » l’explique', async () => {
+    const { cle } = await compteEtCle();
+    const minimum = golden('simple.xml').replace(
+      '<ram:ID>urn:cen.eu:en16931:2017</ram:ID>',
+      '<ram:ID>urn:factur-x.eu:1p0:minimum</ram:ID>',
+    );
+    expect(minimum).not.toBe(golden('simple.xml'));
+    const { r, corps } = await valider(cle, minimum);
+    expect(r.status).toBe(200);
+    expect(corps).toMatchObject({ valide: false, format: 'cii', profil: 'MINIMUM' });
+    expect(corps.controles).toEqual([
+      {
+        juge: 'profil',
+        valide: false,
+        anomalies: [
+          {
+            regle: 'PROFIL',
+            gravite: 'erreur',
+            chemin: null,
+            message: expect.stringMatching(/^Profil MINIMUM non pris en charge : seuls EN 16931/),
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('UBL hors EN 16931 : le contrôle « profil » cite son identifiant', async () => {
+    const { cle } = await compteEtCle();
+    const autre = golden('ubl/simple.xml').replace(
+      '<cbc:CustomizationID>urn:cen.eu:en16931:2017</cbc:CustomizationID>',
+      '<cbc:CustomizationID>urn:exemple:autre</cbc:CustomizationID>',
+    );
+    const { r, corps } = await valider(cle, autre);
+    expect(r.status).toBe(200);
+    expect(corps).toMatchObject({ valide: false, format: 'ubl', profil: null });
+    expect(corps.controles[0].anomalies[0].message).toMatch(/^Profil urn:exemple:autre non pris/);
+  });
+
   describe('fichiers piégés', () => {
+    it('PDF dont le XML embarqué dépasse 10 Mio : 422 AUCUN_XML (TOO_LARGE à l’extraction)', async () => {
+      const { cle } = await compteEtCle();
+      const gros = golden('simple.xml').replace(
+        '</rsm:CrossIndustryInvoice>',
+        `<!--${' '.repeat(10 * 1024 * 1024)}--></rsm:CrossIndustryInvoice>`,
+      );
+      const pdf = await pdfAvecXml(gros);
+      expect(pdf.length).toBeLessThan(1024 * 1024);
+      const debut = Date.now();
+      const { r, corps } = await valider(cle, pdf, 'application/pdf');
+      expect(Date.now() - debut).toBeLessThan(2000);
+      expect(r.status).toBe(422);
+      expect(corps.code).toBe('AUCUN_XML');
+      expect(corps.details.motif).toMatch(/xmlBytes/);
+    });
+
+    it('PDF dont le XML embarqué porte un DOCTYPE : 422 XML_ILLISIBLE', async () => {
+      const { cle } = await compteEtCle();
+      const piege = golden('simple.xml').replace(
+        '<rsm:CrossIndustryInvoice',
+        '<!DOCTYPE r [<!ENTITY e SYSTEM "file:///etc/passwd">]><rsm:CrossIndustryInvoice',
+      );
+      const { r, corps } = await valider(cle, await pdfAvecXml(piege), 'application/pdf');
+      expect(r.status).toBe(422);
+      expect(corps.code).toBe('XML_ILLISIBLE');
+    });
+
     it('XML avec DOCTYPE et entité : 422 XML_ILLISIBLE en moins de 2 s', async () => {
       const { cle } = await compteEtCle();
       const piege =

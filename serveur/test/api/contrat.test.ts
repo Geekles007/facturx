@@ -192,6 +192,22 @@ describe('contrat de POST /v1/factures', () => {
     );
   });
 
+  it('adresse électronique du vendeur par défaut : son SIREN en 0225', () => {
+    expect(traduit(exemple()).invoice.seller.electronicAddress).toEqual({
+      value: '443061841',
+      scheme: '0225',
+    });
+    // Une adresse déjà au profil est gardée telle quelle.
+    const p = profil();
+    p.seller.electronicAddress = { value: '443061841_COMPTA', scheme: '0225' };
+    const r = traduire(lire(exemple()), p, numerotation, apparence(), AUJOURDHUI);
+    if (!r.ok) throw new Error('anomalies');
+    expect(r.t.invoice.seller.electronicAddress).toEqual({
+      value: '443061841_COMPTA',
+      scheme: '0225',
+    });
+  });
+
   it('adresse électronique explicite', () => {
     const avec = (adresse_electronique: unknown) => ({
       ...exemple(),

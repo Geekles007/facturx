@@ -51,6 +51,16 @@ const PROFILS: Record<ProfileId, string> = {
   'extended-ctc-fr': 'EXTENDED-CTC-FR',
 };
 
+/** Ce que la route contrôle, dit au client dont le profil n'en fait pas partie. */
+const PRIS_EN_CHARGE = 'EN 16931, BASIC WL, EXTENDED, EXTENDED-CTC-FR (CII) et EN 16931 (UBL)';
+
+/** Le libellé d'un profil connu sans jeu de règles officiel (BT-24), d'après son suffixe. */
+function libelleHorsRegles(guideline: string): string | undefined {
+  if (/:minimum$/i.test(guideline)) return 'MINIMUM';
+  if (/:basic$/i.test(guideline)) return 'BASIC';
+  return undefined;
+}
+
 /**
  * Décompte une validation de la période : `insert … on conflict` atomique, qui n'incrémente pas
  * au-delà du quota. Faux si le quota est déjà atteint.
@@ -123,7 +133,32 @@ function refus(rapport: RapportDeValidation): Response {
 function presenter(rapport: RapportDeValidation) {
   // Un juge qui n'a pas pu s'exécuter est une panne du serveur (règles absentes) : pas un verdict.
   const enPanne = rapport.judges.find((j) => j.status === 'skipped');
-  if (enPanne) throw new Error(`juge ${enPanne.id} non exécuté : ${enPanne.note ?? ''}`);
+  // La note ne porte que le code d'erreur de Saxon (`validateur.ts`), jamais le document.
+  if (enPanne) throw new Error(`juge ${enPanne.id} non exécuté (${enPanne.note ?? '?'})`);
+  if (rapport.unsupportedProfile) {
+    const guideline = rapport.document.guidelineId;
+    const libelle = guideline === undefined ? undefined : libelleHorsRegles(guideline);
+    return {
+      valide: false,
+      format: formatDe(rapport),
+      profil: libelle ?? null,
+      facture: resumer(rapport.facture),
+      controles: [
+        {
+          juge: 'profil',
+          valide: false,
+          anomalies: [
+            {
+              regle: 'PROFIL',
+              gravite: 'erreur',
+              chemin: null,
+              message: `Profil ${libelle ?? guideline ?? 'inconnu'} non pris en charge : seuls ${PRIS_EN_CHARGE} sont contrôlés.`,
+            },
+          ],
+        },
+      ],
+    };
+  }
   const controles = rapport.judges
     .filter((j) => j.status === 'ok' || j.status === 'failed')
     .map((j) => {
@@ -140,7 +175,7 @@ function presenter(rapport: RapportDeValidation) {
       };
     });
   return {
-    // Rien de jugé (profil sans jeu de règles officiel) n'est pas un fichier valide.
+    // Par prudence : un rapport sans juge n'est jamais un fichier valide.
     valide: controles.length > 0 && controles.every((c) => c.valide),
     format: formatDe(rapport),
     profil: rapport.profile ? PROFILS[rapport.profile.id] : null,
