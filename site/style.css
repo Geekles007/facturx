@@ -1174,3 +1174,108 @@ span.a-completer {
     white-space: normal;
   }
 }
+
+/* Pages de l'API : entrée et tarifs */
+.legal.api-page .wrap {
+  max-width: 1040px;
+}
+.api-page .actions {
+  margin-top: 28px;
+}
+.api-page pre.api-exemple {
+  margin-top: 36px;
+}
+.api-cartes,
+.offres {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+.offres {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 36px;
+}
+.api-carte,
+.offre {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.legal .api-carte h3,
+.legal .offre h2 {
+  margin: 0;
+}
+.api-carte p {
+  flex: 1;
+  color: var(--muted);
+  font-size: 15px;
+}
+.offre-dispo {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.offre-etat {
+  font: 500 11px / 1.3 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.offre-dispo .offre-etat {
+  color: var(--accent);
+}
+.offre-prix {
+  color: var(--muted);
+  font-size: 14px;
+}
+.offre-prix span {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--fg);
+}
+.legal .offre ul {
+  flex: 1;
+  padding: 0;
+  list-style: none;
+  font-size: 14.5px;
+}
+.legal .offre li + li {
+  margin-top: 6px;
+}
+.offre .btn {
+  justify-content: center;
+}
+.api-page .fine {
+  margin-top: 14px;
+  color: var(--faint);
+  font-size: 13.5px;
+}
+.legal .api-sommaire {
+  columns: 2;
+  column-gap: 32px;
+}
+.legal .api-sommaire li {
+  break-inside: avoid;
+  scroll-margin-top: 80px;
+}
+@media (max-width: 900px) {
+  .offres {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .api-cartes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 560px) {
+  .offres {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .legal .api-sommaire {
+    columns: 1;
+  }
+}

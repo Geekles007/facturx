@@ -12,6 +12,7 @@ const racine = join(dirname(fileURLToPath(import.meta.url)), '..');
 const lire = (chemin) => readFileSync(join(racine, chemin), 'utf8');
 
 const openapi = JSON.parse(lire('site/api/openapi.json'));
+const { OFFRES } = await import('../serveur/src/api/offres.ts');
 
 /** Les sections de la documentation, les mêmes en français et en anglais. */
 export const SECTIONS = [
@@ -80,5 +81,65 @@ describe.each([
     };
     parcourir(nouvelle, '');
     for (const chemin of champs) expect(docs, chemin).toContain(`<code>${chemin}</code>`);
+  });
+});
+
+/** Un nombre écrit comme les pages l'écrivent : `1&nbsp;000` en français, `1,000` en anglais. */
+const nombre = (n, langue) =>
+  langue === 'fr' ? n.toLocaleString('fr-FR').replace(/\s/g, '&nbsp;') : n.toLocaleString('en-US');
+
+/** La carte d'une offre : `<article … id="offre-<offre>">…</article>`. */
+function carteDe(html, offre) {
+  const debut = html.indexOf(`id="offre-${offre}"`);
+  if (debut < 0) throw new Error(`carte offre-${offre} absente`);
+  return html.slice(debut, html.indexOf('</article>', debut));
+}
+
+describe.each([
+  ['fr', 'site/api/tarifs/index.html', 'Bientôt', '&nbsp;€'],
+])('tarifs (%s)', (langue, fichier, bientot, euro) => {
+  const tarifs = lire(fichier);
+
+  it('affichent les quotas d’OFFRES et les prix de la spec', () => {
+    for (const [offre, q] of Object.entries(OFFRES)) {
+      const carte = carteDe(tarifs, offre);
+      expect(carte, offre).toContain(`>${nombre(q.factures, langue)}<`);
+      expect(carte, offre).toContain(`>${nombre(q.validations, langue)}<`);
+      expect(carte, offre).toContain(`>${q.clesLive}<`);
+    }
+    for (const [offre, prix] of [['decouverte', 0], ['starter', 29], ['pro', 119], ['business', 399]]) {
+      expect(carteDe(tarifs, offre), offre).toContain(`${prix}${euro}`);
+    }
+  });
+
+  it('aucune offre payante ne se souscrit encore', () => {
+    for (const offre of ['starter', 'pro', 'business']) {
+      expect(carteDe(tarifs, offre)).toContain(bientot);
+      expect(carteDe(tarifs, offre)).not.toMatch(/<a\s/);
+    }
+  });
+});
+
+describe.each([['fr', 'site/api/index.html', 'tarifs/']])('entrée (%s)', (_langue, fichier, tarifs) => {
+  const entree = lire(fichier);
+
+  it('mène à la documentation et aux tarifs', () => {
+    expect(entree).toContain('href="docs/"');
+    expect(entree).toContain(`href="${tarifs}"`);
+  });
+
+  it('garde les anciennes ancres, qui renvoient à la documentation', () => {
+    for (const [ancienne, nouvelle] of [
+      ['demarrage', 'demarrage'],
+      ['authentification', 'authentification'],
+      ['contrat', 'contrat'],
+      ['test', 'mode-test'],
+      ['lectures', 'lire'],
+      ['validations', 'valider'],
+      ['limites', 'quotas'],
+      ['erreurs', 'erreurs'],
+    ]) {
+      expect(entree, ancienne).toMatch(new RegExp(`id="${ancienne}"[^>]*>[\\s\\S]{0,400}?href="docs/#${nouvelle}"`));
+    }
   });
 });
