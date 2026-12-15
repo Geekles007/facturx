@@ -284,3 +284,35 @@ Migration des données : un `pg_dump` des schémas `public` et `auth` du projet 
 ## 13. Laissé au constructeur
 
 Le schéma de validation du corps (et sa traduction exacte en `Invoice`, en réutilisant ce que le Studio fait du formulaire là où c'est possible) ; la règle exacte de rapprochement d'un acheteur sans SIREN (§ 6) ; le découpage de `analyze.ts` entre le site et le serveur ; le format du curseur de pagination ; le texte de la documentation ; les tests, dans le style de ceux d'`emettre`.
+
+## Note du 15 décembre 2026 : décisions prises à la construction
+
+L'API est construite (plan `docs/superpowers/plans/2026-12-15-api.md`). Là où la spec ou le code laissaient un choix, ou s'en écartent :
+
+**Décisions du plan**
+
+1. Sans encaissement, tout compte est en Découverte : `offreActive` la rend toujours, sur le mois civil en cours (Europe/Paris). Le second plan remplace son corps par la lecture d'`abonnements`.
+2. Format d'erreur de `/v1` : `{ code, message, champ?, anomalies?, details? }` ; `champ` (chemin pointé) accompagne `CORPS`, `anomalies` remplace le `details` d'`ANOMALIES`. Un JSON illisible donne 400 `CORPS`.
+3. Idempotence : une colonne de plus, `factures.empreinte_requete` (SHA-256 du corps), pour répondre 409 `IDEMPOTENCE` quand la même clé revient avec un autre corps.
+4. Le vendeur vient de `entreprises.profil` (`newInvoiceForm`) ; un `profil.seller.siren` vide donne 403 `PROFIL`.
+5. `langue` vient d'`entreprises.apparence_defaut.language`, sinon `fr`, et le corps peut la fixer ; l'apparence enregistrée est `apparence_defaut`, sinon `defaultAppearance()`.
+6. Valeurs du contrat en français : `nature` (`biens`, `services`, `mixte`), `type` (`facture`, `acompte`, `avoir`), `unite` (code UN/ECE rec. 20 ou alias, `C62` par défaut), `tva` `"0"` en catégorie `Z`. `remise` attend la v1.1.
+7. Limites : 120 requêtes par minute et par clé, toutes routes ; une clé test a en plus 100 `POST /v1/factures` par jour. Compteurs dans `limites_api`, élaguée par la purge.
+8. Une clé test ne lit rien de live : liste vide, 404 sur une facture.
+9. Juges de `/v1/validations` : `sdk`, `schematron-en16931`, `schematron-facturx`, `schematron-facturx-basicwl`, `schematron-facturx-extended`, `schematron-extended-ctc-fr`, `regles-francaises` ; gravités `erreur`, `avertissement`, `toleree`. Les messages des juges restent dans leur langue d'origine.
+10. Numéro du mode test : `TEST-AAAAMMJJ-XXXXXX` (6 caractères base36 en majuscules).
+11. Paiement à l'émission refusé (400 `CORPS`, `champ: "paiement"`) sur un avoir et quand le net à payer est nul.
+
+**Décisions prises en construisant**
+
+- **R5** : `client.siren` donne à l'acheteur l'adresse électronique `{siren, 0225}` par défaut ; `client.adresse_electronique {valeur, schema}` et `client.particulier` (B2C) sont facultatifs ; sans l'un d'eux, BR-FR-11/12 refuse (422).
+- **R6** : le rapprochement par SIREN ignore les espaces.
+- **R7** : la date de la facture citée est lue par son numéro avant le verrou (422 `ORIGINE` si elle est inconnue).
+- **R8** : les 100 par jour du mode test comptent les émissions test produites ; les refus ne comptent que dans les 120 par minute.
+- **R9** : l'adresse électronique du vendeur vaut par défaut son SIREN en `0225` quand le profil n'en a pas (BR-FR-13 officielle l'exige ; `validateInvoice` du SDK ne l'exige que pour l'autofacturation). **Lacune du SDK à traiter à part ; elle touche aussi le Studio.**
+- **R10** : un profil non pris en charge sur `/v1/validations` donne 200 `valide: false` avec un contrôle `profil`.
+- **R11** : les messages de la v1 sont en français seulement ; `Accept-Language` attend la v1.1 (**écart avec la spec**, qui le prévoyait pour les messages propres à l'API et les erreurs).
+- **R12** : le PDF et son XML embarqué sont chacun plafonnés à 10 Mio.
+- **R14** : le code d'erreur `REQUETE` existe sur `/v1` et est documenté.
+
+**Limites connues** : Saxon-JS s'exécute de façon synchrone (une validation bloque la boucle d'événements environ 60 à 120 ms sur un petit fichier) ; les coordonnées enregistrées d'un client rapproché sont remplacées par celles de la dernière facture.

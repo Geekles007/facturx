@@ -218,6 +218,24 @@ Coolify construit et déploie l'application `serveur` et le site à chaque push 
 
 `.github/workflows/serveur.yml`, à chaque push : la pile `docker-compose.yml` (Postgres 17 et pgTAP, MinIO, Mailpit), `pnpm compte:test` (pgTAP du serveur, Vitest du serveur, tests du Studio contre le serveur avec `FACTURX_SERVEUR_TESTS=1`, PDF émis passés à veraPDF), puis le fichier Compose de Coolify vérifié (valeurs factices), la sauvegarde et la restauration (`pnpm sauvegarde:test`, 9), et l'image du serveur construite, migrant une base neuve et répondant sur `/serveur/sante`. En local, la même chose : `docker compose up -d --wait`, `pnpm build`, `pnpm compte:test`.
 
+## 8bis. L'API publique
+
+`https://api.facturx.ibird.dev/v1` est servie par le même conteneur `serveur`, derrière un second routeur Traefik (`facturx-api`, règle ``Host(`api.facturx.ibird.dev`) && PathPrefix(`/v1/`)``, même point d'entrée, même résolveur, même port 3000), déclaré dans le fichier Compose : rien à ajouter dans Coolify, et toujours pas de domaine posé sur le service. Le routeur `facturx-serveur` ne change pas. L'API est hors du préfixe `/serveur` et de son contrôle d'`Origin` : elle s'authentifie par clé.
+
+**Les règles de validation.** `POST /v1/validations` s'appuie sur les schematrons officiels. En production, **le serveur refuse de démarrer si les règles manquent** (`FACTURX_REGLES`, qui vaut `/app/regles` dans l'image) : il écrit `{"regles":"indisponibles",…}` et sort en 1. Le build Docker les **télécharge** (`pnpm validator:fetch`) : il lui faut donc le **réseau au moment de la construction**. Un build sans réseau échoue, il ne produit pas une image sans règles.
+
+**Mise en service**, dans l'ordre :
+
+1. **DNS** : chez le registraire de `ibird.dev`, créer l'enregistrement `api` en `A` vers `<ip-du-serveur>` (le serveur de Coolify, comme pour `facturx`). Ajouter l'enregistrement `AAAA` seulement si le site en a un.
+2. **Redéployer** l'application `serveur` (*Redeploy*) : la migration `0004_api.sql` passe dans `migrer`, puis le conteneur reprend les étiquettes du routeur `facturx-api`. Traefik demande son certificat à Let's Encrypt au premier appel, une fois le DNS propagé. **L'API n'ouvre en production qu'une fois la bascule faite** (12).
+3. **Vérifications** :
+   - sans clé : `curl -i https://api.facturx.ibird.dev/v1/compte` → `401` `{"code":"CLE",…}` ;
+   - avec une clé de test créée dans le Studio (rubrique API) : `curl -s -H "Authorization: Bearer <clé fx_test_…>" https://api.facturx.ibird.dev/v1/compte` → `200` ;
+   - une émission test : `POST /v1/factures` avec cette clé (sans `Idempotency-Key`) → `201`, un numéro `TEST-AAAAMMJJ-XXXXXX` et un PDF « SPÉCIMEN — sans valeur » ; rien n'est écrit en base ;
+   - une validation : `POST /v1/validations` d'un PDF Factur-X (`curl -H "Authorization: Bearer <clé>" -H 'Content-Type: application/pdf' --data-binary @facture.pdf …`) → `200` et un verdict ;
+   - dans les journaux de `serveur` : jamais la clé entière (seulement son préfixe), jamais un corps ni un fichier.
+4. **Les chiffres du mois**, dans le terminal de la base : `psql -U postgres -d facturx -c "select * from indicateurs_api(date_trunc('month', now())::date)"` (factures émises par l'API, validations, clés actives).
+
 ## 9. La sauvegarde de nuit
 
 **Prête, non planifiée (D77, D79).** Les textes en vigueur disent que le Service ne fait pas de copie de sauvegarde. Tant que c'est le cas, l'application de sauvegarde peut être installée et essayée sur des données d'essai, mais la tâche planifiée `sauvegarde` **n'est pas posée** sur la production. La reprendre, c'est d'abord reprendre les textes : Cloudflare reçoit alors un traitement de plus (les sauvegardes, dans un bucket R2 à part), à annoncer par e-mail à chaque compte au moins 30 jours avant le premier dépôt, sous un nouveau numéro de version ; la politique de confidentialité retrouve une ligne « Sauvegardes » avec sa durée (§ 5) et l'engagement de son § 7. Les textes d'avant D77, qui la décrivaient, sont ceux du commit `830dfef`.
