@@ -794,6 +794,29 @@ describe('adresses électroniques et traitement attendu (BR-FR-12/13/20–26)', 
     expect(validateInvoice(siret).ok).toBe(true); // un SIRET commence par le SIREN : accepté
   });
 
+  it('l’adresse électronique du vendeur (BT-34) est obligatoire sur toute facture (BR-FR-13)', () => {
+    // Schematron officiel : inconditionnelle, quel que soit le traitement attendu ou l'acheteur.
+    const invoice = simpleInvoice();
+    const { electronicAddress: _ea, ...sellerWithout } = invoice.seller;
+    for (const variant of [
+      { ...invoice, seller: sellerWithout },
+      { ...invoice, seller: sellerWithout, processing: 'B2B' as const },
+      { ...invoice, seller: sellerWithout, processing: 'B2C' as const },
+      { ...invoice, seller: sellerWithout, processing: 'ARCHIVEONLY' as const },
+      { ...invoice, seller: sellerWithout, buyer: { ...invoice.buyer, consumer: true as const } },
+    ]) {
+      const issues = validateInvoice(variant).issues.filter((i) => i.code === 'BR-FR-13');
+      expect(issues.map((i) => i.path)).toEqual(['seller.electronicAddress']);
+    }
+    expect(validateInvoice(invoice).ok).toBe(true);
+    // Vendeur établi hors de France : les règles françaises ne s'appliquent pas.
+    const foreign = {
+      ...invoice,
+      seller: { ...sellerWithout, address: { ...sellerWithout.address, countryCode: 'BE' } },
+    };
+    expect(codesAndPaths(foreign)).not.toContain('BR-FR-13 @ seller.electronicAddress');
+  });
+
   it('B2B en autofacturation : c’est l’adresse du vendeur qui est exigée (BR-FR-13/22)', () => {
     const invoice = { ...simpleInvoice(), processing: 'B2B' as const, typeCode: '389' as const };
     const { electronicAddress: _ea, ...sellerWithout } = invoice.seller;

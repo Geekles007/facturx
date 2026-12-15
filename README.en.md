@@ -120,6 +120,7 @@ const draft: InvoiceDraft = {
     name: 'Atelier Exemple SAS',
     siren: '443061841',                                  // French company identifier, Luhn-checked
     vatId: 'FR64443061841',
+    electronicAddress: { value: '443061841', scheme: '0225' }, // required on every invoice (BR-FR-13)
     address: { line1: '12 rue de la Facture', postCode: '75011', city: 'Paris', countryCode: 'FR' },
   },
   buyer: {

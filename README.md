@@ -152,6 +152,7 @@ const draft: InvoiceDraft = {
   currency: 'EUR',
   operationCategory: 'services',                        // biens / services / mixte (réforme)
   seller: { name: 'Atelier Exemple SAS', siren: '443061841', vatId: 'FR64443061841',
+            electronicAddress: { value: '443061841', scheme: '0225' },   // obligatoire sur toute facture (BR-FR-13)
             address: { line1: '12 rue de la Facture', postCode: '75011', city: 'Paris', countryCode: 'FR' } },
   buyer:  { name: 'Client Démo SARL', siren: '732829320', electronicAddress: { value: '732829320', scheme: '0225' },
             address: { postCode: '69002', city: 'Lyon', countryCode: 'FR' } },
