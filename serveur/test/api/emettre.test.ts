@@ -405,6 +405,31 @@ describe('POST /v1/factures : acheteur', () => {
     expect(status).toBe(201);
   });
 
+  it('SIREN du profil saisi avec des espaces : 201, adresse du vendeur en 0225 sur les 9 chiffres', async () => {
+    const { compte, cle } = await compteEtCle();
+    await base(
+      (q) => q`
+        update entreprises
+           set profil = jsonb_set(profil, '{seller,siren}', '" 443 061 841 "')
+         where id = ${compte.entrepriseId}`,
+    );
+    const { status, corps } = await emettre(cle);
+    expect(status).toBe(201);
+    const [ligne] = await base(
+      (q) => q<{ adresse: Corps }[]>`
+        select invoice #> '{seller,electronicAddress}' as adresse from factures where id = ${corps.id}`,
+    );
+    expect(ligne?.adresse).toEqual({ value: '443061841', scheme: '0225' });
+  });
+
+  it('SIREN de l’acheteur avec des espaces : refusé par le contrat (400 CORPS, client.siren)', async () => {
+    const { cle } = await compteEtCle();
+    const client = { ...(exemple().client as Corps), siren: '732 829 320' };
+    const { status, corps } = await emettre(cle, exemple({ client }));
+    expect(status).toBe(400);
+    expect(corps).toMatchObject({ code: 'CORPS', champ: 'client.siren' });
+  });
+
   it('client du Studio au SIREN saisi avec des espaces : retrouvé', async () => {
     const { compte, cle } = await compteEtCle();
     await base(

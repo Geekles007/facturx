@@ -4,7 +4,7 @@
  */
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { type CodeErreur, type Dependances, resumer } from '../app.js';
+import { type CodesParStatut, codeDuStatut, type Dependances, resumer } from '../app.js';
 import { systeme } from '../db.js';
 import { type EnvApi, exigerCle } from './authentification.js';
 import { compte } from './compte.js';
@@ -16,19 +16,11 @@ import { validations } from './validations.js';
 /** Requêtes par minute et par clé, toutes routes. */
 const REQUETES_PAR_MINUTE = 120;
 
-/** Le code d'une `HTTPException` de Hono (corps trop gros, JSON illisible), selon son statut. */
-function codeDuStatut(statut: number): CodeErreur {
-  switch (statut) {
-    case 400:
-      return 'CORPS';
-    case 413:
-      return 'TAILLE';
-    case 415:
-      return 'TYPE';
-    default:
-      return 'REQUETE';
-  }
-}
+/** Les codes de `/v1` d'une `HTTPException` de Hono (corps trop gros, JSON illisible), par statut. */
+const CODES_API: CodesParStatut = {
+  codes: { 400: 'CORPS', 413: 'TAILLE', 415: 'TYPE' },
+  sinon: () => 'REQUETE',
+};
 
 /**
  * `ajouter` monte des routes de plus avant le 404 final : les tests y posent des routes qui lèvent
@@ -71,7 +63,11 @@ export function routesApi(deps: Dependances, ajouter?: (app: Hono<EnvApi>) => vo
 
   app.onError(async (e, c) => {
     if (e instanceof HTTPException && e.status < 500) {
-      return erreurApi(e.status, codeDuStatut(e.status), e.message || 'Requête refusée.');
+      return erreurApi(
+        e.status,
+        codeDuStatut(e.status, CODES_API),
+        e.message || 'Requête refusée.',
+      );
     }
     // Le journal ne garde de la clé que son préfixe, jamais un corps de requête.
     const requete = crypto.randomUUID();

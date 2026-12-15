@@ -39,8 +39,10 @@ alter table public.factures drop constraint factures_origine_check;
 alter table public.factures
   add constraint factures_origine_check check (origine in ('emise', 'importee', 'api'));
 
--- `cle_api_id` : la clé qui a émis la facture (nulle si elle n'est plus connue ; le déclencheur
--- `factures_figees` interdit de toute façon de supprimer une clé hors purge).
+-- `cle_api_id` : la clé qui a émis la facture ; nulle pour une facture du Studio ou importée. Une clé
+-- ne se supprime pas, elle se révoque : `on delete set null` ne joue qu'à la purge. Hors purge,
+-- supprimer une clé qui a émis mettrait à jour ses factures, ce que `factures_figees` refuse ; à la
+-- purge, la clé et ses factures partent ensemble avec leur entreprise.
 -- `cle_idempotence` : l'en-tête `Idempotency-Key`, unique par entreprise, pour qu'un rejeu rende la
 -- même facture. `empreinte_requete` : SHA-256 du corps reçu, pour refuser (409) la même clé revenue
 -- avec un autre corps. Les trois sont nuls pour une facture du Studio ou importée.
@@ -50,16 +52,20 @@ alter table public.factures
   add column empreinte_requete bytea,
   add constraint factures_cle_idempotence_key unique (entreprise_id, cle_idempotence);
 
--- La recherche d'un client par SIREN (`GET /v1/clients`, rapprochement à l'émission).
-create index clients_siren_idx on public.clients (entreprise_id, (party ->> 'siren'))
-  where party ->> 'siren' <> '';
+-- La recherche d'un client par SIREN au rapprochement de l'acheteur, à l'émission (`api/clients.ts`).
+-- Le Studio garde le SIREN tel que saisi (« 732 829 320 ») : la recherche le compare sans ses blancs,
+-- et l'index porte cette même expression pour la servir.
+create index clients_siren_idx
+  on public.clients (entreprise_id, regexp_replace(party ->> 'siren', '[[:space:]]', '', 'g'));
 
 -- ---------------------------------------------------------------------------------------------
 -- Compteurs de validations et limites de débit
 -- ---------------------------------------------------------------------------------------------
 
--- Les validations de fichiers (`POST /v1/validations`) comptées par mois civil : `periode_debut` est le
--- premier jour du mois (Europe/Paris). Le quota se vérifie et s'incrémente en une seule instruction.
+-- Les validations de fichiers (`POST /v1/validations`) comptées par période de l'offre : `periode_debut`
+-- est le premier jour de la période (aujourd'hui, le mois civil, heure de Paris). Le quota se vérifie
+-- et s'incrémente en une seule instruction, avant l'analyse ; la validation est rendue (décrément,
+-- jamais sous zéro) quand le serveur ne la mène pas à terme : file pleine, échéance, panne.
 create table public.compteurs_validations (
   entreprise_id uuid not null references public.entreprises on delete cascade,
   periode_debut date not null,
@@ -73,7 +79,7 @@ create table public.limites_api (
   cle_id uuid not null references public.cles_api on delete cascade,
   fenetre text not null check (fenetre in ('minute', 'test_jour')),
   debut timestamptz not null,
-  nombre int not null,
+  nombre int not null check (nombre >= 0),
   primary key (cle_id, fenetre, debut)
 );
 

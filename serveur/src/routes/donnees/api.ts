@@ -80,15 +80,17 @@ export function api(deps: Dependances): Hono<EnvServeur> {
       // La RLS borne la recherche : la clé d'une autre entreprise est introuvable.
       const [visible] = await sousRls(deps, c, async (q) => {
         const E = await entrepriseDe(q);
-        return q`select id from public.cles_api where id = ${id} and entreprise_id = ${E}`;
+        return q<{ entreprise_id: string }[]>`
+          select entreprise_id from public.cles_api where id = ${id} and entreprise_id = ${E}`;
       });
       if (!visible) throw introuvable();
+      // L'entreprise encore, en défense en profondeur : le rôle système ne traverse pas la RLS.
       const [ligne] = await systeme(
         deps.sql,
         (q) =>
           q<Parameters<typeof versCle>[0][]>`
           update public.cles_api set revoquee_le = coalesce(revoquee_le, now())
-           where id = ${id}
+           where id = ${id} and entreprise_id = ${visible.entreprise_id}
           returning ${q.unsafe(COLONNES)}`,
       );
       if (!ligne) throw introuvable();

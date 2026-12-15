@@ -277,9 +277,12 @@ export function traduire(
   };
   form.buyer = acheteur;
   // BT-34 : l'adresse du profil, sinon le SIREN du vendeur en `0225`, comme pour l'acheteur. Les
-  // règles BR-FR officielles (BR-FR-13) l'exigent sur toute facture.
-  if (!form.seller.electronicAddress.value.trim() && form.seller.siren.trim()) {
-    form.seller.electronicAddress = { value: form.seller.siren.trim(), scheme: '0225' };
+  // règles BR-FR officielles (BR-FR-13) l'exigent sur toute facture. Le Studio garde le SIREN tel que
+  // saisi (« 732 829 320 ») : l'adresse n'en prend que les chiffres, sans quoi BR-FR-23 la refuse.
+  // Celui de l'acheteur n'en a pas besoin : le contrat n'admet que 9 chiffres (`client.siren`).
+  const sirenVendeur = form.seller.siren.replace(/\s/g, '');
+  if (!form.seller.electronicAddress.value.trim() && sirenVendeur) {
+    form.seller.electronicAddress = { value: sirenVendeur, scheme: '0225' };
   }
 
   const motifs: Record<string, string> = {};

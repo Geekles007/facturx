@@ -36,6 +36,17 @@ import { type ApparenceEmise, produirePdf } from './commun/pdf.js';
 import { controlerDate } from './routes/regles.js';
 import type { Stockage } from './stockage.js';
 
+/**
+ * La facture sous le numéro `numero` : la référence de paiement (BT-83) qui rappelait l'ancien numéro
+ * le rappelle aussi. L'émission du Studio et le mode test de l'API numérotent de même.
+ */
+export function numeroter(invoice: Invoice, numero: string): Invoice {
+  const numerotee: Invoice = { ...invoice, id: numero };
+  if (typeof invoice.id === 'string' && invoice.id !== '') {
+    if (invoice.remittanceInformation === invoice.id) numerotee.remittanceInformation = numero;
+  }
+  return numerotee;
+}
 /** La fin des messages de refus : tout refus survient avant la validation de la transaction. */
 export const SANS_NUMERO = 'aucun numéro n’a été consommé';
 
@@ -245,10 +256,7 @@ export async function emettreSousVerrou(
     );
   }
   // Le numéro proposé, et la référence de paiement qui le rappelait.
-  const numerotee: Invoice = { ...invoice, id: numero };
-  if (typeof invoice.id === 'string' && invoice.id !== '') {
-    if (invoice.remittanceInformation === invoice.id) numerotee.remittanceInformation = numero;
-  }
+  const numerotee = numeroter(invoice, numero);
 
   // 7. Valider la facture numérotée.
   const facture = validerFacture(numerotee);

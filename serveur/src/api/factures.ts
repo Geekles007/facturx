@@ -36,6 +36,7 @@ import { type ApparenceEmise, produirePdf } from '../commun/pdf.js';
 import { systeme } from '../db.js';
 import {
   emettreSousVerrou,
+  numeroter,
   SANS_NUMERO,
   validerFacture,
   verifierDate,
@@ -221,16 +222,43 @@ function rejouer(ligne: LigneRejeu, empreinte: Buffer): LigneFacture {
   return facture;
 }
 
-/** La réponse : la facture et l'URL signée de son PDF, valable `DUREE_URL` secondes. */
+/**
+ * L'en-tête `Content-Disposition` du PDF de la facture `numero`. Un en-tête HTTP ne porte que du
+ * Latin-1 (un « € » ferait lever `Response`, un 500) : `filename` en garde un nom de secours en ASCII
+ * imprimable (tout autre caractère, `"` et `\` deviennent `_`), `filename*` le numéro exact en UTF-8
+ * (RFC 6266, RFC 8187), que les clients récents préfèrent.
+ */
+export function dispositionPdf(numero: string): string {
+  const secours = numero.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  // `encodeURIComponent` laisse `'`, `(`, `)` et `*`, que RFC 8187 n'admet pas sans encodage.
+  const exact = encodeURIComponent(numero).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${secours}.pdf"; filename*=UTF-8''${exact}.pdf`;
+}
+
+/**
+ * L'URL signée du PDF de `ligne`, valable `DUREE_URL` secondes, et son expiration en ISO à la seconde.
+ * L'heure est prise avant de signer : l'expiration annoncée ne dépasse jamais celle de la signature.
+ */
+async function lienPdf(
+  deps: Dependances,
+  ligne: LigneFacture,
+): Promise<{ url: string; expire_le: string }> {
+  const debut = Date.now();
+  const url = await deps.stockage.urlSignee('factures', ligne.pdf_chemin, DUREE_URL);
+  const expire = new Date(debut + DUREE_URL * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  return { url, expire_le: expire };
+}
+
+/** La réponse : la facture et l'URL signée de son PDF (`lienPdf`). */
 async function repondre(
   deps: Dependances,
   ligne: LigneFacture,
   statut: 200 | 201,
 ): Promise<Response> {
-  const debut = Date.now();
-  const url = await deps.stockage.urlSignee('factures', ligne.pdf_chemin, DUREE_URL);
-  const expire = new Date(debut + DUREE_URL * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  return new Response(JSON.stringify(presenterFacture(ligne, 'live', { url, expire_le: expire })), {
+  return new Response(JSON.stringify(presenterFacture(ligne, 'live', await lienPdf(deps, ligne))), {
     status: statut,
     headers: { 'content-type': 'application/json; charset=utf-8' },
   });
@@ -316,12 +344,7 @@ async function emettreEnTest(
     verifierDate(t.invoice.issueDate, jour, etat.derniere, etat);
 
     const numero = numeroDeTest(jour);
-    const numerotee: Invoice = { ...t.invoice, id: numero };
-    if (typeof t.invoice.id === 'string' && t.invoice.id !== '') {
-      if (t.invoice.remittanceInformation === t.invoice.id)
-        numerotee.remittanceInformation = numero;
-    }
-    const facture = validerFacture(numerotee);
+    const facture = validerFacture(numeroter(t.invoice, numero));
 
     // Le plafond du jour ne compte que les essais qui vont jusqu'au rendu, le coûteux.
     const attente = await systeme(deps.sql, (q) =>
@@ -562,7 +585,7 @@ export function factures(deps: Dependances): Hono<EnvApi> {
     return new Response(Buffer.from(octets), {
       headers: {
         'content-type': 'application/pdf',
-        'content-disposition': `attachment; filename="${trouvee.ligne.numero.replace(/["\\\r\n]/g, '_')}.pdf"`,
+        'content-disposition': dispositionPdf(trouvee.ligne.numero),
       },
     });
   });
@@ -570,11 +593,8 @@ export function factures(deps: Dependances): Hono<EnvApi> {
   app.get('/factures/:id', async (c) => {
     const trouvee = await trouver(c.get('appelant'), c.req.param('id'));
     if (!trouvee) return introuvable();
-    const debut = Date.now();
-    const url = await deps.stockage.urlSignee('factures', trouvee.ligne.pdf_chemin, DUREE_URL);
-    const expire = new Date(debut + DUREE_URL * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
     return c.json(
-      presenterFacture(trouvee.ligne, 'live', { url, expire_le: expire }, trouvee.statut),
+      presenterFacture(trouvee.ligne, 'live', await lienPdf(deps, trouvee.ligne), trouvee.statut),
     );
   });
 

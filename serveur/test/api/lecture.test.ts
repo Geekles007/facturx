@@ -118,7 +118,9 @@ describe('GET /v1/factures/{id}/pdf', () => {
     const r = await appelerApi('GET', `/v1/factures/${emise.id}/pdf`, cle);
     expect(r.status).toBe(200);
     expect(r.headers.get('content-type')).toBe('application/pdf');
-    expect(r.headers.get('content-disposition')).toBe(`attachment; filename="${emise.numero}.pdf"`);
+    expect(r.headers.get('content-disposition')).toBe(
+      `attachment; filename="${emise.numero}.pdf"; filename*=UTF-8''${encodeURIComponent(emise.numero)}.pdf`,
+    );
     const octets = new Uint8Array(await r.arrayBuffer());
     const [ligne] = await base(
       (q) => q<{ pdf_chemin: string }[]>`select pdf_chemin from factures where id = ${emise.id}`,
@@ -126,6 +128,24 @@ describe('GET /v1/factures/{id}/pdf', () => {
     const depose = await telecharger('factures', ligne?.pdf_chemin ?? '');
     expect(Buffer.from(octets).equals(Buffer.from(depose))).toBe(true);
     expect(new TextDecoder().decode(octets.slice(0, 5))).toBe('%PDF-');
+  });
+
+  it('numéro hors Latin-1 (« € », « ŝ ») : 200, nom de secours ASCII et nom UTF-8', async () => {
+    const { cle } = await compteEtCle();
+    const emise = await emettre(cle);
+    // Un numéro que l'API n'attribue pas (BR-FR-02), mais qu'une facture plus ancienne peut porter.
+    const numero = 'F€-ŝ "1"\\';
+    await base((q) =>
+      q.begin(async (tx) => {
+        await tx`select set_config('facturx.purge', 'on', true)`;
+        await tx`update factures set numero = ${numero} where id = ${emise.id}`;
+      }),
+    );
+    const r = await appelerApi('GET', `/v1/factures/${emise.id}/pdf`, cle);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-disposition')).toBe(
+      `attachment; filename="F_-_ _1__.pdf"; filename*=UTF-8''${encodeURIComponent(numero)}.pdf`,
+    );
   });
 });
 

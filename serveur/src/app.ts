@@ -86,26 +86,34 @@ export type CodeErreur =
   | 'FORMAT_INCONNU'
   | 'DELAI';
 
-/** Le code d'une `HTTPException` de Hono (un corps trop gros, par exemple), selon son statut. */
-function codeDuStatut(statut: number): CodeErreur {
-  switch (statut) {
-    case 400:
-    case 413:
-    case 415:
-      return 'CORPS';
-    case 401:
-      return 'SESSION';
-    case 403:
-      return 'DROITS';
-    case 404:
-      return 'INTROUVABLE';
-    case 405:
-      return 'METHODE';
-    case 429:
-      return 'LIMITE';
-    default:
-      return statut >= 500 ? 'INTERNE' : 'REQUETE';
-  }
+/** Les codes d'erreur d'une surface (Studio, `/v1`) par statut HTTP, et celui de tout autre statut. */
+export interface CodesParStatut {
+  codes: Readonly<Partial<Record<number, CodeErreur>>>;
+  /** Le code d'un statut absent de `codes`. */
+  sinon: (statut: number) => CodeErreur;
+}
+
+/** Ceux du Studio (`/serveur`) : un corps refusé, quel que soit son motif, est `CORPS`. */
+export const CODES_DU_STUDIO: CodesParStatut = {
+  codes: {
+    400: 'CORPS',
+    413: 'CORPS',
+    415: 'CORPS',
+    401: 'SESSION',
+    403: 'DROITS',
+    404: 'INTROUVABLE',
+    405: 'METHODE',
+    429: 'LIMITE',
+  },
+  sinon: (statut) => (statut >= 500 ? 'INTERNE' : 'REQUETE'),
+};
+
+/**
+ * Le code d'une `HTTPException` de Hono (un corps trop gros, un JSON illisible…), selon son statut :
+ * la règle est la même partout, chaque surface a sa table (`CODES_DU_STUDIO`, celle de `/v1`).
+ */
+export function codeDuStatut(statut: number, table: CodesParStatut = CODES_DU_STUDIO): CodeErreur {
+  return table.codes[statut] ?? table.sinon(statut);
 }
 
 /**

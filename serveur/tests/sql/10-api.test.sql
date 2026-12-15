@@ -2,7 +2,7 @@
 -- Les clés se lisent sans leur empreinte ; tout le reste de l'écriture passe par `facturx_systeme`.
 -- Comme dans 01 : psql n'interpole pas `:a` dans une chaîne `$$ … $$`, d'où `format($$ … %L … $$, :'a')`.
 begin;
-select plan(31);
+select plan(33);
 
 select tests.creer_utilisateur('a@test') as a \gset
 select tests.creer_utilisateur('b@test') as b \gset
@@ -78,6 +78,17 @@ reset role;
 select throws_ok(
   format($$ insert into compteurs_validations values (%L, '2026-11-01', -1) $$, :'entreprise_a'),
   '23514', null, 'un compteur n''est pas négatif');
+select throws_ok(
+  $$ insert into limites_api values ((select id from cles_api where prefixe = 'fx_live_abcd'),
+       'minute', now(), -1) $$,
+  '23514', null, 'une fenêtre de débit ne compte pas sous zéro');
+
+-- Le rapprochement par SIREN (`api/clients.ts`) compare le SIREN sans ses blancs : l'index porte
+-- cette expression.
+select ok(
+  (select pg_get_indexdef('public.clients_siren_idx'::regclass))
+    like '%regexp_replace((party ->> ''siren''::text), ''[[:space:]]''::text, ''''::text, ''g''::text)%',
+  'clients_siren_idx porte le SIREN sans ses blancs');
 
 -- Factures de l'API
 create function pg_temp.facture(ent uuid, num text, orig text, idem text, cle uuid default null)

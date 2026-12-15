@@ -5,7 +5,16 @@ import { routesApi } from '../../src/api/index.ts';
 import * as offres from '../../src/api/offres.ts';
 import { anomalies, erreur } from '../../src/commun/erreurs.ts';
 import { validateurDeTest } from '../aide.ts';
-import { app, arreter, config, creerCompte, demarrer, sql, stockage } from '../routes/harnais.ts';
+import {
+  app,
+  arreter,
+  base,
+  config,
+  creerCompte,
+  demarrer,
+  sql,
+  stockage,
+} from '../routes/harnais.ts';
 import { appelerApi, cleDe, demanderSuppression } from './aide.ts';
 
 beforeAll(() => demarrer());
@@ -61,6 +70,24 @@ describe('/v1 : la clé', () => {
     const r = await appelerApi('GET', '/v1/compte', cle);
     expect(r.status).toBe(403);
     expect((await lire(r)).code).toBe('SUPPRESSION');
+  });
+
+  it('adresse du compte non confirmée : 403 NON_CONFIRME, sur toute route', async () => {
+    const compte = await creerCompte();
+    const cle = await cleDe(compte);
+    await base((q) => q`update utilisateurs set email_verifie = false where id = ${compte.userId}`);
+    for (const [methode, chemin] of [
+      ['GET', '/v1/compte'],
+      ['GET', '/v1/factures'],
+      ['POST', '/v1/validations'],
+    ] as const) {
+      const r = await appelerApi(methode, chemin, cle);
+      expect(r.status).toBe(403);
+      expect(await lire(r)).toEqual({
+        code: 'NON_CONFIRME',
+        message: 'Confirmez l’adresse du compte pour utiliser l’API.',
+      });
+    }
   });
 });
 
