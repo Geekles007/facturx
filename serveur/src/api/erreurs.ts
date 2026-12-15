@@ -15,7 +15,7 @@ interface Extra {
 const JSON_UTF8 = 'application/json; charset=utf-8';
 
 /**
- * Une erreur de l'API. Un 429 porte `Retry-After` : les secondes de `details.retry_apres` (60 à défaut).
+ * Une erreur de l'API. Un 429 porte `Retry-After` : les secondes de `details.retry_apres` ou `details.reessayerApres` (60 à défaut).
  */
 export function erreurApi(
   statut: number,
@@ -29,8 +29,9 @@ export function erreurApi(
   if (extra.details !== undefined) corps.details = extra.details;
   const entetes = new Headers({ 'content-type': JSON_UTF8 });
   if (statut === 429) {
-    const d = extra.details as { retry_apres?: unknown } | undefined;
-    entetes.set('retry-after', String(typeof d?.retry_apres === 'number' ? d.retry_apres : 60));
+    const d = extra.details as { retry_apres?: unknown; reessayerApres?: unknown } | undefined;
+    const secondes = [d?.retry_apres, d?.reessayerApres].find((v) => typeof v === 'number');
+    entetes.set('retry-after', String(secondes ?? 60));
   }
   return new Response(JSON.stringify(corps), { status: statut, headers: entetes });
 }

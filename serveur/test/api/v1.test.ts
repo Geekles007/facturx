@@ -1,7 +1,9 @@
 /** `/v1` : authentification par clé, format d'erreur, limites de débit, `GET /v1/compte`. */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { routesApi } from '../../src/api/index.ts';
 import * as offres from '../../src/api/offres.ts';
-import { app, arreter, config, creerCompte, demarrer } from '../routes/harnais.ts';
+import { anomalies, erreur } from '../../src/commun/erreurs.ts';
+import { app, arreter, config, creerCompte, demarrer, sql, stockage } from '../routes/harnais.ts';
 import { appelerApi, cleDe, demanderSuppression } from './aide.ts';
 
 beforeAll(() => demarrer());
@@ -122,5 +124,45 @@ describe('/v1 : journaux', () => {
       faux.mockRestore();
       espion.mockRestore();
     }
+  });
+});
+
+describe('/v1 : erreurs levées par le cœur', () => {
+  it('une Response levée garde le format /v1 : anomalies, Retry-After, champ', async () => {
+    const compte = await creerCompte();
+    const cle = await cleDe(compte);
+    const sousApp = routesApi(
+      { config: config(), sql: sql(), stockage: stockage(), auth: undefined as never },
+      (a) => {
+        a.get('/leve-anomalies', () => {
+          throw anomalies([{ code: 'BR-1', path: 'lignes.0', message: 'm' }], 'Facture refusée.');
+        });
+        a.get('/leve-limite', () => {
+          throw erreur(429, 'LIMITE', 'Trop vite.', { reessayerApres: 7 });
+        });
+        a.get('/leve-champ', () => {
+          throw erreur(400, 'CORPS', 'Champ invalide.', { champ: 'x' });
+        });
+      },
+    );
+    const appeler = (chemin: string) =>
+      Promise.resolve(sousApp.request(chemin, { headers: { authorization: `Bearer ${cle}` } }));
+
+    const a = await appeler('/leve-anomalies');
+    expect(a.status).toBe(422);
+    expect(await lire(a)).toEqual({
+      code: 'ANOMALIES',
+      message: 'Facture refusée.',
+      anomalies: [{ code: 'BR-1', path: 'lignes.0', message: 'm' }],
+    });
+
+    const l = await appeler('/leve-limite');
+    expect(l.status).toBe(429);
+    expect(l.headers.get('retry-after')).toBe('7');
+    expect((await lire(l)).code).toBe('LIMITE');
+
+    const c = await appeler('/leve-champ');
+    expect(c.status).toBe(400);
+    expect(await lire(c)).toEqual({ code: 'CORPS', message: 'Champ invalide.', champ: 'x' });
   });
 });

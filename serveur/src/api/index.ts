@@ -28,8 +28,23 @@ function codeDuStatut(statut: number): CodeErreur {
   }
 }
 
-export function routesApi(deps: Dependances): Hono<EnvApi> {
+/**
+ * `ajouter` monte des routes de plus avant le 404 final : les tests y posent des routes qui lèvent
+ * ce que lève le cœur ; la production n'en passe pas.
+ */
+export function routesApi(deps: Dependances, ajouter?: (app: Hono<EnvApi>) => void): Hono<EnvApi> {
   const app = new Hono<EnvApi>();
+
+  // Le cœur lève des `Response` (`throw erreur(…)`) : Hono ne les confie à `onError` que si ce sont
+  // des `Error`, elles sont donc rattrapées ici et mises au format de `/v1`.
+  app.use('*', async (_c, next) => {
+    try {
+      await next();
+    } catch (e) {
+      if (e instanceof Response) return versErreurApi(e);
+      throw e;
+    }
+  });
 
   app.use('*', exigerCle(deps));
   app.use('*', async (c, next) => {
@@ -45,12 +60,12 @@ export function routesApi(deps: Dependances): Hono<EnvApi> {
   });
 
   app.route('/', compte(deps));
+  ajouter?.(app);
 
   app.all('*', () => erreurApi(404, 'INTROUVABLE', 'Cette adresse n’existe pas.'));
   app.notFound(() => erreurApi(404, 'INTROUVABLE', 'Cette adresse n’existe pas.'));
 
   app.onError(async (e, c) => {
-    if (e instanceof Response) return versErreurApi(e);
     if (e instanceof HTTPException && e.status < 500) {
       return erreurApi(e.status, codeDuStatut(e.status), e.message || 'Requête refusée.');
     }
