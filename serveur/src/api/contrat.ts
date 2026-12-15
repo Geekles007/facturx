@@ -67,18 +67,15 @@ const adresse = z
   .strict();
 
 /** Les schémas d'adresse électronique (EAS) que propose le Studio. */
-const SCHEMAS_ADRESSE = ADDRESS_SCHEMES.map((o) => o.value);
+const SCHEMAS_ADRESSE = ADDRESS_SCHEMES.map((o) => o.value) as [string, ...string[]];
 
 /** L'adresse électronique de l'acheteur (BT-49) : par défaut, son SIREN en `0225`. */
 const adresseElectronique = z
   .object({
     valeur: texte(200),
-    schema: z
-      .string()
-      .refine(
-        (v) => SCHEMAS_ADRESSE.includes(v),
-        `schéma attendu parmi ${SCHEMAS_ADRESSE.join(', ')}`,
-      ),
+    schema: z.enum(SCHEMAS_ADRESSE, {
+      error: `schéma attendu parmi ${SCHEMAS_ADRESSE.join(', ')}`,
+    }),
   })
   .strict();
 

@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>API — facturx</title>
+<meta name="description" content="Documentation de l'API facturx : émettre des factures Factur-X par clé, mode test, validation de fichiers, quotas et erreurs. Schéma OpenAPI 3.1.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
+<meta property="og:title" content="API facturx">
+<meta property="og:description" content="Documentation de l'API facturx : émettre des factures Factur-X par clé, mode test, validation de fichiers, quotas et erreurs. Schéma OpenAPI 3.1.">
+<meta property="og:url" content="https://facturx.ibird.dev/api/">
+<link rel="canonical" href="https://facturx.ibird.dev/api/">
+<link rel="alternate" hreflang="fr" href="https://facturx.ibird.dev/api/">
+<link rel="alternate" hreflang="en" href="https://facturx.ibird.dev/en/api/">
+<link rel="alternate" hreflang="x-default" href="https://facturx.ibird.dev/api/">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#contenu">Aller au contenu</a>
+
+<header class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="../" aria-label="facturx-sdk, accueil">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><title>facturx-sdk</title><path d="M4 3.5h11l5 5V20.5H4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M15 3.5v5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 12h8M8 16h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span>facturx-sdk</span>
+    </a>
+    <nav aria-label="Navigation principale">
+      <a href="../studio/">Studio</a>
+      <a href="../#preuves">Preuves</a>
+      <a href="../#code">Code</a>
+      <a href="../#reforme">Réforme</a>
+      <a href="https://github.com/Geekles007/facturx/blob/main/docs/reforme.md">Guide</a>
+    </nav>
+    <div class="nav-actions">
+      <a class="ghost lang" href="../en/api/" hreflang="en" lang="en" title="English version">EN</a>
+      <a class="ghost" href="https://github.com/Geekles007/facturx" aria-label="Dépôt GitHub">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><title>GitHub</title><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <a class="btn small" href="https://www.npmjs.com/package/facturx-sdk">npm</a>
+    </div>
+  </div>
+</header>
+
+<main id="contenu" class="legal">
+  <div class="wrap">
+    <p class="chip"><span class="dot"></span>API v1</p>
+    <h1>API facturx</h1>
+    <p class="lede">Émettre des factures Factur-X et valider des fichiers de facture par une API REST, avec une clé créée dans le Studio. Base&nbsp;: <code>https://api.facturx.ibird.dev/v1</code>.</p>
+    <p><b>L’API ne sert pas à antidater.</b> La date d’une facture n’est jamais postérieure à aujourd’hui (heure de Paris) ni antérieure à celle de la dernière facture émise&nbsp;; sans date dans la demande, c’est celle du jour. Une date refusée donne 409 <code>DATE</code>.</p>
+    <p>Le schéma complet est publié au format OpenAPI 3.1&nbsp;: <a href="openapi.json">openapi.json</a>.</p>
+
+    <section id="demarrage">
+    <h2>1. Démarrer en trois étapes</h2>
+    <ol>
+    <li><b>Créez une clé de test.</b> Dans le Studio, rubrique «&nbsp;API&nbsp;», créez une clé de mode <i>test</i> (<code>fx_test_…</code>). Elle s’affiche une seule fois&nbsp;: gardez-la. Renseignez aussi le SIREN, l’adresse et les moyens de paiement de votre entreprise dans son profil&nbsp;: sans SIREN, l’API répond 403 <code>PROFIL</code>.</li>
+    <li><b>Émettez une facture d’essai.</b> Enregistrez l’exemple de la <a href="#contrat">section 3</a> dans <code>facture.json</code>, puis&nbsp;:
+    <pre><code>curl -X POST https://api.facturx.ibird.dev/v1/factures \
+  -H "Authorization: Bearer fx_test_votre_cle" \
+  -H "Content-Type: application/json" \
+  -d @facture.json</code></pre>
+    La réponse (201) porte un numéro <code>TEST-…</code> et le PDF « SPÉCIMEN — sans valeur » en base64.</li>
+    <li><b>Passez en live.</b> Créez une clé <i>live</i> (<code>fx_live_…</code>) et ajoutez l’en-tête <code>Idempotency-Key</code>, obligatoire&nbsp;:
+    <pre><code>curl -X POST https://api.facturx.ibird.dev/v1/factures \
+  -H "Authorization: Bearer fx_live_votre_cle" \
+  -H "Idempotency-Key: commande-2026-118" \
+  -H "Content-Type: application/json" \
+  -d @facture.json</code></pre>
+    La facture est émise, numérotée et conservée&nbsp;; la réponse donne l’URL signée de son PDF.</li>
+    </ol>
+    </section>
+
+    <section id="authentification">
+    <h2>2. Authentification</h2>
+    <p>Chaque requête porte la clé en <code>Authorization: Bearer fx_live_…</code> (ou <code>fx_test_…</code>). Une clé absente, inconnue ou révoquée donne la même réponse&nbsp;: 401 <code>CLE</code>. Une clé appartient à une entreprise&nbsp;; son adresse e-mail doit être confirmée, et le compte ne doit pas être en cours de suppression. Au plus 10 clés sont actives par entreprise.</p>
+    <p>Les corps sont en JSON UTF-8 (<code>Content-Type: application/json</code>), de 10&nbsp;Mio au plus. Les <b>montants sont des chaînes décimales</b> (<code>"1656.00"</code>), en entrée comme en sortie&nbsp;: un nombre JSON (<code>120</code>) ou un montant à plus de deux décimales (<code>"120.005"</code>) est refusé en 400 <code>CORPS</code>, jamais arrondi.</p>
+    </section>
+
+    <section id="contrat">
+    <h2>3. Émettre une facture&nbsp;: <code>POST /v1/factures</code></h2>
+    <p>L’API émet ce que le Studio émettrait pour la même saisie. Le vendeur, les moyens de paiement et les conditions viennent du <b>profil de l’entreprise</b> dans le Studio&nbsp;; la demande décrit le reste. Les champs inconnus sont refusés.</p>
+    <pre><code>{
+  "type": "facture",
+  "date": "2026-12-15",
+  "devise": "EUR",
+  "nature": "services",
+  "langue": "fr",
+  "client": {
+    "nom": "Atelier Durand SARL",
+    "siren": "732829320",
+    "tva": "FR44732829320",
+    "email": "compta@atelier-durand.fr",
+    "adresse": { "ligne1": "12 rue des Lilas", "code_postal": "69003", "ville": "Lyon", "pays": "FR" }
+  },
+  "lignes": [
+    { "libelle": "Développement site vitrine", "quantite": "1", "unite": "forfait",
+      "prix_unitaire_ht": "1200.00", "tva": "20" },
+    { "libelle": "Hébergement (12 mois)", "quantite": "12", "unite": "mois",
+      "prix_unitaire_ht": "15.00", "tva": "20" }
+  ],
+  "reference_commande": "CMD-2026-118",
+  "note": "Merci pour votre confiance."
+}</code></pre>
+    <p>Réponse, 201&nbsp;:</p>
+    <pre><code>{
+  "id": "6f1c2f3e-1c0b-4c55-9d0e-2a9f4f7a1b10",
+  "numero": "FA-2026-0001",
+  "type": "facture",
+  "date": "2026-12-15",
+  "echeance": "2027-01-14",
+  "devise": "EUR",
+  "total_ht": "1380.00",
+  "total_tva": "276.00",
+  "total_ttc": "1656.00",
+  "net_a_payer": "1656.00",
+  "mode": "live",
+  "pdf": { "url": "https://…/FA-2026-0001.pdf?…", "expire_le": "2026-12-15T11:00:00Z" }
+}</code></pre>
+    <h3>Les champs</h3>
+    <div class="table-scroll">
+    <table>
+    <thead><tr><th scope="col">Champ</th><th scope="col">Contrat</th></tr></thead>
+    <tbody>
+    <tr><td><code>type</code></td><td><code>facture</code> (défaut), <code>acompte</code> ou <code>avoir</code>.</td></tr>
+    <tr><td><code>date</code>, <code>echeance</code></td><td><code>AAAA-MM-JJ</code>. La date est celle du jour par défaut&nbsp;; l’échéance, celle du profil.</td></tr>
+    <tr><td><code>devise</code>, <code>langue</code></td><td>Code à trois lettres (<code>EUR</code>)&nbsp;; <code>fr</code> ou <code>en</code> pour le PDF (sinon l’apparence par défaut du Studio).</td></tr>
+    <tr><td><code>nature</code></td><td><code>biens</code>, <code>services</code> ou <code>mixte</code>.</td></tr>
+    <tr><td><code>client</code></td><td><code>nom</code> et <code>adresse</code> (<code>ligne1</code>, <code>code_postal</code>, <code>ville</code>, <code>pays</code> = <code>FR</code> par défaut) obligatoires&nbsp;; <code>siren</code>, <code>tva</code>, <code>email</code>, <code>adresse_electronique</code> et <code>particulier</code> facultatifs.</td></tr>
+    <tr><td><code>lignes</code></td><td>De 1 à 1 000 lignes&nbsp;: <code>libelle</code>, <code>quantite</code> (4 décimales au plus), <code>prix_unitaire_ht</code>, <code>tva</code>, et <code>unite</code> (<code>C62</code> par défaut).</td></tr>
+    <tr><td><code>reference_commande</code>, <code>note</code></td><td>Référence de commande de l’acheteur&nbsp;; note libre ajoutée à la facture.</td></tr>
+    <tr><td><code>facture_origine</code></td><td>Numéro de la facture corrigée&nbsp;: obligatoire sur un <code>avoir</code>, interdit ailleurs. Un numéro que l’entreprise n’a pas émis donne 422 <code>ORIGINE</code>.</td></tr>
+    <tr><td><code>paiement</code></td><td>Facultatif&nbsp;: <code>date</code>, <code>moyen</code> (<code>virement</code>, <code>cheque</code>, <code>especes</code>, <code>carte</code>, <code>prelevement</code>, <code>autre</code>) et <code>montant</code> (par défaut le net à payer). Refusé sur un avoir et quand le net à payer est nul.</td></tr>
+    </tbody>
+    </table>
+    </div>
+    <h3>TVA et unités</h3>
+    <p><code>tva</code> vaut <code>"20"</code>, <code>"10"</code>, <code>"5.5"</code>, <code>"2.1"</code> ou <code>"0"</code> (catégorie «&nbsp;taux zéro&nbsp;»). Pour une exonération, donnez un objet <code>{"categorie": "E", "motif": "…"}</code> avec la catégorie <code>E</code>, <code>AE</code>, <code>K</code>, <code>G</code> ou <code>O</code>&nbsp;; un seul motif par catégorie et par facture.</p>
+    <p><code>unite</code> accepte un code UN/ECE rec.&nbsp;20 (<code>C62</code>, <code>HUR</code>…) ou un alias&nbsp;: <code>unite</code> et <code>forfait</code> (<code>C62</code>), <code>heure</code> (<code>HUR</code>), <code>jour</code> (<code>DAY</code>), <code>mois</code> (<code>MON</code>), <code>an</code> (<code>ANN</code>), <code>kg</code> (<code>KGM</code>), <code>m</code> (<code>MTR</code>), <code>m2</code> (<code>MTK</code>), <code>litre</code> (<code>LTR</code>). Pas de remise en v1&nbsp;: elle viendra en v1.1.</p>
+    <h3>L’acheteur et son adresse électronique</h3>
+    <ul>
+    <li>Avec <code>client.siren</code>, l’adresse électronique de l’acheteur (BT-49) est par défaut son SIREN, schéma <code>0225</code>. Pour une autre, donnez <code>client.adresse_electronique</code> (<code>{"valeur": "…", "schema": "EM"}</code>)&nbsp;; schémas admis&nbsp;: <code>0225</code>, <code>0009</code>, <code>EM</code>, <code>0088</code>, <code>0002</code>.</li>
+    <li>Un particulier (B2C) se déclare avec <code>client.particulier: true</code>&nbsp;: ni SIREN ni adresse électronique ne lui sont demandés.</li>
+    <li>Sinon, aucune adresse n’est inventée&nbsp;: les règles françaises BR-FR-11 et BR-FR-12 refusent la facture en 422 <code>ANOMALIES</code>.</li>
+    <li>Côté vendeur, si le profil n’a pas d’adresse électronique, l’API emploie le SIREN du vendeur en <code>0225</code>.</li>
+    </ul>
+    <h3>Rapprochement du client</h3>
+    <p>L’acheteur est rapproché de vos clients du Studio par son SIREN (espaces ignorés) s’il en a un, sinon par nom et adresse identiques&nbsp;; un client inconnu est créé. Quand un client est retrouvé, <b>ses coordonnées enregistrées sont remplacées</b> par celles de la dernière facture.</p>
+    <h3>Idempotence</h3>
+    <p>En live, <code>Idempotency-Key</code> (1 à 255 caractères) est obligatoire. Rejouer le même appel avec la même clé et le même corps renvoie 200 avec la même facture et <b>une nouvelle URL signée</b>&nbsp;; la même clé avec un autre corps répond 409 <code>IDEMPOTENCE</code>. Deux appels simultanés de la même clé ne produisent qu’une facture. Un rejeu n’est répondu qu’après le contrôle du profil&nbsp;: un profil vidé entre-temps donne 403 <code>PROFIL</code>.</p>
+    <h3>La facture émise</h3>
+    <p>Le PDF Factur-X est conservé&nbsp;; <code>pdf.url</code> est une URL signée, valable 3&nbsp;600 secondes (<code>pdf.expire_le</code>). Toute émission refusée n’en consomme pas le numéro. Un échec de validation donne 422 <code>ANOMALIES</code>, avec la liste des règles en défaut&nbsp;:</p>
+    <pre><code>{
+  "code": "CORPS",
+  "message": "montant décimal en chaîne attendu",
+  "champ": "lignes.0.prix_unitaire_ht"
+}</code></pre>
+    </section>
+
+    <section id="test">
+    <h2>4. Le mode test</h2>
+    <p>Une clé <code>fx_test_…</code> exécute les mêmes contrôles qu’une clé live (contrat, profil, date, règles EN 16931 et françaises), mais <b>rien n’est écrit</b>&nbsp;: ni facture, ni client, ni paiement, ni numéro consommé, ni quota du mois. Le numéro est de la forme <code>TEST-AAAAMMJJ-XXXXXX</code>, le PDF est marqué «&nbsp;SPÉCIMEN — sans valeur&nbsp;» et rendu en <code>pdf.base64</code> (<code>mode: "test"</code>). <code>Idempotency-Key</code> est facultative et sans effet.</p>
+    <p>Une clé test ne lit rien de live&nbsp;: <code>GET /v1/factures</code> rend une liste vide et <code>GET /v1/factures/{id}</code> 404. Plafond&nbsp;: <b>100 émissions test par jour et par clé</b>. Seules les émissions produites (201) comptent&nbsp;; une demande refusée par la validation ne compte que dans la limite de 120 requêtes par minute.</p>
+    </section>
+
+    <section id="lectures">
+    <h2>5. Lire les factures et le compte</h2>
+    <div class="table-scroll">
+    <table>
+    <thead><tr><th scope="col">Route</th><th scope="col">Rôle</th></tr></thead>
+    <tbody>
+    <tr><td><code>GET /v1/factures</code></td><td>Les factures de l’entreprise, les plus récentes d’abord, <b>100 par page</b>. Filtres <code>depuis</code> et <code>jusqu_a</code> (<code>AAAA-MM-JJ</code>)&nbsp;; <code>suivant</code> dans la réponse se passe en <code>?curseur=</code> pour la page suivante, <code>null</code> à la dernière. Pas d’URL de PDF dans une liste.</td></tr>
+    <tr><td><code>GET /v1/factures/{id}</code></td><td>Une facture, avec son <code>paiement</code> (<code>statut</code>, <code>reste_du</code>) et l’URL signée de son PDF. Un avoir n’a pas de bloc <code>paiement</code>.</td></tr>
+    <tr><td><code>GET /v1/factures/{id}/pdf</code></td><td>Le PDF lui-même (<code>application/pdf</code>).</td></tr>
+    <tr><td><code>GET /v1/compte</code></td><td>L’entreprise, l’offre (<code>decouverte</code>), le mode de la clé, la période (mois civil, heure de Paris) et les quotas&nbsp;: <code>factures</code> et <code>validations</code> avec <code>quota</code> et <code>consommees</code>.</td></tr>
+    </tbody>
+    </table>
+    </div>
+    <p>Une facture d’une autre entreprise est «&nbsp;introuvable&nbsp;» (404 <code>INTROUVABLE</code>), sans rien révéler de plus.</p>
+    </section>
+
+    <section id="validations">
+    <h2>6. Valider un fichier&nbsp;: <code>POST /v1/validations</code></h2>
+    <p>Envoyez un PDF Factur-X (<code>Content-Type: application/pdf</code>) ou un XML CII ou UBL (<code>application/xml</code>)&nbsp;: les règles officielles le jugent, et rien n’est conservé ni émis.</p>
+    <pre><code>curl -X POST https://api.facturx.ibird.dev/v1/validations \
+  -H "Authorization: Bearer fx_live_votre_cle" \
+  -H "Content-Type: application/pdf" \
+  --data-binary @facture.pdf</code></pre>
+    <pre><code>{
+  "valide": false,
+  "format": "facturx-pdf",
+  "profil": "EN 16931",
+  "facture": { "numero": "FA-2026-0001", "date": "2026-12-15", "vendeur": "Atelier Exemple SAS",
+               "acheteur": "Atelier Durand SARL", "total_ttc": "1656.00", "devise": "EUR" },
+  "controles": [
+    { "juge": "schematron-en16931", "valide": false,
+      "anomalies": [ { "regle": "BR-CO-15", "gravite": "erreur", "chemin": "/rsm:CrossIndustryInvoice/…",
+                       "message": "…" } ] }
+  ]
+}</code></pre>
+    <ul>
+    <li>Le verdict <code>valide</code> est vrai si aucun juge ne signale d’<code>erreur</code>. Les juges sont <code>sdk</code>, <code>schematron-en16931</code>, <code>schematron-facturx</code>, <code>schematron-facturx-basicwl</code>, <code>schematron-facturx-extended</code>, <code>schematron-extended-ctc-fr</code> et <code>regles-francaises</code>&nbsp;; les gravités sont <code>erreur</code>, <code>avertissement</code> et <code>toleree</code>.</li>
+    <li>Profils contrôlés&nbsp;: EN 16931, BASIC WL, EXTENDED et EXTENDED-CTC-FR en CII, EN 16931 en UBL. Un profil sans jeu de règles officiel (MINIMUM, BASIC, UBL hors EN 16931) répond 200 avec <code>valide: false</code> et un contrôle <code>profil</code> qui dit quels profils sont contrôlés.</li>
+    <li><b>La conformité PDF/A-3 du PDF n’est pas contrôlée</b>&nbsp;: seul le XML embarqué est jugé.</li>
+    <li>Le PDF et le XML qu’il embarque font 10&nbsp;Mio au plus&nbsp;; un XML embarqué trop gros donne 422 <code>AUCUN_XML</code>. Un fichier illisible (422) compte dans le quota.</li>
+    <li>Les messages des juges restent dans leur langue d’origine (schematrons officiels en anglais, SDK en français).</li>
+    </ul>
+    </section>
+
+    <section id="limites">
+    <h2>7. Limites et quotas</h2>
+    <div class="table-scroll">
+    <table>
+    <thead><tr><th scope="col">Limite</th><th scope="col">Valeur</th></tr></thead>
+    <tbody>
+    <tr><td>Requêtes</td><td>120 par minute et par clé, toutes routes (429 <code>LIMITE</code>, avec <code>Retry-After</code>)</td></tr>
+    <tr><td>Émissions test</td><td>100 par jour et par clé</td></tr>
+    <tr><td>Factures émises par l’API (offre Découverte)</td><td>10 par mois civil (heure de Paris)</td></tr>
+    <tr><td>Validations (offre Découverte)</td><td>100 par mois civil</td></tr>
+    <tr><td>Clés live actives (offre Découverte)</td><td>1 (10 clés actives au plus, live et test)</td></tr>
+    <tr><td>Corps de requête, fichier à valider</td><td>10&nbsp;Mio</td></tr>
+    <tr><td>URL signée du PDF</td><td>3&nbsp;600 secondes</td></tr>
+    </tbody>
+    </table>
+    </div>
+    <p>Tous les comptes sont pour l’instant en offre Découverte&nbsp;; <code>GET /v1/compte</code> dit ce qui est consommé. Le quota de factures est exact même sous des appels simultanés.</p>
+    </section>
+
+    <section id="erreurs">
+    <h2>8. Les erreurs</h2>
+    <p>Toute erreur est un objet <code>{ "code", "message", "champ"?, "anomalies"?, "details"? }</code>. <code>champ</code> accompagne <code>CORPS</code> (chemin pointé, <code>lignes.0.tva</code>)&nbsp;; <code>anomalies</code> accompagne <code>ANOMALIES</code> et <code>ORIGINE</code>.</p>
+    <div class="table-scroll">
+    <table>
+    <thead><tr><th scope="col">Code</th><th scope="col">Statut</th><th scope="col">Signification</th></tr></thead>
+    <tbody>
+    <tr><td><code>CORPS</code></td><td>400</td><td>Corps illisible, hors contrat ou valeur refusée. <code>champ</code> donne le chemin du champ fautif.</td></tr>
+    <tr><td><code>CLE</code></td><td>401</td><td>Clé absente, mal formée, inconnue ou révoquée (une seule réponse, sans dire laquelle).</td></tr>
+    <tr><td><code>ABONNEMENT</code></td><td>402</td><td>Offre inactive (réservé : aucune offre payante n’est encore ouverte).</td></tr>
+    <tr><td><code>QUOTA</code></td><td>402</td><td>Quota mensuel de factures atteint (<code>details.quota</code>, <code>details.consommees</code>).</td></tr>
+    <tr><td><code>QUOTA_VALIDATIONS</code></td><td>402</td><td>Quota mensuel de validations atteint.</td></tr>
+    <tr><td><code>NON_CONFIRME</code></td><td>403</td><td>L’adresse e-mail du compte n’est pas confirmée.</td></tr>
+    <tr><td><code>SUPPRESSION</code></td><td>403</td><td>La suppression du compte est demandée : annulez-la pour reprendre.</td></tr>
+    <tr><td><code>PROFIL</code></td><td>403</td><td>Le profil de l’entreprise n’a pas de SIREN : renseignez-le dans le Studio.</td></tr>
+    <tr><td><code>INTROUVABLE</code></td><td>404</td><td>Facture ou adresse inconnue. Une facture d’une autre entreprise est « introuvable » aussi.</td></tr>
+    <tr><td><code>DATE</code></td><td>409</td><td>Date d’émission refusée : postérieure à aujourd’hui, ou antérieure à la dernière facture (ou au 1er janvier d’une numérotation annuelle). <code>details</code> donne les bornes.</td></tr>
+    <tr><td><code>DOUBLON</code></td><td>409</td><td>Le numéro à attribuer est déjà pris et le gabarit n’en offre pas d’autre.</td></tr>
+    <tr><td><code>IDEMPOTENCE</code></td><td>409</td><td>Cette <code>Idempotency-Key</code> a déjà servi avec un autre corps.</td></tr>
+    <tr><td><code>TAILLE</code></td><td>413</td><td>Corps ou fichier de plus de 10&nbsp;Mio.</td></tr>
+    <tr><td><code>TYPE</code></td><td>415</td><td>Type de fichier non pris en charge (validations : PDF ou XML).</td></tr>
+    <tr><td><code>ANOMALIES</code></td><td>422</td><td>La facture ne respecte pas les règles EN 16931 ou françaises. <code>anomalies</code> liste les règles en défaut.</td></tr>
+    <tr><td><code>ORIGINE</code></td><td>422</td><td>L’avoir cite une facture que l’entreprise n’a pas émise.</td></tr>
+    <tr><td><code>AUCUN_XML</code></td><td>422</td><td>Validations : le PDF ne porte aucun XML Factur-X lisible (ou il dépasse 10&nbsp;Mio).</td></tr>
+    <tr><td><code>XML_ILLISIBLE</code></td><td>422</td><td>Validations : XML mal formé ou refusé (une déclaration <code>DOCTYPE</code> est refusée).</td></tr>
+    <tr><td><code>FORMAT_INCONNU</code></td><td>422</td><td>Validations : le XML n’est ni du CII ni de l’UBL lisible.</td></tr>
+    <tr><td><code>LIMITE</code></td><td>429</td><td>Trop de requêtes. L’en-tête <code>Retry-After</code> dit combien de secondes attendre.</td></tr>
+    <tr><td><code>INTERNE</code></td><td>500</td><td>Erreur du serveur. <code>details.requete</code> est l’identifiant à citer.</td></tr>
+    </tbody>
+    </table>
+    </div>
+    <p>Les messages de la v1 sont <b>en français uniquement</b>&nbsp;: l’en-tête <code>Accept-Language</code> n’est pas pris en compte pour l’instant (prévu en v1.1). Les codes, eux, sont stables&nbsp;: fondez-vous sur eux.</p>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <p><b>facturx-sdk</b> · MIT · publié sur npm avec attestation de provenance</p>
+    <nav class="foot-links" aria-label="Liens secondaires">
+      <a class="foot-link" href="../">Accueil</a>
+      <a class="foot-link" href="../studio/">Studio</a>
+      <a class="foot-link" href="../validateur/">Validateur</a>
+      <a class="foot-link" href="../api/">API</a>
+      <a class="foot-link" href="../cgu/">CGU</a>
+      <a class="foot-link" href="../confidentialite/">Confidentialité</a>
+      <a class="foot-link" href="../sous-traitance/">Sous-traitance</a>
+      <a class="foot-link" href="https://github.com/Geekles007/facturx/blob/main/CHANGELOG.md">CHANGELOG</a>
+      <a class="foot-link" href="https://github.com/Geekles007/facturx/blob/main/SECURITY.md">Sécurité</a>
+      <a class="foot-link" href="https://github.com/Geekles007/facturx">GitHub</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
