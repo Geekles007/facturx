@@ -13,6 +13,7 @@ import {
 } from './auth/index.js';
 import type { Config } from './config.js';
 import { exigerOrigine } from './origine.js';
+import { api } from './routes/donnees/api.js';
 import { brouillons } from './routes/donnees/brouillons.js';
 import { catalogue } from './routes/donnees/catalogue.js';
 import { compte, entreprise } from './routes/donnees/entreprise.js';
@@ -66,7 +67,19 @@ export type CodeErreur =
   | 'REGLE'
   // Les fichiers de l'entreprise : un chemin refusé, un fichier refusé (type, taille, dimensions).
   | 'CHEMIN'
-  | 'FICHIER';
+  | 'FICHIER'
+  // L'API par clé (`/v1`) : clé, offre et quotas, idempotence, profil, fichiers à valider.
+  | 'CLE'
+  | 'ABONNEMENT'
+  | 'QUOTA'
+  | 'QUOTA_VALIDATIONS'
+  | 'IDEMPOTENCE'
+  | 'PROFIL'
+  | 'TAILLE'
+  | 'TYPE'
+  | 'AUCUN_XML'
+  | 'XML_ILLISIBLE'
+  | 'FORMAT_INCONNU';
 
 /** Le code d'une `HTTPException` de Hono (un corps trop gros, par exemple), selon son statut. */
 function codeDuStatut(statut: number): CodeErreur {
@@ -187,7 +200,16 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
   // Les routes de données : la session exigée, puis chaque requête sous la RLS (`enTantQue`).
   app.get('/serveur/compte', exigerSession, compte(deps));
   app.use('/serveur/donnees/*', exigerSession);
-  for (const routes of [entreprise, brouillons, catalogue, factures, suivi, exporter, fichiers]) {
+  for (const routes of [
+    entreprise,
+    brouillons,
+    catalogue,
+    factures,
+    suivi,
+    exporter,
+    fichiers,
+    api,
+  ]) {
     app.route('/serveur/donnees', routes(deps));
   }
 

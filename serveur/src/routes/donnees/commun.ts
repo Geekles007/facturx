@@ -25,7 +25,7 @@ export const LIMITE = 1000;
 /** Un refus à rendre tel quel : statut, code et message du format d'erreur. */
 export class Refus extends Error {
   constructor(
-    readonly statut: 400 | 403 | 404 | 409 | 413 | 422,
+    readonly statut: 400 | 402 | 403 | 404 | 409 | 413 | 422,
     readonly code: CodeErreur,
     message: string,
     readonly details?: unknown,
@@ -348,8 +348,12 @@ export async function page(
  */
 export function projeter(q: Sql, colonnes?: readonly string[]): Fragment {
   if (colonnes === undefined) return q`to_jsonb(t)`;
-  return q`(select coalesce(jsonb_object_agg(e.key, e.value), '{}'::jsonb)
-              from jsonb_each(to_jsonb(t)) e where e.key in ${q(colonnes)})`;
+  // Colonne par colonne, jamais `to_jsonb(t)` : une ligne entière demande le droit de lire toutes les
+  // colonnes, que `cles_api` refuse (l'empreinte).
+  const paires = colonnes.flatMap((nom) => [q`${nom}::text`, q`t.${q(nom)}`]);
+  return paires.length === 0
+    ? q`'{}'::jsonb`
+    : q`jsonb_build_object(${paires.reduce((a, b) => q`${a}, ${b}`)})`;
 }
 
 /**

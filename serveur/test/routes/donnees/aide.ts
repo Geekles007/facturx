@@ -76,6 +76,8 @@ export async function ecrireFacture(
     echeance?: string | null;
     origine?: string | null;
     brouillon?: string | null;
+    /** La colonne `origine` (« emise » par défaut ; « api », « importee »). */
+    source?: string;
   } = {},
 ): Promise<string> {
   const id = o.id ?? randomUUID();
@@ -92,7 +94,7 @@ export async function ecrireFacture(
               'c1', 'Client Démo SARL', 'client@exemple.fr', ${o.devise ?? 'EUR'}, ${Math.round(ttc / 1.2)},
               ${ttc}, ${o.net ?? ttc}, '{"x":1}'::jsonb, '{"id":"F"}'::jsonb, '{}'::jsonb,
               ${`${compte.entrepriseId}/${id}.pdf`}, '0', ${o.origine ?? null},
-              ${o.brouillon ?? null}, 'emise', ${compte.userId})`,
+              ${o.brouillon ?? null}, ${o.source ?? 'emise'}, ${compte.userId})`,
   );
   return id;
 }

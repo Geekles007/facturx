@@ -4,7 +4,8 @@
  *   GET /serveur/donnees/export/:table   { lignes, suivant? } : toutes les colonnes, 1 000 lignes par page
  *
  * Les tables : `entreprises`, `numerotation`, `brouillons`, `factures`, `paiements`, `relances`,
- * `membres` (la ligne du compte seulement), `clients` et `produits`. Même ordre que le Studio : la
+ * `membres` (la ligne du compte seulement), `clients`, `produits`, `cles_api` (sans l'empreinte) et
+ * `compteurs_validations`. Même ordre que le Studio : la
  * colonne de date de chaque table, puis l'identifiant. Une autre table : 404 `INTROUVABLE`.
  */
 import { Hono } from 'hono';
@@ -25,6 +26,8 @@ interface Table {
   entreprise?: 'id';
   /** Les lignes du compte seulement. */
   duCompte?: boolean;
+  /** Les colonnes rendues, quand la base n'en laisse pas lire toutes (jamais `empreinte`). */
+  colonnes?: readonly string[];
 }
 
 const TABLES: Record<string, Table> = {
@@ -40,6 +43,25 @@ const TABLES: Record<string, Table> = {
   },
   clients: { tri: { colonne: 'id', types: ['text', 'text'] } },
   produits: { tri: { colonne: 'id', types: ['text', 'text'] } },
+  // Les clés d'API sans leur empreinte : le compte n'a pas le droit de la lire, et la liste blanche
+  // évite aussi `to_jsonb(t)`, que ce droit refuserait.
+  cles_api: {
+    tri: { colonne: 'cree_le' },
+    colonnes: [
+      'id',
+      'entreprise_id',
+      'nom',
+      'mode',
+      'prefixe',
+      'cree_le',
+      'cree_par',
+      'derniere_utilisation_le',
+      'revoquee_le',
+    ],
+  },
+  compteurs_validations: {
+    tri: { colonne: 'periode_debut', id: 'entreprise_id', types: ['text', 'uuid'] },
+  },
 };
 
 export function exporter(deps: Dependances): Hono<EnvServeur> {
@@ -67,6 +89,7 @@ export function exporter(deps: Dependances): Hono<EnvServeur> {
                 ? q`and t.user_id = ${userId}`
                 : undefined,
             depuis,
+            colonnes: table.colonnes,
           });
         }),
       );
