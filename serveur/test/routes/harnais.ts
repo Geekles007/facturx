@@ -16,7 +16,7 @@ import { PDFDocument } from 'pdf-lib';
 import postgres, { type Sql } from 'postgres';
 import { vi } from 'vitest';
 import { toPortableJson } from '../../../site-src/shared/portable.ts';
-import { creerApp, type EnvServeur } from '../../src/app.ts';
+import { creerApp, type Dependances, type EnvServeur } from '../../src/app.ts';
 import { mailpitEnvoyeur } from '../../src/auth/courriels.ts';
 import { type Auth, creerAuth, fermerAuth } from '../../src/auth/index.ts';
 import type { Config } from '../../src/config.ts';
@@ -31,6 +31,7 @@ import {
   ouvrirSession,
   stockageDeTest,
   urlDe,
+  validateurDeTest,
 } from '../aide.ts';
 import type { CorpsJson } from './outils.ts';
 
@@ -77,9 +78,13 @@ export const config = () => pris(configActive);
 /**
  * Démarre la pile du fichier : base, stockage, Better Auth (courriels dans Mailpit) et application.
  * `BREVO_API_KEY=simule` par défaut : les relances laissent leur trace dans le stockage. `surcharge`
- * remplace des champs de la config (`FACTURX_TESTS` est déjà actif).
+ * remplace des champs de la config (`FACTURX_TESTS` est déjà actif) ; `autres`, le validateur des
+ * fichiers (celui des tests par défaut).
  */
-export async function demarrer(surcharge: Partial<Config> = {}): Promise<void> {
+export async function demarrer(
+  surcharge: Partial<Config> = {},
+  autres: Partial<Pick<Dependances, 'validateur'>> = {},
+): Promise<void> {
   sqlDeTest = await baseDeTest();
   stockageActif = stockageDeTest();
   configActive = {
@@ -94,6 +99,7 @@ export async function demarrer(surcharge: Partial<Config> = {}): Promise<void> {
     sql: sqlDeTest,
     stockage: stockageActif,
     auth: authDeTest,
+    validateur: autres.validateur ?? validateurDeTest,
   });
 }
 

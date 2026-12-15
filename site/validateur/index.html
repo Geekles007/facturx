@@ -59,7 +59,7 @@
 
     <div class="dropzone" id="dropzone">
       <p class="dz-title">Glissez un fichier ici</p>
-      <p class="dz-sub">PDF Factur-X ou XML CII · il ne quitte pas votre machine</p>
+      <p class="dz-sub">PDF Factur-X, XML CII ou UBL · il ne quitte pas votre machine</p>
       <label class="btn primary" for="file">Choisir un fichier</label>
       <input type="file" id="file" accept=".pdf,.xml,application/pdf,text/xml,application/xml">
       <p class="dz-examples">
@@ -80,7 +80,7 @@
       <div class="note-grid">
         <div>
           <h3>Les règles de son profil, pas d'un autre</h3>
-          <p>Chaque profil a ses règles&nbsp;: en EXTENDED-CTC-FR, le prix net n'est exigé que sur les lignes de détail. L'outil lit le profil déclaré (BT-24) et n'applique que les jeux de règles officiels de ce profil, publiés par le FNFE-MPE (France_RFE v1.4.0.04). En EN 16931, quatre juges&nbsp;: le SDK, avec le chemin exact du champ fautif, puis les schematrons CEN, Factur-X et BR-FR sur le XML tel quel. Un profil sans jeu de règles officiel (Minimum, Basic) n'est pas jugé.</p>
+          <p>Chaque profil a ses règles&nbsp;: en EXTENDED-CTC-FR, le prix net n'est exigé que sur les lignes de détail. L'outil lit le profil déclaré (BT-24) et n'applique que les jeux de règles officiels de ce profil, publiés par le FNFE-MPE (France_RFE v1.4.0.04). En EN 16931, quatre juges&nbsp;: le SDK, avec le chemin exact du champ fautif, puis les schematrons CEN, Factur-X et BR-FR sur le XML tel quel. Un profil sans jeu de règles officiel (Minimum, Basic) n'est pas jugé. Un XML UBL est jugé par le SDK et le schematron CEN UBL&nbsp;; les règles Factur-X et BR-FR, écrites pour le CII, ne s'y appliquent pas.</p>
         </div>
         <div>
           <h3>Trois tolérances assumées</h3>

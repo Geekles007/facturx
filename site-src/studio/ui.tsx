@@ -61,6 +61,7 @@ const PATHS = {
     'M12.5 3.5l-9 9M4.5 6a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM11.5 13a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z',
   menu: 'M2.5 4.5h11M2.5 8h11M2.5 11.5h11',
   folder: 'M2 4.5v8h12V6H8L6.5 4.5z',
+  key: 'M5.5 10.5a3 3 0 1 1 2.1-.9L13.5 3.5M11 6l1.5 1.5M9.5 7.5L11 9',
 } as const;
 
 export type IconName = keyof typeof PATHS;

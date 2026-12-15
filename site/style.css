@@ -932,6 +932,25 @@ footer {
 .legal code {
   font-size: 0.9em;
 }
+.legal pre {
+  margin-top: 14px;
+  padding: 16px 18px;
+  overflow-x: auto;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  border-radius: var(--r);
+  font-size: 13px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+.legal pre code {
+  font-size: inherit;
+}
+.legal h3 {
+  margin-top: 28px;
+  font-size: 17px;
+  letter-spacing: -0.01em;
+}
 
 /* Tableaux : des colonnes sur grand écran, des fiches empilées sur téléphone */
 .legal table {

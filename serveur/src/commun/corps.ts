@@ -17,11 +17,14 @@ function tropGros(plafond: number): Response {
   ]);
 }
 
-/** Le corps de `req` en texte UTF-8 ; lève 413 `ANOMALIES` (`Issue` de code `CORPS`) au-delà de `plafond`. */
-export async function lireTexte(req: Request, plafond = PLAFOND_CORPS): Promise<string> {
+/**
+ * Le corps de `req` en octets bruts (un PDF ne se décode pas en texte) ; lève 413 `ANOMALIES`
+ * (`Issue` de code `CORPS`) au-delà de `plafond`, sans lire plus loin.
+ */
+export async function lireOctets(req: Request, plafond = PLAFOND_CORPS): Promise<Uint8Array> {
   const annonce = Number(req.headers.get('content-length'));
   if (Number.isFinite(annonce) && annonce > plafond) throw tropGros(plafond);
-  if (!req.body) return '';
+  if (!req.body) return new Uint8Array(0);
 
   const lecteur = req.body.getReader();
   const morceaux: Uint8Array[] = [];
@@ -42,7 +45,12 @@ export async function lireTexte(req: Request, plafond = PLAFOND_CORPS): Promise<
     octets.set(morceau, position);
     position += morceau.byteLength;
   }
-  return new TextDecoder().decode(octets);
+  return octets;
+}
+
+/** Le corps de `req` en texte UTF-8 ; lève 413 `ANOMALIES` (`Issue` de code `CORPS`) au-delà de `plafond`. */
+export async function lireTexte(req: Request, plafond = PLAFOND_CORPS): Promise<string> {
+  return new TextDecoder().decode(await lireOctets(req, plafond));
 }
 
 export const estObjet = (v: unknown): v is Record<string, unknown> =>

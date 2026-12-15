@@ -322,6 +322,7 @@ interface AideServeur {
   courriels(adresse: string, nombre?: number): Promise<CourrielRecu[]>;
   detruireBases(): Promise<void>;
   nettoyerStockages(): Promise<void>;
+  validateurDeTest: unknown;
 }
 
 /** Ce que le site emploie d'une transaction de postgres.js. */
@@ -374,7 +375,7 @@ export async function siteDeTest(): Promise<SiteDeTest> {
   // `brevoApiKey: simule` : les relances laissent leur trace dans le stockage au lieu de partir.
   const config = { ...aide.configDeTest, databaseUrl: aide.urlDe(sql), brevoApiKey: 'simule' };
   const auth = creerAuth(config, sql, mailpitEnvoyeur);
-  const app = creerApp({ config, sql, stockage, auth });
+  const app = creerApp({ config, sql, stockage, auth, validateur: aide.validateurDeTest });
   const http: Server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
   await new Promise<void>((pret) => (http.listening ? pret() : http.once('listening', pret)));
   const adresseHttp = http.address();

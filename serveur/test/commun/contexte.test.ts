@@ -22,6 +22,7 @@ import {
   detruireBases,
   ouvrirSession,
   urlDe,
+  validateurDeTest,
 } from '../aide.ts';
 
 // Chaque session ouverte (inscription, scrypt, Mailpit, connexion) prend quelques secondes sur une
@@ -75,7 +76,7 @@ describe('contexte', () => {
     sql = await baseDeTest();
     const config = { ...configDeTest, databaseUrl: urlDe(sql) };
     auth = creerAuth(config, sql, mailpitEnvoyeur);
-    app = creerApp({ config, sql, stockage: {} as Stockage, auth });
+    app = creerApp({ config, sql, stockage: {} as Stockage, auth, validateur: validateurDeTest });
     deps = { auth, sql };
   });
 

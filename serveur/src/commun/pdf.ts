@@ -13,8 +13,10 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import fontkit from '@pdf-lib/fontkit';
 import type { Invoice } from 'facturx-sdk';
 import { embedFacturX, FacturXPdfError, renderInvoicePdf } from 'facturx-sdk/pdf';
+import { degrees, PDFDocument, rgb } from 'pdf-lib';
 import { FICHIERS_POLICES } from '../../../site-src/shared/polices.ts';
 import {
   type Assets,
@@ -151,12 +153,47 @@ function anomalieDuRendu(e: FacturXPdfError, a: ApparenceEmise): Anomalie | unde
   }
 }
 
-/** Le PDF/A-3 Factur-X de `invoice` : page rendue, XML CII embarqué, intention de sortie sRGB. */
+/** La mention des PDF du mode test. */
+export const MENTION_SPECIMEN = 'SPÉCIMEN — sans valeur';
+
+/**
+ * Pose `MENTION_SPECIMEN` en diagonale au centre de chaque page, dans la police du rendu : ses octets
+ * sont embarqués de nouveau (sous-ensemble), jamais une police standard non embarquée, que le PDF/A
+ * refuse. Appelée avant `embedFacturX`, qui rend le fichier PDF/A.
+ */
+async function estamper(page: Uint8Array, police: Uint8Array): Promise<Uint8Array> {
+  const doc = await PDFDocument.load(page);
+  doc.registerFontkit(fontkit);
+  const font = await doc.embedFont(police, { subset: true });
+  for (const p of doc.getPages()) {
+    const { width, height } = p.getSize();
+    const taille = width / 11;
+    const longueur = font.widthOfTextAtSize(MENTION_SPECIMEN, taille);
+    // Centrée sur la page, le long de la diagonale : le point d'ancrage est le début du texte.
+    const angle = Math.atan2(height, width);
+    p.drawText(MENTION_SPECIMEN, {
+      x: width / 2 - (longueur / 2) * Math.cos(angle) + (taille / 3) * Math.sin(angle),
+      y: height / 2 - (longueur / 2) * Math.sin(angle) - (taille / 3) * Math.cos(angle),
+      size: taille,
+      font,
+      rotate: degrees((angle * 180) / Math.PI),
+      color: rgb(0.75, 0.1, 0.1),
+      opacity: 0.35,
+    });
+  }
+  return doc.save();
+}
+
+/**
+ * Le PDF/A-3 Factur-X de `invoice` : page rendue, XML CII embarqué, intention de sortie sRGB. Avec
+ * `options.specimen` (mode test de l'API), chaque page porte « SPÉCIMEN — sans valeur ».
+ */
 export async function produirePdf(
   invoice: Invoice,
   appearance: ApparenceEmise,
   entrepriseId: string,
   stockage: Stockage,
+  options: { specimen?: boolean } = {},
 ): Promise<Uint8Array> {
   const assets: Assets = { fonts: await polices(stockage, appearance, entrepriseId) };
   if (appearance.logo) {
@@ -169,7 +206,8 @@ export async function produirePdf(
     // `renderOptions` passe les libellés par `labelsFor`, qui ne garde que ceux que le Studio laisse
     // renommer (`LIBELLES_RENOMMABLES`) : une apparence reçue ne remplace ni une mention légale ni
     // la pagination, et l'aperçu applique la même règle.
-    const page = await renderInvoicePdf(invoice, renderOptions(appearance, assets));
+    let page = await renderInvoicePdf(invoice, renderOptions(appearance, assets));
+    if (options.specimen) page = await estamper(page, assets.fonts.regular);
     return await embedFacturX(
       page,
       { invoice },

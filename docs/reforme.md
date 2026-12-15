@@ -142,7 +142,7 @@ La norme **AFNOR XP Z12-012** (formats et profils du socle, juillet 2025) fixe l
 | BR-FR-08 | cadre de facturation BT-23 ∈ {B1, S1, M1, B2, S2, M2, B4, S4, M4, S5, S6, B7, S7}, cohérent avec la nature de l'opération | `operationCategory`, `businessProcess` |
 | BR-FR-09 | SIRET cohérent avec le SIREN | `siret` / `siren` |
 | BR-FR-10 / 11 | SIREN vendeur obligatoire ; SIREN acheteur obligatoire (e-invoicing) | `seller.siren`, `buyer.siren` (`buyer.consumer` pour le B2C) |
-| BR-FR-12 / 13 / 21 / 22 | adresse électronique de l'acheteur (BT-49) obligatoire (sauf `buyer.consumer`) ; en e-invoicing (`processing: 'B2B'`), schéma 0225 commençant par le SIREN — du vendeur en autofacturation | `electronicAddress`, `processing` |
+| BR-FR-12 / 13 / 21 / 22 | adresse électronique de l'acheteur (BT-49) obligatoire (sauf `buyer.consumer`) ; celle du vendeur (BT-34) sur toute facture ; en e-invoicing (`processing: 'B2B'`), schéma 0225 commençant par le SIREN — du vendeur en autofacturation | `electronicAddress`, `processing` |
 | BR-FR-14 | adresse de livraison fournie ⇒ BT-75/77/78/80 présents, y compris pour une prestation de services | `delivery.address` |
 | BR-FR-15 / 16 | catégories de TVA S, E, AE, K, G, O, Z ; taux dans la liste française | `tax.category`, `tax.rate` |
 | BR-FR-17 / 18 | pièces jointes BG-24 : qualificatifs (`BON_COMMANDE`, `RIB`, `LISIBLE`…), une seule `LISIBLE` | `attachments` |

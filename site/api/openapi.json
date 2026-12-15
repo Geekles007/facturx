@@ -1,0 +1,1483 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "API facturx",
+    "version": "1.0.0",
+    "summary": "Émettre des factures Factur-X et valider des fichiers de facture.",
+    "description": "L’API ne sert pas à antidater : la date d’une facture n’est ni postérieure à aujourd’hui (Europe/Paris) ni antérieure à celle de la dernière facture émise. Les montants sont des chaînes décimales (`\"1656.00\"`), en entrée comme en sortie. Les messages sont en français ; `Accept-Language` n’est pas pris en compte (prévu en v1.1). Documentation : https://facturx.ibird.dev/api/",
+    "license": {
+      "name": "AGPL-3.0-or-later",
+      "identifier": "AGPL-3.0-or-later"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://api.facturx.ibird.dev/v1",
+      "description": "Production"
+    }
+  ],
+  "security": [
+    {
+      "cle": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Factures",
+      "description": "Émission et lecture des factures."
+    },
+    {
+      "name": "Validations",
+      "description": "Contrôle d’un fichier de facture produit ailleurs."
+    },
+    {
+      "name": "Compte",
+      "description": "L’entreprise de la clé, son offre et ses quotas."
+    }
+  ],
+  "paths": {
+    "/factures": {
+      "post": {
+        "operationId": "emettreFacture",
+        "tags": [
+          "Factures"
+        ],
+        "summary": "Émettre une facture",
+        "description": "Émet une facture, un acompte ou un avoir au nom de l’entreprise de la clé. Le vendeur, les moyens de paiement et les conditions viennent du profil de l’entreprise dans le Studio. Avec une clé `live`, `Idempotency-Key` est obligatoire : le même appel rejoué renvoie la même facture (200, nouvelle URL signée) ; la même clé avec un autre corps répond 409 `IDEMPOTENCE`. Avec une clé `test`, rien n’est conservé : le PDF « SPÉCIMEN — sans valeur » est rendu en base64.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "De 1 à 255 caractères. Obligatoire avec une clé `live`, facultative et sans effet avec une clé `test`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NouvelleFacture"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rejeu : la facture déjà émise sous cette `Idempotency-Key`, avec une nouvelle URL signée.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactureApi"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Facture émise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactureApi"
+                },
+                "example": {
+                  "id": "6f1c2f3e-1c0b-4c55-9d0e-2a9f4f7a1b10",
+                  "numero": "FA-2026-0001",
+                  "type": "facture",
+                  "date": "2026-12-15",
+                  "echeance": "2027-01-14",
+                  "devise": "EUR",
+                  "total_ht": "1380.00",
+                  "total_tva": "276.00",
+                  "total_ttc": "1656.00",
+                  "net_a_payer": "1656.00",
+                  "mode": "live",
+                  "pdf": {
+                    "url": "https://exemple.test/factures/FA-2026-0001.pdf?signature=…",
+                    "expire_le": "2026-12-15T11:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Requête illisible ou hors contrat (`CORPS`, avec `champ`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Clé absente, inconnue ou révoquée (`CLE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Quota du mois atteint (`QUOTA`, `QUOTA_VALIDATIONS`) ou offre inactive (`ABONNEMENT`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Adresse non confirmée, suppression demandée ou SIREN du profil absent (`NON_CONFIRME`, `SUPPRESSION`, `PROFIL`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Date refusée, numéro pris ou clé d’idempotence réutilisée (`DATE`, `DOUBLON`, `IDEMPOTENCE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Corps trop gros (`TAILLE`) : 10 Mio au plus, 2 Mio pour un XML à valider.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Facture ou fichier refusé (`ANOMALIES`, `ORIGINE`, `AUCUN_XML`, `XML_ILLISIBLE`, `FORMAT_INCONNU`), ou analyse de plus de 20 s (`DELAI`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secondes à attendre avant de réessayer.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erreur interne (`INTERNE`) ; `details.requete` est à citer au support.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listerFactures",
+        "tags": [
+          "Factures"
+        ],
+        "summary": "Lister les factures",
+        "description": "Les factures de l’entreprise, les plus récentes d’abord, par pages de 100. Le PDF n’y est pas : l’URL signée se demande facture par facture. Une clé `test` ne lit rien de live : la liste est vide.",
+        "parameters": [
+          {
+            "name": "depuis",
+            "in": "query",
+            "description": "Date d’émission minimale, AAAA-MM-JJ.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "jusqu_a",
+            "in": "query",
+            "description": "Date d’émission maximale, AAAA-MM-JJ.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "curseur",
+            "in": "query",
+            "description": "Le `suivant` de la page précédente.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Une page de factures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListeFactures"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Requête illisible ou hors contrat (`CORPS`, avec `champ`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Clé absente, inconnue ou révoquée (`CLE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Adresse non confirmée, suppression demandée ou SIREN du profil absent (`NON_CONFIRME`, `SUPPRESSION`, `PROFIL`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secondes à attendre avant de réessayer.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erreur interne (`INTERNE`) ; `details.requete` est à citer au support.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/factures/{id}": {
+      "get": {
+        "operationId": "lireFacture",
+        "tags": [
+          "Factures"
+        ],
+        "summary": "Lire une facture",
+        "description": "Une facture de l’entreprise, avec son statut de paiement (sauf un avoir) et l’URL signée de son PDF, valable 3 600 secondes. Une clé `test` obtient toujours 404.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant de la facture (UUID), tel que rendu à l’émission.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "La facture.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactureApi"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Clé absente, inconnue ou révoquée (`CLE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Adresse non confirmée, suppression demandée ou SIREN du profil absent (`NON_CONFIRME`, `SUPPRESSION`, `PROFIL`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ressource introuvable (`INTROUVABLE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secondes à attendre avant de réessayer.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erreur interne (`INTERNE`) ; `details.requete` est à citer au support.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/factures/{id}/pdf": {
+      "get": {
+        "operationId": "telechargerPdf",
+        "tags": [
+          "Factures"
+        ],
+        "summary": "Télécharger le PDF",
+        "description": "Le PDF Factur-X de la facture (`application/pdf`). Une clé `test` obtient 404.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant de la facture (UUID), tel que rendu à l’émission.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Le PDF.",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Clé absente, inconnue ou révoquée (`CLE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Adresse non confirmée, suppression demandée ou SIREN du profil absent (`NON_CONFIRME`, `SUPPRESSION`, `PROFIL`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ressource introuvable (`INTROUVABLE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secondes à attendre avant de réessayer.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erreur interne (`INTERNE`) ; `details.requete` est à citer au support.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validations": {
+      "post": {
+        "operationId": "validerFichier",
+        "tags": [
+          "Validations"
+        ],
+        "summary": "Valider un fichier de facture",
+        "description": "Juge un PDF Factur-X (`application/pdf`) ou un XML CII ou UBL (`application/xml`) avec les règles officielles, sans rien conserver. Un PDF pèse 10 Mio au plus ; le XML jugé, envoyé seul ou embarqué dans le PDF, 2 Mio. L’analyse dure 20 s au plus (sinon 422 `DELAI`) ; trois au plus attendent leur tour (sinon 429 `LIMITE`, `Retry-After: 15`) ; ni l’une ni l’autre ne décompte de validation. La conformité PDF/A-3 n’est pas contrôlée. Un profil sans jeu de règles officiel (MINIMUM, BASIC, UBL hors EN 16931) répond 200 `valide: false` avec un contrôle `profil`. Les messages des juges restent dans leur langue d’origine.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/pdf": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "application/xml": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Le verdict et les contrôles.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Validation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Clé absente, inconnue ou révoquée (`CLE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Quota du mois atteint (`QUOTA`, `QUOTA_VALIDATIONS`) ou offre inactive (`ABONNEMENT`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Adresse non confirmée, suppression demandée ou SIREN du profil absent (`NON_CONFIRME`, `SUPPRESSION`, `PROFIL`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Corps trop gros (`TAILLE`) : 10 Mio au plus, 2 Mio pour un XML à valider.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Type de fichier non pris en charge (`TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Facture ou fichier refusé (`ANOMALIES`, `ORIGINE`, `AUCUN_XML`, `XML_ILLISIBLE`, `FORMAT_INCONNU`), ou analyse de plus de 20 s (`DELAI`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secondes à attendre avant de réessayer.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erreur interne (`INTERNE`) ; `details.requete` est à citer au support.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/compte": {
+      "get": {
+        "operationId": "lireCompte",
+        "tags": [
+          "Compte"
+        ],
+        "summary": "Lire le compte",
+        "description": "L’entreprise de la clé, son offre, la période en cours et les quotas consommés.",
+        "responses": {
+          "200": {
+            "description": "Le compte.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Compte"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Clé absente, inconnue ou révoquée (`CLE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Adresse non confirmée, suppression demandée ou SIREN du profil absent (`NON_CONFIRME`, `SUPPRESSION`, `PROFIL`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Trop de requêtes, ou trop de validations en cours (`LIMITE`) ; `Retry-After` dit combien de secondes attendre.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secondes à attendre avant de réessayer.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erreur interne (`INTERNE`) ; `details.requete` est à citer au support.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "cle": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "`Authorization: Bearer fx_live_…` ou `fx_test_…`. Les clés se créent dans le Studio, rubrique API."
+      }
+    },
+    "schemas": {
+      "NouvelleFacture": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "default": "facture",
+            "type": "string",
+            "enum": [
+              "facture",
+              "acompte",
+              "avoir"
+            ]
+          },
+          "date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "echeance": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "devise": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "nature": {
+            "type": "string",
+            "enum": [
+              "biens",
+              "services",
+              "mixte"
+            ]
+          },
+          "langue": {
+            "type": "string",
+            "enum": [
+              "fr",
+              "en"
+            ]
+          },
+          "client": {
+            "type": "object",
+            "properties": {
+              "nom": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "siren": {
+                "type": "string",
+                "pattern": "^\\d{9}$"
+              },
+              "tva": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 30
+              },
+              "email": {
+                "type": "string",
+                "maxLength": 254,
+                "format": "email",
+                "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+              },
+              "adresse": {
+                "type": "object",
+                "properties": {
+                  "ligne1": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "ligne2": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "code_postal": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20
+                  },
+                  "ville": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "pays": {
+                    "default": "FR",
+                    "type": "string",
+                    "pattern": "^[A-Z]{2}$"
+                  }
+                },
+                "required": [
+                  "ligne1",
+                  "code_postal",
+                  "ville"
+                ],
+                "additionalProperties": false
+              },
+              "adresse_electronique": {
+                "type": "object",
+                "properties": {
+                  "valeur": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "schema": {
+                    "type": "string",
+                    "enum": [
+                      "0225",
+                      "0009",
+                      "EM",
+                      "0088",
+                      "0002"
+                    ]
+                  }
+                },
+                "required": [
+                  "valeur",
+                  "schema"
+                ],
+                "additionalProperties": false
+              },
+              "particulier": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "nom",
+              "adresse"
+            ],
+            "additionalProperties": false
+          },
+          "lignes": {
+            "minItems": 1,
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "libelle": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "quantite": {
+                  "type": "string",
+                  "pattern": "^\\d{1,9}(\\.\\d{1,4})?$"
+                },
+                "unite": {
+                  "default": "C62",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 30
+                },
+                "prix_unitaire_ht": {
+                  "type": "string",
+                  "pattern": "^-?\\d{1,12}(\\.\\d{1,2})?$"
+                },
+                "tva": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "0",
+                        "10",
+                        "20",
+                        "5.5",
+                        "2.1"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "categorie": {
+                          "type": "string",
+                          "enum": [
+                            "E",
+                            "AE",
+                            "K",
+                            "G",
+                            "O"
+                          ]
+                        },
+                        "motif": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        }
+                      },
+                      "required": [
+                        "categorie",
+                        "motif"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "libelle",
+                "quantite",
+                "prix_unitaire_ht",
+                "tva"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "reference_commande": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "facture_origine": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "paiement": {
+            "type": "object",
+            "properties": {
+              "date": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "moyen": {
+                "type": "string",
+                "enum": [
+                  "virement",
+                  "cheque",
+                  "especes",
+                  "carte",
+                  "prelevement",
+                  "autre"
+                ]
+              },
+              "montant": {
+                "type": "string",
+                "pattern": "^-?\\d{1,12}(\\.\\d{1,2})?$"
+              }
+            },
+            "required": [
+              "date",
+              "moyen"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "client",
+          "lignes"
+        ],
+        "additionalProperties": false,
+        "examples": [
+          {
+            "type": "facture",
+            "date": "2026-12-15",
+            "devise": "EUR",
+            "nature": "services",
+            "langue": "fr",
+            "client": {
+              "nom": "Atelier Durand SARL",
+              "siren": "732829320",
+              "tva": "FR44732829320",
+              "email": "compta@atelier-durand.fr",
+              "adresse": {
+                "ligne1": "12 rue des Lilas",
+                "code_postal": "69003",
+                "ville": "Lyon",
+                "pays": "FR"
+              }
+            },
+            "lignes": [
+              {
+                "libelle": "Développement site vitrine",
+                "quantite": "1",
+                "unite": "forfait",
+                "prix_unitaire_ht": "1200.00",
+                "tva": "20"
+              },
+              {
+                "libelle": "Hébergement (12 mois)",
+                "quantite": "12",
+                "unite": "mois",
+                "prix_unitaire_ht": "15.00",
+                "tva": "20"
+              }
+            ],
+            "reference_commande": "CMD-2026-118",
+            "note": "Merci pour votre confiance."
+          }
+        ]
+      },
+      "FactureApi": {
+        "type": "object",
+        "required": [
+          "id",
+          "numero",
+          "type",
+          "date",
+          "echeance",
+          "devise",
+          "total_ht",
+          "total_tva",
+          "total_ttc",
+          "net_a_payer",
+          "mode"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "numero": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "facture",
+              "acompte",
+              "avoir"
+            ]
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "echeance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "devise": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "total_ht": {
+            "type": "string",
+            "pattern": "^-?\\d+\\.\\d{2}$",
+            "description": "Total hors taxes.",
+            "examples": [
+              "1656.00"
+            ]
+          },
+          "total_tva": {
+            "type": "string",
+            "pattern": "^-?\\d+\\.\\d{2}$",
+            "description": "Total de la TVA.",
+            "examples": [
+              "1656.00"
+            ]
+          },
+          "total_ttc": {
+            "type": "string",
+            "pattern": "^-?\\d+\\.\\d{2}$",
+            "description": "Total toutes taxes comprises.",
+            "examples": [
+              "1656.00"
+            ]
+          },
+          "net_a_payer": {
+            "type": "string",
+            "pattern": "^-?\\d+\\.\\d{2}$",
+            "description": "Net à payer.",
+            "examples": [
+              "1656.00"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "live",
+              "test"
+            ]
+          },
+          "pdf": {
+            "description": "Absent d’une liste. Clé live : URL signée valable 3 600 secondes. Clé test : le PDF « SPÉCIMEN » en base64.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "url",
+                  "expire_le"
+                ],
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "expire_le": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "base64"
+                ],
+                "properties": {
+                  "base64": {
+                    "type": "string",
+                    "contentEncoding": "base64"
+                  }
+                }
+              }
+            ]
+          },
+          "paiement": {
+            "description": "Lectures seulement ; absent d’un avoir.",
+            "type": "object",
+            "required": [
+              "statut",
+              "reste_du"
+            ],
+            "properties": {
+              "statut": {
+                "type": "string"
+              },
+              "reste_du": {
+                "type": "string",
+                "pattern": "^-?\\d+\\.\\d{2}$",
+                "description": "Reste à payer.",
+                "examples": [
+                  "1656.00"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "ListeFactures": {
+        "type": "object",
+        "required": [
+          "factures",
+          "suivant"
+        ],
+        "properties": {
+          "factures": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/FactureApi"
+            }
+          },
+          "suivant": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Le curseur de la page suivante, `null` à la dernière."
+          }
+        }
+      },
+      "Compte": {
+        "type": "object",
+        "required": [
+          "entreprise",
+          "offre",
+          "mode",
+          "periode",
+          "factures",
+          "validations"
+        ],
+        "properties": {
+          "entreprise": {
+            "type": "object",
+            "required": [
+              "nom",
+              "siren"
+            ],
+            "properties": {
+              "nom": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "siren": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "offre": {
+            "type": "string",
+            "enum": [
+              "decouverte",
+              "starter",
+              "pro",
+              "business"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "live",
+              "test"
+            ]
+          },
+          "periode": {
+            "type": "object",
+            "required": [
+              "debut",
+              "fin"
+            ],
+            "description": "Le mois civil en cours (Europe/Paris) ; `fin` est exclue.",
+            "properties": {
+              "debut": {
+                "type": "string",
+                "format": "date"
+              },
+              "fin": {
+                "type": "string",
+                "format": "date"
+              }
+            }
+          },
+          "factures": {
+            "$ref": "#/components/schemas/Quota"
+          },
+          "validations": {
+            "$ref": "#/components/schemas/Quota"
+          }
+        }
+      },
+      "Quota": {
+        "type": "object",
+        "required": [
+          "quota",
+          "consommees"
+        ],
+        "properties": {
+          "quota": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "consommees": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "Validation": {
+        "type": "object",
+        "required": [
+          "valide",
+          "format",
+          "profil",
+          "facture",
+          "controles"
+        ],
+        "properties": {
+          "valide": {
+            "type": "boolean"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "facturx-pdf",
+              "cii",
+              "ubl"
+            ]
+          },
+          "profil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "examples": [
+              "EN 16931"
+            ]
+          },
+          "facture": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "numero",
+              "date",
+              "vendeur",
+              "acheteur",
+              "total_ttc",
+              "devise"
+            ],
+            "properties": {
+              "numero": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "vendeur": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "acheteur": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "total_ttc": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "devise": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "controles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "juge",
+                "valide",
+                "anomalies"
+              ],
+              "properties": {
+                "juge": {
+                  "type": "string",
+                  "enum": [
+                    "sdk",
+                    "schematron-en16931",
+                    "schematron-facturx",
+                    "schematron-facturx-basicwl",
+                    "schematron-facturx-extended",
+                    "schematron-extended-ctc-fr",
+                    "regles-francaises",
+                    "profil"
+                  ]
+                },
+                "valide": {
+                  "type": "boolean"
+                },
+                "anomalies": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "regle",
+                      "gravite",
+                      "chemin",
+                      "message"
+                    ],
+                    "properties": {
+                      "regle": {
+                        "type": "string"
+                      },
+                      "gravite": {
+                        "type": "string",
+                        "enum": [
+                          "erreur",
+                          "avertissement",
+                          "toleree"
+                        ]
+                      },
+                      "chemin": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Erreur": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "CORPS",
+              "CLE",
+              "ABONNEMENT",
+              "QUOTA",
+              "QUOTA_VALIDATIONS",
+              "NON_CONFIRME",
+              "SUPPRESSION",
+              "PROFIL",
+              "INTROUVABLE",
+              "DATE",
+              "DOUBLON",
+              "IDEMPOTENCE",
+              "TAILLE",
+              "TYPE",
+              "ANOMALIES",
+              "ORIGINE",
+              "AUCUN_XML",
+              "XML_ILLISIBLE",
+              "FORMAT_INCONNU",
+              "DELAI",
+              "LIMITE",
+              "REQUETE",
+              "INTERNE"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "En français."
+          },
+          "champ": {
+            "type": "string",
+            "description": "Avec `CORPS` : le chemin pointé du champ fautif (`lignes.0.tva`)."
+          },
+          "anomalies": {
+            "type": "array",
+            "description": "Avec `ANOMALIES` et `ORIGINE` : les règles en défaut.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      }
+    }
+  }
+}

@@ -12,11 +12,11 @@
  *   - `data-sans-compte` : la variante d'un élément pour un site sans compte (un intitulé, une
  *     description) ; avec un compte, elle disparaît. `site/style.css` la cache dans les pages telles
  *     que le dépôt les sert, en développement.
- * La marque qui reste est retirée des pages publiées. Sans compte, les pages `cgu/` et
- * `sous-traitance/` (français et anglais) ne sont pas publiées non plus, et la publication échoue si
- * une page publiée y mène encore. `site/README.md` n'est jamais publié. Le dossier `site/` n'est
- * jamais modifié. Avec le compte, la commande refuse de publier tant qu'un marqueur `[[…]]` reste
- * dans `site/` (`exigerSansMarqueur`).
+ * La marque qui reste est retirée des pages publiées. Sans compte, les pages `cgu/`,
+ * `sous-traitance/` et `api/` (français et anglais, `api/openapi.json` compris) ne sont pas
+ * publiées non plus, et la publication échoue si une page publiée y mène encore. `site/README.md`
+ * n'est jamais publié. Le dossier `site/` n'est jamais modifié. Avec le compte, la commande
+ * refuse de publier tant qu'un marqueur `[[…]]` reste dans `site/` (`exigerSansMarqueur`).
  */
 
 import {
@@ -35,7 +35,14 @@ import { fileURLToPath } from 'node:url';
 const racine = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Les pages qui n'existent que pour le compte, retirées d'un site qui n'en offre pas. */
-export const PAGES_DU_COMPTE = ['cgu', 'sous-traitance', 'en/cgu', 'en/sous-traitance'];
+export const PAGES_DU_COMPTE = [
+  'cgu',
+  'sous-traitance',
+  'api',
+  'en/cgu',
+  'en/sous-traitance',
+  'en/api',
+];
 
 /** Les éléments HTML sans fermeture : la marque n'y retire que la balise. */
 const VIDES = new Set(['meta', 'link', 'br', 'hr', 'img', 'input', 'source', 'wbr']);

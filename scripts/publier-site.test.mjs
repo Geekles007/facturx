@@ -190,6 +190,23 @@ describe('les pages du site, publiées', () => {
     }
   });
 
+  it('la page API est publiée avec le compte, retirée sans', () => {
+    for (const page of ['api', 'en/api']) {
+      expect(PAGES_DU_COMPTE).toContain(page);
+      expect(existsSync(join(sans, page)), `${page} sans compte`).toBe(false);
+      expect(existsSync(join(avec, page, 'index.html')), `${page} avec compte`).toBe(true);
+    }
+    expect(existsSync(join(sans, 'api/openapi.json'))).toBe(false);
+    expect(existsSync(join(avec, 'api/openapi.json'))).toBe(true);
+    // Le schéma publié est du JSON lisible, en OpenAPI 3.1.
+    expect(JSON.parse(readFileSync(join(avec, 'api/openapi.json'), 'utf8')).openapi).toBe('3.1.0');
+    // Le lien « API » des pages publiques part avec la page, et les pages du compte le gardent.
+    for (const page of ['index.html', 'en/index.html', 'confidentialite/index.html']) {
+      expect(readFileSync(join(sans, page), 'utf8'), page).not.toMatch(/href="(\.\.\/)?api\/"/);
+      expect(readFileSync(join(avec, page), 'utf8'), page).toMatch(/href="(\.\.\/)?api\/"/);
+    }
+  });
+
   it('les pages de site/ ne changent pas', () => {
     for (const [page, html] of Object.entries(avant)) {
       expect(readFileSync(join(site, page), 'utf8'), page).toBe(html);

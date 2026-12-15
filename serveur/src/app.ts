@@ -3,6 +3,7 @@ import { getCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { Sql } from 'postgres';
+import { routesApi } from './api/index.js';
 import {
   type Auth,
   effacerTemoin,
@@ -13,6 +14,7 @@ import {
 } from './auth/index.js';
 import type { Config } from './config.js';
 import { exigerOrigine } from './origine.js';
+import { api } from './routes/donnees/api.js';
 import { brouillons } from './routes/donnees/brouillons.js';
 import { catalogue } from './routes/donnees/catalogue.js';
 import { compte, entreprise } from './routes/donnees/entreprise.js';
@@ -25,6 +27,7 @@ import * as importer from './routes/importer.js';
 import * as relancer from './routes/relancer.js';
 import * as suppression from './routes/suppression.js';
 import type { Stockage } from './stockage.js';
+import type { ValidateurDeFichiers } from './validateur.js';
 
 /** Les routes GET de Better Auth qui lisent un jeton dans l'adresse, fermées (voir `creerApp`). */
 const ROUTES_A_JETON = /^\/serveur\/auth\/(verify-email|reset-password)(\/|$)/i;
@@ -35,6 +38,8 @@ export interface Dependances {
   sql: Sql;
   stockage: Stockage;
   auth: Auth;
+  /** Les jeux de règles officiels de `POST /v1/validations`. */
+  validateur: ValidateurDeFichiers;
 }
 
 /** Ce que les middlewares posent sur le contexte : Better Auth, puis l'utilisateur de la session. */
@@ -66,28 +71,49 @@ export type CodeErreur =
   | 'REGLE'
   // Les fichiers de l'entreprise : un chemin refusé, un fichier refusé (type, taille, dimensions).
   | 'CHEMIN'
-  | 'FICHIER';
+  | 'FICHIER'
+  // L'API par clé (`/v1`) : clé, offre et quotas, idempotence, profil, fichiers à valider.
+  | 'CLE'
+  | 'ABONNEMENT'
+  | 'QUOTA'
+  | 'QUOTA_VALIDATIONS'
+  | 'IDEMPOTENCE'
+  | 'PROFIL'
+  | 'TAILLE'
+  | 'TYPE'
+  | 'AUCUN_XML'
+  | 'XML_ILLISIBLE'
+  | 'FORMAT_INCONNU'
+  | 'DELAI';
 
-/** Le code d'une `HTTPException` de Hono (un corps trop gros, par exemple), selon son statut. */
-function codeDuStatut(statut: number): CodeErreur {
-  switch (statut) {
-    case 400:
-    case 413:
-    case 415:
-      return 'CORPS';
-    case 401:
-      return 'SESSION';
-    case 403:
-      return 'DROITS';
-    case 404:
-      return 'INTROUVABLE';
-    case 405:
-      return 'METHODE';
-    case 429:
-      return 'LIMITE';
-    default:
-      return statut >= 500 ? 'INTERNE' : 'REQUETE';
-  }
+/** Les codes d'erreur d'une surface (Studio, `/v1`) par statut HTTP, et celui de tout autre statut. */
+export interface CodesParStatut {
+  codes: Readonly<Partial<Record<number, CodeErreur>>>;
+  /** Le code d'un statut absent de `codes`. */
+  sinon: (statut: number) => CodeErreur;
+}
+
+/** Ceux du Studio (`/serveur`) : un corps refusé, quel que soit son motif, est `CORPS`. */
+export const CODES_DU_STUDIO: CodesParStatut = {
+  codes: {
+    400: 'CORPS',
+    413: 'CORPS',
+    415: 'CORPS',
+    401: 'SESSION',
+    403: 'DROITS',
+    404: 'INTROUVABLE',
+    405: 'METHODE',
+    429: 'LIMITE',
+  },
+  sinon: (statut) => (statut >= 500 ? 'INTERNE' : 'REQUETE'),
+};
+
+/**
+ * Le code d'une `HTTPException` de Hono (un corps trop gros, un JSON illisible…), selon son statut :
+ * la règle est la même partout, chaque surface a sa table (`CODES_DU_STUDIO`, celle de `/v1`).
+ */
+export function codeDuStatut(statut: number, table: CodesParStatut = CODES_DU_STUDIO): CodeErreur {
+  return table.codes[statut] ?? table.sinon(statut);
 }
 
 /**
@@ -187,7 +213,16 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
   // Les routes de données : la session exigée, puis chaque requête sous la RLS (`enTantQue`).
   app.get('/serveur/compte', exigerSession, compte(deps));
   app.use('/serveur/donnees/*', exigerSession);
-  for (const routes of [entreprise, brouillons, catalogue, factures, suivi, exporter, fichiers]) {
+  for (const routes of [
+    entreprise,
+    brouillons,
+    catalogue,
+    factures,
+    suivi,
+    exporter,
+    fichiers,
+    api,
+  ]) {
     app.route('/serveur/donnees', routes(deps));
   }
 
@@ -200,6 +235,9 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
       return c.json({ base: 'indisponible' }, 503);
     }
   });
+
+  // L'API publique par clé, hors de `/serveur` : pas d'`Origin`, ses erreurs à son format.
+  app.route('/v1', routesApi(deps));
 
   app.notFound((c) =>
     c.json(

@@ -40,18 +40,34 @@ describe('stockage S3', () => {
     expect(await s.lire('factures', 'e/b.pdf')).toBeUndefined();
   });
 
+  // `X-Amz-Date` est à la seconde : une URL signée pour `n` s vaut de `n - 1` à `n` s réelles. Signée
+  // pour 5 s, elle se lit aussitôt ; l'échéance se lit dans ses paramètres, et l'attente va jusqu'à
+  // ce qu'elle soit passée à coup sûr (au plus 6,2 s).
   it('URL signée lisible puis expirée', async () => {
     const s = stockageDeTest();
     await s.deposer('factures', 'e/f.pdf', octets('contenu'), 'application/pdf', {
       remplacer: true,
     });
-    const url = await s.urlSignee('factures', 'e/f.pdf', 1);
-    const avant = await fetch(url);
-    expect(avant.status).toBe(200);
-    expect(await avant.text()).toBe('contenu');
-    await new Promise((r) => setTimeout(r, 2100));
+    const avantSignature = Date.now();
+    const url = await s.urlSignee('factures', 'e/f.pdf', 5);
+    const lue = await fetch(url);
+    expect(lue.status).toBe(200);
+    expect(await lue.text()).toBe('contenu');
+
+    const parametres = new URL(url).searchParams;
+    expect(parametres.get('X-Amz-Expires')).toBe('5');
+    const date = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(
+      parametres.get('X-Amz-Date') ?? '',
+    );
+    if (!date) throw new Error('X-Amz-Date illisible');
+    const [, a, mo, j, h, mi, se] = date.map(Number) as number[];
+    const signee = Date.UTC(a as number, (mo as number) - 1, j, h, mi, se);
+    expect(signee).toBeGreaterThan(avantSignature - 1000);
+    expect(signee).toBeLessThanOrEqual(Date.now());
+    const echeance = signee + 5000;
+    await new Promise((r) => setTimeout(r, Math.max(0, echeance + 1200 - Date.now())));
     expect((await fetch(url)).status).toBe(403);
-  });
+  }, 10_000);
 
   it('lister rend tout au-delà de 1 000 objets, sous le préfixe seulement', async () => {
     const s = stockageDeTest();

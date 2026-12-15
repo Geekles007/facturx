@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { creerApp } from '../src/app.ts';
 import type { Auth } from '../src/auth/index.ts';
 import type { Stockage } from '../src/stockage.ts';
-import { configDeTest } from './aide.ts';
+import { configDeTest, validateurDeTest } from './aide.ts';
 
 const ORIGINE = configDeTest.facturxOrigine;
 
@@ -15,6 +15,7 @@ function app() {
     sql: vi.fn() as unknown as Sql,
     stockage: {} as Stockage,
     auth: { handler } as unknown as Auth,
+    validateur: validateurDeTest,
   });
   a.post('/serveur/essai', (c) => c.json({ ok: true }));
   a.get('/serveur/essai', (c) => c.json({ ok: true }));

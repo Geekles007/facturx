@@ -1,8 +1,8 @@
 /**
- * Ce que `emettre` et `importer`, les deux seules fonctions qui écrivent dans `factures`, font de
- * cette table de la même façon : y enregistrer une ligne, et savoir si la fenêtre d'une heure de leur
- * limite de débit est pleine. La liste des colonnes et la conversion des JSON en `jsonb` ne s'écrivent
- * qu'ici.
+ * Ce que l'émission (`emission.ts`, pour `emettre` et l'API) et `importer`, les seules à écrire dans
+ * `factures`, font de cette table de la même façon : y enregistrer une ligne, et savoir si la fenêtre
+ * d'une heure de leur limite de débit est pleine. La liste des colonnes et la conversion des JSON en
+ * `jsonb` ne s'écrivent qu'ici.
  *
  * `q` est la transaction que l'appelant a ouverte par `systeme()` : aucune requête ne passe par la RLS,
  * chaque appelant filtre par l'entreprise du contexte (spec § 11).
@@ -30,8 +30,12 @@ export interface FactureAEnregistrer {
   /** La facture qu'un avoir corrige (`facture_origine_id`). */
   factureOrigineId: string | null;
   brouillonId: string | null;
-  origine: 'emise' | 'importee';
+  origine: 'emise' | 'importee' | 'api';
   emisePar: string;
+  /** Pour une facture de l'API : la clé qui l'a émise, son `Idempotency-Key`, l'empreinte du corps. */
+  cleApiId?: string;
+  cleIdempotence?: string;
+  empreinteRequete?: Uint8Array;
 }
 
 /**
@@ -47,7 +51,8 @@ export async function enregistrerFacture(q: Sql, f: FactureAEnregistrer): Promis
     insert into public.factures (
       id, entreprise_id, numero, type_code, date_emission, date_echeance, client_id, client_nom,
       client_email, devise, ht, ttc, net_a_payer, invoice, form, appearance, pdf_chemin,
-      sdk_version, facture_origine_id, brouillon_id, origine, emise_par
+      sdk_version, facture_origine_id, brouillon_id, origine, emise_par, cle_api_id,
+      cle_idempotence, empreinte_requete
     ) values (
       ${f.id}, ${f.entrepriseId}, ${facture.id}, ${facture.typeCode}, ${facture.issueDate},
       ${facture.paymentTerms?.dueDate ?? null}, ${f.clientId}, ${facture.buyer.name},
@@ -55,7 +60,8 @@ export async function enregistrerFacture(q: Sql, f: FactureAEnregistrer): Promis
       ${facture.totals.taxExclusiveAmount}, ${facture.totals.taxInclusiveAmount},
       ${facture.totals.amountDueForPayment}, ${f.invoice}::text::jsonb,
       ${f.form}::text::jsonb, ${f.appearance}::text::jsonb, ${f.pdfChemin},
-      ${SDK_VERSION}, ${f.factureOrigineId}, ${f.brouillonId}, ${f.origine}, ${f.emisePar}
+      ${SDK_VERSION}, ${f.factureOrigineId}, ${f.brouillonId}, ${f.origine}, ${f.emisePar},
+      ${f.cleApiId ?? null}, ${f.cleIdempotence ?? null}, ${f.empreinteRequete ?? null}
     )`;
 }
 
@@ -67,7 +73,7 @@ export async function enregistrerFacture(q: Sql, f: FactureAEnregistrer): Promis
 export async function reessayerApres(
   q: Sql,
   entrepriseId: string,
-  origine: 'emise' | 'importee',
+  origine: 'emise' | 'importee' | 'api',
   limite: number,
 ): Promise<Date | undefined> {
   const [pleine] = await q<{ reessayer_apres: Date }[]>`

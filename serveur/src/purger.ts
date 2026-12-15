@@ -294,7 +294,11 @@ async function balayerDossiers(deps: DepsPurge): Promise<number> {
 /** Efface les limites de débit dont la dernière requête a plus de `AGE_LIMITE_JOURS` jours. */
 async function effacerLimites(sql: Sql, maintenant: Date): Promise<void> {
   const seuil = maintenant.getTime() - AGE_LIMITE_JOURS * 24 * 3_600_000;
-  await systeme(sql, (q) => q`delete from public.limites_debit where derniere_requete < ${seuil}`);
+  await systeme(sql, async (q) => {
+    await q`delete from public.limites_debit where derniere_requete < ${seuil}`;
+    // Les fenêtres de l'API (minute, jour de clé test) : deux jours couvrent la plus longue.
+    await q`delete from public.limites_api where debut < ${new Date(maintenant.getTime() - 2 * 24 * 3_600_000)}`;
+  });
 }
 
 /**

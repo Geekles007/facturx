@@ -145,6 +145,7 @@
   id: <span class="s">'F-2026-0001'</span>, issueDate: <span class="s">'2026-09-11'</span>, typeCode: <span class="s">'380'</span>, currency: <span class="s">'EUR'</span>,
   operationCategory: <span class="s">'services'</span>,                       <span class="c">// goods / services / mixed (French reform)</span>
   seller: { name: <span class="s">'Atelier Exemple SAS'</span>, siren: <span class="s">'443061841'</span>, vatId: <span class="s">'FR64443061841'</span>,
+            electronicAddress: { value: <span class="s">'443061841'</span>, scheme: <span class="s">'0225'</span> },   <span class="c">// required (BR-FR-13)</span>
             address: { postCode: <span class="s">'75011'</span>, city: <span class="s">'Paris'</span>, countryCode: <span class="s">'FR'</span> } },
   buyer:  { name: <span class="s">'Client Démo SARL'</span>, siren: <span class="s">'732829320'</span>,
             electronicAddress: { value: <span class="s">'732829320'</span>, scheme: <span class="s">'0225'</span> },   <span class="c">// platform routing</span>
@@ -287,6 +288,7 @@
     <nav class="foot-links" aria-label="Secondary links">
       <a class="foot-link" href="studio/">Studio</a>
       <a class="foot-link" href="validateur/">Validator</a>
+      <a class="foot-link" data-compte href="api/">API</a>
       <a class="foot-link" data-compte href="cgu/">Terms</a>
       <a class="foot-link" href="confidentialite/">Privacy</a>
       <a class="foot-link" data-compte href="sous-traitance/">Data processing</a>

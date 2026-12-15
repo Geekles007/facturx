@@ -474,7 +474,17 @@ export function checkFrenchRules(
     );
   }
 
-  // BR-FR-20 / 21 / 22 / 13 : traitement attendu et adresse électronique 0225 du destinataire
+  // BR-FR-13 : l'adresse électronique du vendeur (BT-34) est obligatoire. Le schematron officiel l'exige
+  // sur toute facture, sans exception (ni particulier, ni traitement hors e-invoicing).
+  if (!inv.seller?.electronicAddress) {
+    c.add(
+      'BR-FR-13',
+      'seller.electronicAddress',
+      'L’adresse électronique du vendeur (BT-34) est obligatoire ; en e-invoicing, schéma 0225 (SIREN ou SIREN_XXX).',
+    );
+  }
+
+  // BR-FR-20 / 21 / 22 : traitement attendu et adresse électronique 0225 du destinataire
   if (inv.processing !== undefined) {
     if (!isProcessingCode(inv.processing)) {
       c.add(
@@ -491,15 +501,8 @@ export function checkFrenchRules(
         ? (['seller', inv.seller, 'BR-FR-22'] as const)
         : (['buyer', inv.buyer, 'BR-FR-21'] as const);
       const ea = party?.electronicAddress;
-      if (!ea) {
-        if (selfBilled) {
-          c.add(
-            'BR-FR-13',
-            'seller.electronicAddress',
-            'En autofacturation e-invoicing, l’adresse électronique du vendeur (BT-34) est obligatoire (schéma 0225, SIREN ou SIREN_XXX).',
-          );
-        }
-      } else {
+      // Adresse absente : BR-FR-12 (acheteur) ou BR-FR-13 (vendeur), relevées plus haut.
+      if (ea) {
         if (ea.scheme !== '0225') {
           c.add(
             rule,

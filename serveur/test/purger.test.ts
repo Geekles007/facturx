@@ -242,6 +242,17 @@ async function entrepriseGarnie(): Promise<Garnie> {
              (${avoirId}, ${e}, ${`A-${avoirId.slice(0, 8)}`}, '381', ${decaler(jour, -30)}::date,
               null, 'Client Démo SARL', 'EUR', 4000, 5000, 5000,
               '{}', '{}', '{}', ${`${e}/${avoirId}.pdf`}, '0', ${factureId}, 'emise', ${compte.userId})`;
+    const [cle] = await q<{ id: string }[]>`
+      insert into cles_api (entreprise_id, nom, mode, prefixe, empreinte, cree_par)
+      values (${e}, 'Compta', 'live', 'fx_live_abcd', ${Buffer.from(factureId)}, ${compte.userId})
+      returning id`;
+    if (!cle) throw new Error('clé de test non créée');
+    await q`
+      insert into compteurs_validations (entreprise_id, periode_debut, nombre)
+      values (${e}, ${`${jour.slice(0, 7)}-01`}::date, 3)`;
+    await q`
+      insert into limites_api (cle_id, fenetre, debut, nombre)
+      values (${cle.id}, 'minute', now(), 1)`;
     await q`
       insert into paiements (entreprise_id, facture_id, date, montant, moyen, cree_par)
       values (${e}, ${factureId}, ${jour}::date, 1000, 'virement', ${compte.userId})`;
@@ -827,6 +838,36 @@ it('purger : une limite de débit de plus d’un jour est effacée (elle ne gard
       select cle from limites_debit where cle = any(${[vieille, recente]}::text[])`,
   );
   expect(restantes.map((l) => l.cle)).toEqual([recente]);
+});
+
+it('purger : les limites de l’API de plus de deux jours sont effacées, une plus récente reste', async () => {
+  const entreprise = await entrepriseGarnie();
+  const maintenant = new Date(Date.now() + heures(72));
+  const [cle] = await systeme(
+    sql(),
+    (q) => q<{ id: string }[]>`
+      insert into cles_api (entreprise_id, nom, mode, prefixe, empreinte, cree_par)
+      values (${entreprise.entrepriseId}, 'purge', 'live', 'fx_live_purg',
+              ${Buffer.from(crypto.getRandomValues(new Uint8Array(32)))}, ${entreprise.userId})
+      returning id`,
+  );
+  const id = cle?.id as string;
+  await systeme(
+    sql(),
+    (q) => q`
+      insert into limites_api (cle_id, fenetre, debut, nombre) values
+        (${id}, 'minute', ${new Date(maintenant.getTime() - heures(49))}, 5),
+        (${id}, 'minute', ${new Date(maintenant.getTime() - heures(47))}, 5)`,
+  );
+
+  const bilan = await passe(maintenant);
+  expect(bilan.echecs).toBe(0);
+  const restantes = await systeme(
+    sql(),
+    (q) => q<{ debut: Date }[]>`select debut from limites_api where cle_id = ${id}`,
+  );
+  expect(restantes).toHaveLength(1);
+  expect(premier(restantes).debut.getTime()).toBeGreaterThan(maintenant.getTime() - heures(48));
 });
 
 /** Une session et une vérification de `compte`, expirées (`expiree`) ou encore valables ; leurs ids. */

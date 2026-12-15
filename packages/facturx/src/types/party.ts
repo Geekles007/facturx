@@ -68,7 +68,10 @@ export interface Party {
   address: Address;
   /** BG-6 / BG-9 — Contact. */
   contact?: Contact;
-  /** BT-34 / BT-49 — Adresse électronique pour le routage. */
+  /**
+   * BT-34 / BT-49 — Adresse électronique pour le routage. Règles FR : obligatoire pour le vendeur sur
+   * toute facture (BR-FR-13), pour l'acheteur sauf particulier (BR-FR-12).
+   */
   electronicAddress?: ElectronicAddress;
   /**
    * BT-29 / BT-46 — Code de routage (identifiant privé, schéma `0224`), ex. le service destinataire chez
