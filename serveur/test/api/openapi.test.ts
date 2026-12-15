@@ -36,6 +36,7 @@ const CODES_ERREUR = [
   'XML_ILLISIBLE',
   'FORMAT_INCONNU',
   'LIMITE',
+  'REQUETE',
   'INTERNE',
 ] as const;
 

@@ -151,7 +151,15 @@
     <h3>Idempotency</h3>
     <p>In live mode, <code>Idempotency-Key</code> (1 to 255 characters) is required. Replaying the same call with the same key and body returns 200 with the same invoice and <b>a fresh signed URL</b>; the same key with a different body answers 409 <code>IDEMPOTENCE</code>. Two simultaneous calls with the same key produce one invoice. A replay is answered only after the profile check: a profile emptied in the meantime gives 403 <code>PROFIL</code>.</p>
     <h3>The issued invoice</h3>
-    <p>The Factur-X PDF is kept; <code>pdf.url</code> is a signed URL valid for 3,600 seconds (<code>pdf.expire_le</code>). A refused issuance does not consume a number. A validation failure returns 422 <code>ANOMALIES</code> with the list of failing rules:</p>
+    <p>The Factur-X PDF is kept; <code>pdf.url</code> is a signed URL valid for 3,600 seconds (<code>pdf.expire_le</code>). A refused issuance does not consume a number. A validation failure returns 422 <code>ANOMALIES</code> with the list of failing rules (rule <code>code</code>, field <code>path</code>, <code>message</code>):</p>
+    <pre><code>{
+  "code": "ANOMALIES",
+  "message": "La facture comporte des anomalies : aucun numéro n’a été consommé.",
+  "anomalies": [
+    { "code": "BR-FR-12", "path": "buyer.electronicAddress", "message": "…" }
+  ]
+}</code></pre>
+    <p>A value outside the contract returns 400 <code>CORPS</code>, with the path of the faulty field:</p>
     <pre><code>{
   "code": "CORPS",
   "message": "montant décimal en chaîne attendu",
@@ -255,6 +263,7 @@
     <tr><td><code>XML_ILLISIBLE</code></td><td>422</td><td>Validations: malformed or refused XML (a <code>DOCTYPE</code> declaration is refused).</td></tr>
     <tr><td><code>FORMAT_INCONNU</code></td><td>422</td><td>Validations: the XML is neither readable CII nor UBL.</td></tr>
     <tr><td><code>LIMITE</code></td><td>429</td><td>Too many requests. The <code>Retry-After</code> header says how many seconds to wait.</td></tr>
+    <tr><td><code>REQUETE</code></td><td>4xx</td><td>Other request refusal: the status varies, <code>message</code> gives the reason.</td></tr>
     <tr><td><code>INTERNE</code></td><td>500</td><td>Server error. <code>details.requete</code> is the identifier to quote.</td></tr>
     </tbody>
     </table>
@@ -271,6 +280,7 @@
       <a class="foot-link" href="../">Home</a>
       <a class="foot-link" href="../studio/">Studio</a>
       <a class="foot-link" href="../validateur/">Validator</a>
+      <a class="foot-link" href="../api/">API</a>
       <a class="foot-link" href="../api/">API</a>
       <a class="foot-link" href="../cgu/">Terms</a>
       <a class="foot-link" href="../confidentialite/">Privacy</a>

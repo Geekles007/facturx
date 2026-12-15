@@ -1441,6 +1441,7 @@
               "XML_ILLISIBLE",
               "FORMAT_INCONNU",
               "LIMITE",
+              "REQUETE",
               "INTERNE"
             ]
           },

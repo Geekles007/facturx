@@ -151,7 +151,15 @@
     <h3>Idempotence</h3>
     <p>En live, <code>Idempotency-Key</code> (1 à 255 caractères) est obligatoire. Rejouer le même appel avec la même clé et le même corps renvoie 200 avec la même facture et <b>une nouvelle URL signée</b>&nbsp;; la même clé avec un autre corps répond 409 <code>IDEMPOTENCE</code>. Deux appels simultanés de la même clé ne produisent qu’une facture. Un rejeu n’est répondu qu’après le contrôle du profil&nbsp;: un profil vidé entre-temps donne 403 <code>PROFIL</code>.</p>
     <h3>La facture émise</h3>
-    <p>Le PDF Factur-X est conservé&nbsp;; <code>pdf.url</code> est une URL signée, valable 3&nbsp;600 secondes (<code>pdf.expire_le</code>). Toute émission refusée n’en consomme pas le numéro. Un échec de validation donne 422 <code>ANOMALIES</code>, avec la liste des règles en défaut&nbsp;:</p>
+    <p>Le PDF Factur-X est conservé&nbsp;; <code>pdf.url</code> est une URL signée, valable 3&nbsp;600 secondes (<code>pdf.expire_le</code>). Toute émission refusée n’en consomme pas le numéro. Un échec de validation donne 422 <code>ANOMALIES</code>, avec la liste des règles en défaut (<code>code</code> de la règle, <code>path</code> du champ, <code>message</code>)&nbsp;:</p>
+    <pre><code>{
+  "code": "ANOMALIES",
+  "message": "La facture comporte des anomalies : aucun numéro n’a été consommé.",
+  "anomalies": [
+    { "code": "BR-FR-12", "path": "buyer.electronicAddress", "message": "…" }
+  ]
+}</code></pre>
+    <p>Une valeur hors contrat donne 400 <code>CORPS</code>, avec le chemin du champ fautif&nbsp;:</p>
     <pre><code>{
   "code": "CORPS",
   "message": "montant décimal en chaîne attendu",
@@ -255,6 +263,7 @@
     <tr><td><code>XML_ILLISIBLE</code></td><td>422</td><td>Validations : XML mal formé ou refusé (une déclaration <code>DOCTYPE</code> est refusée).</td></tr>
     <tr><td><code>FORMAT_INCONNU</code></td><td>422</td><td>Validations : le XML n’est ni du CII ni de l’UBL lisible.</td></tr>
     <tr><td><code>LIMITE</code></td><td>429</td><td>Trop de requêtes. L’en-tête <code>Retry-After</code> dit combien de secondes attendre.</td></tr>
+    <tr><td><code>REQUETE</code></td><td>4xx</td><td>Autre refus de requête : le statut varie, <code>message</code> dit le motif.</td></tr>
     <tr><td><code>INTERNE</code></td><td>500</td><td>Erreur du serveur. <code>details.requete</code> est l’identifiant à citer.</td></tr>
     </tbody>
     </table>
@@ -271,6 +280,7 @@
       <a class="foot-link" href="../">Accueil</a>
       <a class="foot-link" href="../studio/">Studio</a>
       <a class="foot-link" href="../validateur/">Validateur</a>
+      <a class="foot-link" href="../api/">API</a>
       <a class="foot-link" href="../api/">API</a>
       <a class="foot-link" href="../cgu/">CGU</a>
       <a class="foot-link" href="../confidentialite/">Confidentialité</a>
