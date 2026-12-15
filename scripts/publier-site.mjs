@@ -15,8 +15,8 @@
  * La marque qui reste est retirée des pages publiées. Sans compte, les pages `cgu/`,
  * `sous-traitance/` et `api/` (français et anglais, `api/openapi.json` compris) ne sont pas
  * publiées non plus, et la publication échoue si une page publiée y mène encore. `site/README.md`
- * n'est jamais publié. Le dossier `site/` n'est jamais modifié. Avec le compte, la commande refuse de publier tant qu'un marqueur `[[…]]` reste
- * dans `site/` (`exigerSansMarqueur`).
+ * n'est jamais publié. Le dossier `site/` n'est jamais modifié. Avec le compte, la commande
+ * refuse de publier tant qu'un marqueur `[[…]]` reste dans `site/` (`exigerSansMarqueur`).
  */
 
 import {
