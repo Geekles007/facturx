@@ -1140,17 +1140,19 @@ span.a-completer {
   gap: 2px;
   font-size: 14px;
 }
-.doc-nav a {
+.legal .doc-nav a {
   padding: 5px 10px;
   border-radius: 6px;
   color: var(--muted);
-  transition: color 0.2s var(--ease), background 0.2s var(--ease);
+  transition:
+    color 0.2s var(--ease),
+    background 0.2s var(--ease);
 }
-.doc-nav a:hover {
+.legal .doc-nav a:hover {
   color: var(--fg);
   background: var(--surface-2);
 }
-.doc-nav code {
+.legal .doc-nav code {
   font-size: 12.5px;
 }
 .doc-nav-titre {
@@ -1212,7 +1214,7 @@ span.a-completer {
   .doc-nav-titre {
     display: none;
   }
-  .doc-nav a {
+  .legal .doc-nav a {
     border: 1px solid var(--border);
     border-radius: 999px;
     padding: 4px 12px;
@@ -1260,7 +1262,7 @@ span.a-completer {
 .legal .offre h2 {
   margin: 0;
 }
-.api-carte p {
+.legal .api-carte p {
   flex: 1;
   color: var(--muted);
   font-size: 15px;
@@ -1282,7 +1284,7 @@ span.a-completer {
   color: var(--muted);
   font-size: 14px;
 }
-.offre-prix span {
+.legal .offre-prix span {
   font-size: 30px;
   font-weight: 600;
   letter-spacing: -0.03em;
