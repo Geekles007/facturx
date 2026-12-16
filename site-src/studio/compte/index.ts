@@ -36,7 +36,7 @@ import {
 } from './session.js';
 
 /** Version des CGU que l'utilisateur accepte en s'inscrivant ; le serveur refuse l'inscription sans elle. */
-export const CGU_VERSION = '2026-11' as const;
+export const CGU_VERSION = '2026-12' as const;
 
 /** Longueur minimale d'un mot de passe, à l'inscription et au changement (pas à la connexion). */
 export const MOT_DE_PASSE_MIN = 8;

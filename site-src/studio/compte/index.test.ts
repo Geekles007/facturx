@@ -382,7 +382,7 @@ describe('inscrire', () => {
     serveur.inscrire.mockResolvedValue(undefined);
     expect(await inscrire('a@exemple.test', 'secret-long', CGU_VERSION)).toBe('confirmation');
     expect(serveur.inscrire).toHaveBeenCalledWith(
-      { email: 'a@exemple.test', motDePasse: 'secret-long', cguVersion: '2026-11' },
+      { email: 'a@exemple.test', motDePasse: 'secret-long', cguVersion: CGU_VERSION },
       'fr',
     );
     expect(reload).not.toHaveBeenCalled();
