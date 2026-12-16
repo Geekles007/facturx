@@ -121,7 +121,7 @@ export function liensVersLeCompte(html) {
     .filter(
       (lien) =>
         !/^[a-z]+:/i.test(lien) &&
-        pages.some((p) => new RegExp(`(^|/)${p}/?$`).test(lien.replace(/[?#].*$/, ''))),
+        pages.some((p) => new RegExp(`(^|/)${p}(/.*)?$`).test(lien.replace(/[?#].*$/, ''))),
     );
 }
 

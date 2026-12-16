@@ -33,6 +33,7 @@
     <nav aria-label="Navigation principale">
       <a href="studio/">Studio</a>
       <a href="validateur/">Validateur</a>
+      <a data-compte href="api/">API</a>
       <a href="#preuves">Preuves</a>
       <a href="#code">Code</a>
       <a href="#capacites">Capacités</a>
@@ -184,6 +185,28 @@
 <span class="c">// Router sans tout lire : profil (BT-24) et cadre de facturation (BT-23)</span>
 <span class="k">const</span> { guidelineId, businessProcessId } = readCiiGuideline(xmlString);</code></pre>
       </div>
+    </div>
+  </div>
+</section>
+
+<section id="api" class="api-encart" data-compte>
+  <div class="wrap reveal">
+    <div class="api-encart-carte">
+      <div>
+        <p class="label">API · 10 factures par mois gratuites</p>
+        <h2>Émettez vos factures depuis votre code, sans rien installer.</h2>
+        <p class="pitch">Votre site, votre logiciel ou votre ERP envoie du JSON ; l'API rend une facture <b>numérotée, conforme et conservée</b>, avec son PDF Factur-X. Les règles officielles la contrôlent avant l'émission, et un mode test complet permet d'intégrer sans risque.</p>
+        <div class="actions">
+          <a class="btn primary" href="api/docs/">Lire la documentation <span aria-hidden="true">→</span></a>
+          <a class="btn" href="api/tarifs/">Voir les tarifs</a>
+        </div>
+      </div>
+      <pre><code>curl -X POST https://api.facturx.ibird.dev/v1/factures \
+  -H "Authorization: Bearer fx_live_votre_cle" \
+  -H "Idempotency-Key: commande-118" \
+  -d @facture.json
+
+<span class="c">→ 201 { "numero": "FA-2026-0042", "pdf": { "url": "…" } }</span></code></pre>
     </div>
   </div>
 </section>
