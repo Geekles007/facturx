@@ -226,3 +226,28 @@ describe('français et anglais', () => {
     expect(lire(fichier)).toContain(`href="${jumelle}"`);
   });
 });
+
+describe('ce que les pages promettent, le serveur le fait', () => {
+  const pages = [
+    'site/api/index.html',
+    'site/api/tarifs/index.html',
+    'site/api/docs/index.html',
+    'site/en/api/index.html',
+    'site/en/api/pricing/index.html',
+    'site/en/api/docs/index.html',
+  ];
+
+  it.each(pages)(
+    '%s : aucun prix négatif annoncé (le serveur le refuse en 400 CORPS)',
+    (fichier) => {
+      expect(lire(fichier)).not.toMatch(/négatif pour une ligne|negative for a deduction/i);
+    },
+  );
+
+  it.each(pages)(
+    '%s : le mode test n’est pas dit « sans limite » (100 émissions par jour et par clé)',
+    (fichier) => {
+      expect(lire(fichier)).not.toMatch(/sans limite de volume|no volume limit/i);
+    },
+  );
+});
