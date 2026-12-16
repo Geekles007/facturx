@@ -251,3 +251,36 @@ describe('ce que les pages promettent, le serveur le fait', () => {
     },
   );
 });
+
+describe.each([
+  ['fr', 'site/api/docs/index.html', /sans effet\.<\/li>/, /mêmes octets/, /30 jours par exemple/],
+  [
+    'en',
+    'site/en/api/docs/index.html',
+    /has no effect\.<\/li>/,
+    /same bytes/,
+    /30 days, for example/,
+  ],
+])('documentation exacte (%s)', (_langue, fichier, sansEffet, octets, echeance) => {
+  const docs = lire(fichier);
+
+  it('en mode test, Idempotency-Key reste contrôlée (255 caractères au plus)', () => {
+    expect(docs).not.toMatch(sansEffet);
+    expect(docs).toMatch(/255/);
+  });
+
+  it('le rejeu compare les octets du corps, pas son sens', () => {
+    expect(docs).toMatch(octets);
+  });
+
+  it('l’échéance par défaut donne un exemple', () => {
+    expect(docs).toMatch(echeance);
+  });
+
+  it('les exemples de validation lisent le statut avant le verdict', () => {
+    const debut = docs.indexOf('<section id="valider">');
+    const section = docs.slice(debut, docs.indexOf('</section>', debut));
+    expect(section).toMatch(/if \(!reponse\.ok\)|if \(!response\.ok\)/);
+    expect(section).toMatch(/if not (reponse|response)\.ok:/);
+  });
+});

@@ -126,7 +126,7 @@ curl -X POST https://api.facturx.ibird.dev/v1/factures \
     <p>Une clé <code>fx_test_…</code> exécute les mêmes contrôles qu’une clé live (contrat, profil, date, règles EN 16931 et françaises), mais <b>rien n’est écrit</b> : ni facture, ni client, ni paiement, ni numéro consommé, ni quota du mois.</p>
     <ul>
     <li>Le numéro est de la forme <code>TEST-AAAAMMJJ-XXXXXX</code>, la réponse porte <code>mode: "test"</code>, et le PDF, marqué « SPÉCIMEN — sans valeur », est rendu en <code>pdf.base64</code> au lieu d’une URL.</li>
-    <li><code>Idempotency-Key</code> est facultative et sans effet.</li>
+    <li><code>Idempotency-Key</code> est facultative et rien n’est rejoué ; si elle est envoyée, elle doit compter 1 à 255 caractères (sinon 400 <code>CORPS</code>).</li>
     <li>Une clé test ne lit rien de live : <code>GET /v1/factures</code> rend une liste vide et <code>GET /v1/factures/{id}</code> répond 404.</li>
     <li>Plafond : <b>100 émissions test par jour et par clé</b>. Seules les émissions produites (201) comptent ; une demande refusée ne compte que dans la limite de 120 requêtes par minute.</li>
     </ul>
@@ -325,7 +325,7 @@ if "base64" in facture["pdf"]:  # mode test
     <p>En live, l’en-tête <code>Idempotency-Key</code> (1 à 255 caractères) est <b>obligatoire</b> sur <code>POST /v1/factures</code>. Il protège d’une facture émise deux fois quand un appel est rejoué après une coupure réseau. Prenez une valeur propre à l’opération métier : le numéro de commande, l’identifiant d’un panier.</p>
     <ul>
     <li>Le même appel, avec la même clé et le même corps, renvoie 200 avec la même facture et <b>une nouvelle URL signée</b>.</li>
-    <li>La même clé avec un autre corps répond 409 <code>IDEMPOTENCE</code>.</li>
+    <li>La même clé avec un autre corps répond 409 <code>IDEMPOTENCE</code>. Le corps est comparé <b>aux mêmes octets</b>, pas à son sens : renvoyez le texte d’origine tel quel, car un JSON ré-sérialisé (espaces, ordre des champs) compte comme un autre corps.</li>
     <li>Deux appels simultanés de la même clé ne produisent qu’une facture.</li>
     <li>Un rejeu n’est répondu qu’après le contrôle du profil : un profil vidé entre-temps donne 403 <code>PROFIL</code>.</li>
     </ul>
@@ -429,6 +429,7 @@ const reponse = await fetch('https://api.facturx.ibird.dev/v1/validations', {
   body: await readFile('facture.pdf'),
 });
 const verdict = await reponse.json();
+if (!reponse.ok) throw new Error(`${verdict.code} : ${verdict.message}`);
 console.log(verdict.valide ? 'conforme' : 'non conforme');
 for (const c of verdict.controles) for (const a of c.anomalies) console.log(c.juge, a.regle, a.message);</code></pre>
     </details>
@@ -437,7 +438,7 @@ for (const c of verdict.controles) for (const a of c.anomalies) console.log(c.ju
     <pre><code>import os, requests
 
 with open("facture.pdf", "rb") as f:
-    verdict = requests.post(
+    reponse = requests.post(
         "https://api.facturx.ibird.dev/v1/validations",
         headers={
             "Authorization": f"Bearer {os.environ['FACTURX_CLE']}",
@@ -445,7 +446,10 @@ with open("facture.pdf", "rb") as f:
         },
         data=f,
         timeout=60,
-    ).json()
+    )
+verdict = reponse.json()
+if not reponse.ok:
+    raise RuntimeError(f"{verdict['code']} : {verdict['message']}")
 
 print("conforme" if verdict["valide"] else "non conforme")
 for controle in verdict["controles"]:

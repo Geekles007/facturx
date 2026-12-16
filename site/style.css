@@ -1204,17 +1204,34 @@ span.a-completer {
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
   }
+  /* Sur téléphone, le sommaire tient sur une ligne qui défile, pour laisser le titre à l'écran. */
   .doc-nav {
     position: static;
     max-height: none;
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 6px;
+    margin: 0 -24px;
+    padding: 0 24px 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 20px,
+      #000 calc(100% - 28px),
+      transparent
+    );
+  }
+  .doc-nav::-webkit-scrollbar {
+    display: none;
   }
   .doc-nav-titre {
     display: none;
   }
   .legal .doc-nav a {
+    flex: none;
+    white-space: nowrap;
     border: 1px solid var(--border);
     border-radius: 999px;
     padding: 4px 12px;
