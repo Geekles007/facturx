@@ -204,7 +204,8 @@ export interface UsageApi {
   periode_debut: string;
   periode_fin: string;
   factures: { quota: number; consommees: number };
-  validations: { quota: number; consommees: number };
+  /** `quota` : `null`, les validations n'ont pas de plafond (D82). */
+  validations: { quota: number | null; consommees: number };
   cles_live: { quota: number; actives: number };
 }
 

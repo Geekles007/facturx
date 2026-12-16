@@ -7,12 +7,16 @@ import type { Sql } from 'postgres';
 
 export type Offre = 'decouverte' | 'starter' | 'pro' | 'business';
 
-/** Par mois civil : factures émises par l'API, validations de fichiers ; et clés live actives. */
-export const OFFRES: Record<Offre, { factures: number; validations: number; clesLive: number }> = {
-  decouverte: { factures: 10, validations: 100, clesLive: 1 },
-  starter: { factures: 100, validations: 1000, clesLive: 2 },
-  pro: { factures: 500, validations: 5000, clesLive: 5 },
-  business: { factures: 2000, validations: 20000, clesLive: 10 },
+/**
+ * Par mois civil : factures émises par l'API ; et clés live actives. Les validations de fichiers ne
+ * sont plafonnées par aucune offre (D82) : seuls le débit de l'API et la file des analyses les
+ * bornent.
+ */
+export const OFFRES: Record<Offre, { factures: number; clesLive: number }> = {
+  decouverte: { factures: 1000, clesLive: 1 },
+  starter: { factures: 3000, clesLive: 2 },
+  pro: { factures: 15000, clesLive: 5 },
+  business: { factures: 60000, clesLive: 10 },
 };
 
 /** Clés actives (non révoquées, live et test confondues) au plus par entreprise. */

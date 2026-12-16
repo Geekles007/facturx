@@ -396,7 +396,7 @@ while True:
 
     <section id="compte">
     <h2>Le compte : <code>GET /v1/compte</code></h2>
-    <p>L’entreprise, l’offre, le mode de la clé, la période en cours (mois civil, heure de Paris) et ce qui est consommé. Pratique pour vérifier une clé ou surveiller un quota.</p>
+    <p>L’entreprise, l’offre, le mode de la clé, la période en cours (mois civil, heure de Paris) et ce qui est consommé. Pratique pour vérifier une clé ou surveiller un quota. Les validations n’ont pas de plafond : leur <code>quota</code> vaut <code>null</code>, <code>consommees</code> les compte pour information.</p>
     <pre><code>curl https://api.facturx.ibird.dev/v1/compte \
   -H "Authorization: Bearer $FACTURX_CLE"</code></pre>
     <pre><code>{
@@ -404,8 +404,8 @@ while True:
   "offre": "decouverte",
   "mode": "live",
   "periode": { "debut": "2026-12-01", "fin": "2027-01-01" },
-  "factures": { "quota": 10, "consommees": 3 },
-  "validations": { "quota": 100, "consommees": 12 }
+  "factures": { "quota": 1000, "consommees": 3 },
+  "validations": { "quota": null, "consommees": 12 }
 }</code></pre>
     </section>
 
@@ -473,8 +473,8 @@ for controle in verdict["controles"]:
     <li>Le verdict <code>valide</code> est vrai si aucun juge ne signale d’<code>erreur</code>. Les juges sont <code>sdk</code>, <code>schematron-en16931</code>, <code>schematron-facturx</code>, <code>schematron-facturx-basicwl</code>, <code>schematron-facturx-extended</code>, <code>schematron-extended-ctc-fr</code> et <code>regles-francaises</code> ; les gravités sont <code>erreur</code>, <code>avertissement</code> et <code>toleree</code>.</li>
     <li>Profils contrôlés : EN 16931, BASIC WL, EXTENDED et EXTENDED-CTC-FR en CII, EN 16931 en UBL. Un profil sans jeu de règles officiel (MINIMUM, BASIC, UBL hors EN 16931) répond 200 avec <code>valide: false</code> et un contrôle <code>profil</code> qui dit quels profils sont contrôlés.</li>
     <li><b>La conformité PDF/A-3 du PDF n’est pas contrôlée</b> : seul le XML embarqué est jugé.</li>
-    <li>Un PDF fait 10 Mio au plus ; le XML jugé, envoyé seul ou embarqué, 2 Mio. Un XML envoyé seul plus gros donne 413 <code>TAILLE</code>, un XML embarqué plus gros 422 <code>AUCUN_XML</code>. Un fichier illisible (422) compte dans le quota.</li>
-    <li>L’analyse dure 20 secondes au plus : au-delà, 422 <code>DELAI</code>. Les validations s’analysent une à une ; trois au plus attendent leur tour, au-delà 429 <code>LIMITE</code> avec <code>Retry-After: 15</code>. Ni l’une ni l’autre ne compte dans le quota, pas plus qu’une erreur du serveur.</li>
+    <li>Un PDF fait 10 Mio au plus ; le XML jugé, envoyé seul ou embarqué, 2 Mio. Un XML envoyé seul plus gros donne 413 <code>TAILLE</code>, un XML embarqué plus gros 422 <code>AUCUN_XML</code>. Un fichier illisible (422) est compté dans les validations du mois.</li>
+    <li>L’analyse dure 20 secondes au plus : au-delà, 422 <code>DELAI</code>. Les validations s’analysent une à une ; trois au plus attendent leur tour, au-delà 429 <code>LIMITE</code> avec <code>Retry-After: 15</code>. Ni l’une ni l’autre n’est comptée, pas plus qu’une erreur du serveur.</li>
     <li>Les messages des juges restent dans leur langue d’origine (schematrons officiels en anglais, SDK en français).</li>
     </ul>
     </section>
@@ -487,8 +487,8 @@ for controle in verdict["controles"]:
     <tbody>
     <tr><td data-label="Limite">Requêtes</td><td data-label="Valeur">120 par minute et par clé, toutes routes (429 <code>LIMITE</code>, avec <code>Retry-After</code>)</td></tr>
     <tr><td data-label="Limite">Émissions test</td><td data-label="Valeur">100 par jour et par clé</td></tr>
-    <tr><td data-label="Limite">Factures émises par l’API</td><td data-label="Valeur">Selon l’offre, par mois civil (heure de Paris) : 10 en Découverte (voir les <a href="../tarifs/">tarifs</a>)</td></tr>
-    <tr><td data-label="Limite">Validations</td><td data-label="Valeur">Selon l’offre, par mois civil : 100 en Découverte</td></tr>
+    <tr><td data-label="Limite">Factures émises par l’API</td><td data-label="Valeur">Selon l’offre, par mois civil (heure de Paris) : 1&nbsp;000 en Découverte (voir les <a href="../tarifs/">tarifs</a>)</td></tr>
+    <tr><td data-label="Limite">Validations</td><td data-label="Valeur">Sans plafond, dans toutes les offres ; bornées par le débit des requêtes et la file des analyses</td></tr>
     <tr><td data-label="Limite">Clés</td><td data-label="Valeur">10 actives au plus ; clés live selon l’offre (1 en Découverte)</td></tr>
     <tr><td data-label="Limite">Corps de requête, PDF à valider</td><td data-label="Valeur">10 Mio</td></tr>
     <tr><td data-label="Limite">XML à valider</td><td data-label="Valeur">2 Mio</td></tr>
@@ -497,7 +497,7 @@ for controle in verdict["controles"]:
     </tbody>
     </table>
     </div>
-    <p>Un quota atteint répond 402 <code>QUOTA</code> (factures) ou 402 <code>QUOTA_VALIDATIONS</code> jusqu’au mois suivant ; rien n’est facturé en dépassement. Le quota de factures est exact même sous des appels simultanés. Tous les comptes sont pour l’instant en offre Découverte.</p>
+    <p>Un quota de factures atteint répond 402 <code>QUOTA</code> jusqu’au mois suivant ; rien n’est facturé en dépassement. Le quota de factures est exact même sous des appels simultanés. Tous les comptes sont pour l’instant en offre Découverte.</p>
     </section>
 
     <section id="erreurs">
@@ -516,7 +516,6 @@ for controle in verdict["controles"]:
     <tr><td data-label="Code"><code>CLE</code></td><td data-label="Statut">401</td><td data-label="Cause">Clé absente, mal formée, inconnue ou révoquée.</td><td data-label="Que faire">Vérifiez l’en-tête <code>Authorization: Bearer …</code> et la clé dans le Studio.</td></tr>
     <tr><td data-label="Code"><code>ABONNEMENT</code></td><td data-label="Statut">402</td><td data-label="Cause">Offre inactive (réservé : aucune offre payante n’est encore ouverte).</td><td data-label="Que faire">Choisissez une offre dans le Studio.</td></tr>
     <tr><td data-label="Code"><code>QUOTA</code></td><td data-label="Statut">402</td><td data-label="Cause">Quota mensuel de factures atteint (<code>details.quota</code>, <code>details.consommees</code>).</td><td data-label="Que faire">Attendez le mois suivant ou changez d’offre.</td></tr>
-    <tr><td data-label="Code"><code>QUOTA_VALIDATIONS</code></td><td data-label="Statut">402</td><td data-label="Cause">Quota mensuel de validations atteint.</td><td data-label="Que faire">Idem.</td></tr>
     <tr><td data-label="Code"><code>NON_CONFIRME</code></td><td data-label="Statut">403</td><td data-label="Cause">L’adresse e-mail du compte n’est pas confirmée.</td><td data-label="Que faire">Suivez le lien de confirmation reçu par e-mail.</td></tr>
     <tr><td data-label="Code"><code>SUPPRESSION</code></td><td data-label="Statut">403</td><td data-label="Cause">La suppression du compte est demandée.</td><td data-label="Que faire">Annulez-la dans le Studio pour reprendre.</td></tr>
     <tr><td data-label="Code"><code>PROFIL</code></td><td data-label="Statut">403</td><td data-label="Cause">Le profil de l’entreprise n’a pas de SIREN.</td><td data-label="Que faire">Renseignez-le dans le profil du Studio.</td></tr>

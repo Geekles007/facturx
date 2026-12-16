@@ -92,7 +92,7 @@ describe('/v1 : la clé', () => {
 });
 
 describe('/v1 : routes', () => {
-  it('GET /v1/compte : Découverte, quota de 10 factures, mode live', async () => {
+  it('GET /v1/compte : Découverte, quota de 1 000 factures, validations sans plafond, mode live', async () => {
     const compte = await creerCompte();
     const cle = await cleDe(compte);
     const r = await appelerApi('GET', '/v1/compte', cle);
@@ -100,8 +100,8 @@ describe('/v1 : routes', () => {
     const c = await lire(r);
     expect(c.offre).toBe('decouverte');
     expect(c.mode).toBe('live');
-    expect(c.factures).toEqual({ quota: 10, consommees: 0 });
-    expect(c.validations).toEqual({ quota: 100, consommees: 0 });
+    expect(c.factures).toEqual({ quota: 1000, consommees: 0 });
+    expect(c.validations).toEqual({ quota: null, consommees: 0 });
     expect(c.periode.debut).toMatch(/^\d{4}-\d{2}-01$/);
     expect(c.entreprise).toHaveProperty('siren');
   });

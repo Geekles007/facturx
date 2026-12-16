@@ -47,15 +47,21 @@ export function messageDeLEchec(erreur: unknown): string {
 /** Le jour (`AAAA-MM-JJ`) d'un horodatage du serveur (UTC), à Paris : 23 h 30 UTC est déjà le lendemain. */
 const jourParis = (iso: string): string => aujourdhuiParis(new Date(iso));
 
-/** Une ligne de l'usage : le libellé, `n / quota`, et la jauge. */
-function compteur(libelle: string, n: number, quota: number) {
+/** Une ligne de l'usage : le libellé, `n / quota`, et la jauge ; sans plafond (`null`), `n` seul. */
+function compteur(libelle: string, n: number, quota: number | null) {
   const phrases = t.compte.api.usage;
   return (
     <div class="api-compteur" key={libelle}>
       <dt class="api-compteur-libelle">{libelle}</dt>
       <dd class="api-compteur-valeur">
-        <strong>{phrases.sur(n, quota)}</strong>
-        <progress max={quota} value={Math.min(n, quota)} aria-label={libelle} />
+        {quota === null ? (
+          <strong>{phrases.sansPlafond(n)}</strong>
+        ) : (
+          <>
+            <strong>{phrases.sur(n, quota)}</strong>
+            <progress max={quota} value={Math.min(n, quota)} aria-label={libelle} />
+          </>
+        )}
       </dd>
     </div>
   );

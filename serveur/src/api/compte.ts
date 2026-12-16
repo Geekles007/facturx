@@ -33,7 +33,7 @@ export function compte(deps: Dependances): Hono<EnvApi> {
       mode,
       periode: { debut: active.periodeDebut, fin: active.periodeFin },
       factures: { quota: plafonds.factures, consommees },
-      validations: { quota: plafonds.validations, consommees: validations },
+      validations: { quota: null, consommees: validations },
     });
   });
 

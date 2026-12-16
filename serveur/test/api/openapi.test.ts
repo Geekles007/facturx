@@ -20,7 +20,6 @@ const CODES_ERREUR = [
   'CLE',
   'ABONNEMENT',
   'QUOTA',
-  'QUOTA_VALIDATIONS',
   'NON_CONFIRME',
   'SUPPRESSION',
   'PROFIL',
@@ -44,7 +43,7 @@ const CODES_ERREUR = [
 const DESCRIPTIONS_ERREUR: Record<number, string> = {
   400: 'Requête illisible ou hors contrat (`CORPS`, avec `champ`).',
   401: 'Clé absente, inconnue ou révoquée (`CLE`).',
-  402: 'Quota du mois atteint (`QUOTA`, `QUOTA_VALIDATIONS`) ou offre inactive (`ABONNEMENT`).',
+  402: 'Quota du mois atteint (`QUOTA`) ou offre inactive (`ABONNEMENT`).',
   403: 'Adresse non confirmée, suppression demandée ou SIREN du profil absent (`NON_CONFIRME`, `SUPPRESSION`, `PROFIL`).',
   404: 'Ressource introuvable (`INTROUVABLE`).',
   409: 'Date refusée, numéro pris ou clé d’idempotence réutilisée (`DATE`, `DOUBLON`, `IDEMPOTENCE`).',
@@ -302,7 +301,7 @@ function construireOpenApi(): Record<string, unknown> {
           },
           responses: {
             '200': reponseJson('Le verdict et les contrôles.', ref('Validation')),
-            ...erreurs(401, 402, 403, 413, 415, 422, 429, 500),
+            ...erreurs(401, 403, 413, 415, 422, 429, 500),
           },
         },
       },
@@ -430,7 +429,11 @@ function construireOpenApi(): Record<string, unknown> {
           type: 'object',
           required: ['quota', 'consommees'],
           properties: {
-            quota: { type: 'integer', minimum: 0 },
+            quota: {
+              type: ['integer', 'null'],
+              minimum: 0,
+              description: 'Le plafond du mois ; `null` : sans plafond (les validations).',
+            },
             consommees: { type: 'integer', minimum: 0 },
           },
         },

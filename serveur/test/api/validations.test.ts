@@ -300,33 +300,24 @@ describe('POST /v1/validations', () => {
     expect(((await r.json()) as Corps).code).toBe('TAILLE');
   });
 
-  it('quota : la 100ᵉ passe, la 101ᵉ est refusée ; une clé test décompte le même quota', async () => {
+  it('sans plafond : au-delà de 100 000 dans le mois, la validation passe et compte ; une clé test décompte le même compteur', async () => {
     const { compte, cle } = await compteEtCle();
     const test = await cleDe(compte, 'test');
     const mois = `${aujourdhuiParis(new Date()).slice(0, 7)}-01`;
     await base(
       (q) => q`
         insert into compteurs_validations (entreprise_id, periode_debut, nombre)
-        values (${compte.entrepriseId}, ${mois}, 98)`,
+        values (${compte.entrepriseId}, ${mois}, 100000)`,
     );
     const xml = golden('simple.xml');
     expect((await valider(cle, xml)).r.status).toBe(200);
-    // La 100ᵉ, par la clé test : le même compteur.
     expect((await valider(test, xml)).r.status).toBe(200);
-    const refus = await valider(cle, xml);
-    expect(refus.r.status).toBe(402);
-    expect(refus.corps).toMatchObject({
-      code: 'QUOTA_VALIDATIONS',
-      details: { quota: 100, consommees: 100 },
-    });
-    const refusTest = await valider(test, xml);
-    expect(refusTest.r.status).toBe(402);
     const [ligne] = await base(
       (q) => q`
         select nombre from compteurs_validations
          where entreprise_id = ${compte.entrepriseId} and periode_debut = ${mois}`,
     );
-    expect(ligne?.nombre).toBe(100);
+    expect(ligne?.nombre).toBe(100002);
   });
 
   it('un fichier illisible consomme une validation', async () => {

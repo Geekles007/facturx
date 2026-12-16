@@ -147,8 +147,8 @@ describe('usage de l’offre', () => {
     expect(statut).toEqual(200);
     expect(corps).toMatchObject({
       offre: 'decouverte',
-      factures: { quota: 10, consommees: 0 },
-      validations: { quota: 100, consommees: 0 },
+      factures: { quota: 1000, consommees: 0 },
+      validations: { quota: null, consommees: 0 },
       cles_live: { quota: 1, actives: 1 },
     });
     expect(corps.periode_debut).toMatch(/^\d{4}-\d{2}-01$/);

@@ -121,7 +121,7 @@ export function api(deps: Dependances): Hono<EnvServeur> {
               quota: plafonds.factures,
               consommees: await facturesConsommees(q, E, periode),
             },
-            validations: { quota: plafonds.validations, consommees: validations?.n ?? 0 },
+            validations: { quota: null, consommees: validations?.n ?? 0 },
             cles_live: { quota: plafonds.clesLive, actives: live?.n ?? 0 },
           };
         }),
