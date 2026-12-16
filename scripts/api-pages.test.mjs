@@ -47,43 +47,43 @@ function codesErreur(doc) {
   return [...new Set(trouves)];
 }
 
-describe.each([['fr', 'site/api/docs/index.html', ['curl', 'Node', 'Python']]])(
-  'documentation (%s)',
-  (_langue, fichier, exemples) => {
-    const docs = lire(fichier);
+describe.each([
+  ['fr', 'site/api/docs/index.html', ['curl', 'Node', 'Python']],
+  ['en', 'site/en/api/docs/index.html', ['curl', 'Node', 'Python']],
+])('documentation (%s)', (_langue, fichier, exemples) => {
+  const docs = lire(fichier);
 
-    it('couvre chaque route du schéma', () => {
-      for (const chemin of Object.keys(openapi.paths)) expect(docs).toContain(`/v1${chemin}`);
-    });
+  it('couvre chaque route du schéma', () => {
+    for (const chemin of Object.keys(openapi.paths)) expect(docs).toContain(`/v1${chemin}`);
+  });
 
-    it('explique chaque code d’erreur de /v1', () => {
-      for (const code of codesErreur(openapi)) expect(docs).toContain(`<code>${code}</code>`);
-    });
+  it('explique chaque code d’erreur de /v1', () => {
+    for (const code of codesErreur(openapi)) expect(docs).toContain(`<code>${code}</code>`);
+  });
 
-    it('a ses sections, un menu qui y mène, et des exemples curl, Node et Python', () => {
-      for (const id of SECTIONS) {
-        expect(docs).toContain(`id="${id}"`);
-        expect(docs).toContain(`href="#${id}"`);
+  it('a ses sections, un menu qui y mène, et des exemples curl, Node et Python', () => {
+    for (const id of SECTIONS) {
+      expect(docs).toContain(`id="${id}"`);
+      expect(docs).toContain(`href="#${id}"`);
+    }
+    for (const langage of exemples) expect(docs).toContain(`<summary>${langage}</summary>`);
+  });
+
+  it('décrit chaque champ du corps de POST /v1/factures', () => {
+    const nouvelle = openapi.components.schemas.NouvelleFacture;
+    const champs = [];
+    const parcourir = (schema, prefixe) => {
+      for (const [nom, sous] of Object.entries(schema.properties ?? {})) {
+        const chemin = prefixe ? `${prefixe}.${nom}` : nom;
+        champs.push(chemin);
+        parcourir(sous, chemin);
+        if (sous.items) parcourir(sous.items, `${chemin}[]`);
       }
-      for (const langage of exemples) expect(docs).toContain(`<summary>${langage}</summary>`);
-    });
-
-    it('décrit chaque champ du corps de POST /v1/factures', () => {
-      const nouvelle = openapi.components.schemas.NouvelleFacture;
-      const champs = [];
-      const parcourir = (schema, prefixe) => {
-        for (const [nom, sous] of Object.entries(schema.properties ?? {})) {
-          const chemin = prefixe ? `${prefixe}.${nom}` : nom;
-          champs.push(chemin);
-          parcourir(sous, chemin);
-          if (sous.items) parcourir(sous.items, `${chemin}[]`);
-        }
-      };
-      parcourir(nouvelle, '');
-      for (const chemin of champs) expect(docs, chemin).toContain(`<code>${chemin}</code>`);
-    });
-  },
-);
+    };
+    parcourir(nouvelle, '');
+    for (const chemin of champs) expect(docs, chemin).toContain(`<code>${chemin}</code>`);
+  });
+});
 
 /** Un nombre écrit comme les pages l'écrivent : `1&nbsp;000` en français, `1,000` en anglais. */
 const nombre = (n, langue) =>
@@ -96,65 +96,65 @@ function carteDe(html, offre) {
   return html.slice(debut, html.indexOf('</article>', debut));
 }
 
-describe.each([['fr', 'site/api/tarifs/index.html', 'Bientôt', '&nbsp;€']])(
-  'tarifs (%s)',
-  (langue, fichier, bientot, euro) => {
-    const tarifs = lire(fichier);
+describe.each([
+  ['fr', 'site/api/tarifs/index.html', 'Bientôt', (p) => `${p}&nbsp;€`],
+  ['en', 'site/en/api/pricing/index.html', 'Coming soon', (p) => `€${p}`],
+])('tarifs (%s)', (langue, fichier, bientot, euro) => {
+  const tarifs = lire(fichier);
 
-    it('affichent les quotas d’OFFRES et les prix de la spec', () => {
-      for (const [offre, q] of Object.entries(OFFRES)) {
-        const carte = carteDe(tarifs, offre);
-        expect(carte, offre).toContain(`>${nombre(q.factures, langue)}<`);
-        expect(carte, offre).toContain(`>${nombre(q.validations, langue)}<`);
-        expect(carte, offre).toContain(`>${q.clesLive}<`);
-      }
-      for (const [offre, prix] of [
-        ['decouverte', 0],
-        ['starter', 29],
-        ['pro', 119],
-        ['business', 399],
-      ]) {
-        expect(carteDe(tarifs, offre), offre).toContain(`${prix}${euro}`);
-      }
-    });
+  it('affichent les quotas d’OFFRES et les prix de la spec', () => {
+    for (const [offre, q] of Object.entries(OFFRES)) {
+      const carte = carteDe(tarifs, offre);
+      expect(carte, offre).toContain(`>${nombre(q.factures, langue)}<`);
+      expect(carte, offre).toContain(`>${nombre(q.validations, langue)}<`);
+      expect(carte, offre).toContain(`>${q.clesLive}<`);
+    }
+    for (const [offre, prix] of [
+      ['decouverte', 0],
+      ['starter', 29],
+      ['pro', 119],
+      ['business', 399],
+    ]) {
+      expect(carteDe(tarifs, offre), offre).toContain(`${euro(prix)}`);
+    }
+  });
 
-    it('aucune offre payante ne se souscrit encore', () => {
-      for (const offre of ['starter', 'pro', 'business']) {
-        expect(carteDe(tarifs, offre)).toContain(bientot);
-        expect(carteDe(tarifs, offre)).not.toMatch(/<a\s/);
-      }
-    });
-  },
-);
+  it('aucune offre payante ne se souscrit encore', () => {
+    for (const offre of ['starter', 'pro', 'business']) {
+      expect(carteDe(tarifs, offre)).toContain(bientot);
+      expect(carteDe(tarifs, offre)).not.toMatch(/<a\s/);
+    }
+  });
+});
 
-describe.each([['fr', 'site/api/index.html', 'tarifs/']])(
-  'entrée (%s)',
-  (_langue, fichier, tarifs) => {
-    const entree = lire(fichier);
+describe.each([
+  ['fr', 'site/api/index.html', 'tarifs/'],
+  ['en', 'site/en/api/index.html', 'pricing/'],
+])('entrée (%s)', (_langue, fichier, tarifs) => {
+  const entree = lire(fichier);
 
-    it('mène à la documentation et aux tarifs', () => {
-      expect(entree).toContain('href="docs/"');
-      expect(entree).toContain(`href="${tarifs}"`);
-    });
+  it('mène à la documentation et aux tarifs', () => {
+    expect(entree).toContain('href="docs/"');
+    expect(entree).toContain(`href="${tarifs}"`);
+  });
 
-    it('garde les anciennes ancres, qui renvoient à la documentation', () => {
-      for (const [ancienne, nouvelle] of [
-        ['demarrage', 'demarrage'],
-        ['authentification', 'authentification'],
-        ['contrat', 'contrat'],
-        ['test', 'mode-test'],
-        ['lectures', 'lire'],
-        ['validations', 'valider'],
-        ['limites', 'quotas'],
-        ['erreurs', 'erreurs'],
-      ]) {
-        expect(entree, ancienne).toMatch(
-          new RegExp(`id="${ancienne}"[^>]*>[\\s\\S]{0,400}?href="docs/#${nouvelle}"`),
-        );
-      }
-    });
-  },
-);
+  it('garde les anciennes ancres, qui renvoient à la documentation', () => {
+    for (const [ancienne, nouvelle] of [
+      ['demarrage', 'demarrage'],
+      ['authentification', 'authentification'],
+      ['contrat', 'contrat'],
+      ['test', 'mode-test'],
+      ['lectures', 'lire'],
+      ['validations', 'valider'],
+      ['limites', 'quotas'],
+      ['erreurs', 'erreurs'],
+    ]) {
+      expect(entree, ancienne).toMatch(
+        new RegExp(`id="${ancienne}"[^>]*>[\\s\\S]{0,400}?href="docs/#${nouvelle}"`),
+      );
+    }
+  });
+});
 
 /** Les pages qui portent le menu principal, et le chemin de chacune vers `api/`. */
 const MENUS = [
@@ -166,6 +166,14 @@ const MENUS = [
   ['fr', 'site/api/index.html', './'],
   ['fr', 'site/api/tarifs/index.html', '../'],
   ['fr', 'site/api/docs/index.html', '../'],
+  ['en', 'site/en/index.html', 'api/'],
+  ['en', 'site/en/validateur/index.html', '../api/'],
+  ['en', 'site/en/cgu/index.html', '../api/'],
+  ['en', 'site/en/confidentialite/index.html', '../api/'],
+  ['en', 'site/en/sous-traitance/index.html', '../api/'],
+  ['en', 'site/en/api/index.html', './'],
+  ['en', 'site/en/api/pricing/index.html', '../'],
+  ['en', 'site/en/api/docs/index.html', '../'],
 ];
 
 describe('l’API dans le menu et sur l’accueil', () => {
@@ -182,16 +190,39 @@ describe('l’API dans le menu et sur l’accueil', () => {
     },
   );
 
-  it.each([['site/index.html', 'docs/', 'tarifs/']])(
-    '%s : un encart API, marqué compte, mène à la doc et aux tarifs',
-    (fichier, docs, tarifs) => {
-      const html = lire(fichier);
-      const debut = html.indexOf('<section id="api"');
-      expect(debut).toBeGreaterThan(0);
-      const encart = html.slice(debut, html.indexOf('</section>', debut));
-      expect(encart).toMatch(/^<section id="api"[^>]*data-compte/);
-      expect(encart).toContain(`href="api/${docs}"`);
-      expect(encart).toContain(`href="api/${tarifs}"`);
-    },
-  );
+  it.each([
+    ['site/index.html', 'docs/', 'tarifs/'],
+    ['site/en/index.html', 'docs/', 'pricing/'],
+  ])('%s : un encart API, marqué compte, mène à la doc et aux tarifs', (fichier, docs, tarifs) => {
+    const html = lire(fichier);
+    const debut = html.indexOf('<section id="api"');
+    expect(debut).toBeGreaterThan(0);
+    const encart = html.slice(debut, html.indexOf('</section>', debut));
+    expect(encart).toMatch(/^<section id="api"[^>]*data-compte/);
+    expect(encart).toContain(`href="api/${docs}"`);
+    expect(encart).toContain(`href="api/${tarifs}"`);
+  });
+});
+
+describe('français et anglais', () => {
+  const ids = (fichier) =>
+    [...lire(fichier).matchAll(/<(?:section|article|li) id="([^"]+)"/g)].map((m) => m[1]);
+  it.each([
+    ['site/api/index.html', 'site/en/api/index.html'],
+    ['site/api/tarifs/index.html', 'site/en/api/pricing/index.html'],
+    ['site/api/docs/index.html', 'site/en/api/docs/index.html'],
+  ])('%s et %s ont les mêmes sections', (fr, en) => {
+    expect(ids(en)).toEqual(ids(fr));
+  });
+
+  it.each([
+    ['site/api/index.html', 'https://facturx.ibird.dev/en/api/'],
+    ['site/api/tarifs/index.html', 'https://facturx.ibird.dev/en/api/pricing/'],
+    ['site/api/docs/index.html', 'https://facturx.ibird.dev/en/api/docs/'],
+    ['site/en/api/index.html', 'https://facturx.ibird.dev/api/'],
+    ['site/en/api/pricing/index.html', 'https://facturx.ibird.dev/api/tarifs/'],
+    ['site/en/api/docs/index.html', 'https://facturx.ibird.dev/api/docs/'],
+  ])('%s désigne sa jumelle (%s)', (fichier, jumelle) => {
+    expect(lire(fichier)).toContain(`href="${jumelle}"`);
+  });
 });

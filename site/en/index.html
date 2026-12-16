@@ -33,6 +33,7 @@
     <nav aria-label="Main navigation">
       <a href="studio/">Studio</a>
       <a href="validateur/">Validator</a>
+      <a data-compte href="api/">API</a>
       <a href="#proof">Proof</a>
       <a href="#code">Code</a>
       <a href="#capabilities">Capabilities</a>
@@ -184,6 +185,28 @@
 
 <span class="c">// FacturXParseError { code, path } when a document cannot be read</span></code></pre>
       </div>
+    </div>
+  </div>
+</section>
+
+<section id="api" class="api-encart" data-compte>
+  <div class="wrap reveal">
+    <div class="api-encart-carte">
+      <div>
+        <p class="label">API · 10 free invoices a month</p>
+        <h2>Issue your invoices from your code, with nothing to install.</h2>
+        <p class="pitch">Your website, software or ERP sends JSON; the API returns a <b>numbered, compliant, stored</b> invoice with its Factur-X PDF. The official rules check it before it is issued, and a complete test mode lets you integrate without risk.</p>
+        <div class="actions">
+          <a class="btn primary" href="api/docs/">Read the documentation <span aria-hidden="true">→</span></a>
+          <a class="btn" href="api/pricing/">See pricing</a>
+        </div>
+      </div>
+      <pre><code>curl -X POST https://api.facturx.ibird.dev/v1/factures \
+  -H "Authorization: Bearer fx_live_your_key" \
+  -H "Idempotency-Key: order-118" \
+  -d @invoice.json
+
+<span class="c">→ 201 { "numero": "FA-2026-0042", "pdf": { "url": "…" } }</span></code></pre>
     </div>
   </div>
 </section>
