@@ -34,6 +34,7 @@
     </a>
     <nav aria-label="Main navigation">
       <a href="../studio/">Studio</a>
+      <a data-compte href="../api/">API</a>
       <a href="../#proof">Proof</a>
       <a href="../#code">Code</a>
       <a href="../#reform">Reform</a>
@@ -61,7 +62,7 @@
 
     <div class="dropzone" id="dropzone">
       <p class="dz-title">Drop a file here</p>
-      <p class="dz-sub">Factur-X PDF or CII XML · it never leaves your machine</p>
+      <p class="dz-sub">Factur-X PDF, CII or UBL XML · it never leaves your machine</p>
       <label class="btn primary" for="file">Choose a file</label>
       <input type="file" id="file" accept=".pdf,.xml,application/pdf,text/xml,application/xml">
       <p class="dz-examples">
@@ -82,7 +83,7 @@
       <div class="note-grid">
         <div>
           <h3>The rules of its profile, not another's</h3>
-          <p>Each profile has its own rules: in EXTENDED-CTC-FR, the net price is only required on detail lines. The tool reads the declared profile (BT-24) and applies only the official rule sets of that profile, published by the FNFE-MPE (France_RFE v1.4.0.04). For EN 16931, four judges: the SDK, with the exact path of the offending field, then the CEN, Factur-X and BR-FR schematrons on the XML as it stands. A profile with no official rule set (Minimum, Basic) is not judged.</p>
+          <p>Each profile has its own rules: in EXTENDED-CTC-FR, the net price is only required on detail lines. The tool reads the declared profile (BT-24) and applies only the official rule sets of that profile, published by the FNFE-MPE (France_RFE v1.4.0.04). For EN 16931, four judges: the SDK, with the exact path of the offending field, then the CEN, Factur-X and BR-FR schematrons on the XML as it stands. A profile with no official rule set (Minimum, Basic) is not judged. A UBL XML file is judged by the SDK and the CEN UBL schematron; the Factur-X and BR-FR rules, written for CII, do not apply to it.</p>
         </div>
         <div>
           <h3>Three tolerances, stated openly</h3>

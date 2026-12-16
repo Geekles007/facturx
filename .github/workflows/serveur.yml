@@ -1,0 +1,128 @@
+name: Serveur
+
+# Le serveur du compte (serveur/) et le Studio contre lui, à chaque push : les tests pgTAP de la base,
+# ceux du serveur, ceux du Studio contre le vrai serveur (FACTURX_SERVEUR_TESTS=1), puis l'image du
+# serveur, construite et démarrée contre la même pile, et la sauvegarde avec sa restauration.
+#
+# La pile est celle du poste (docker-compose.yml : Postgres 17 avec pgTAP, MinIO, Mailpit), lancée
+# par `docker compose` plutôt que par des `services:` : ceux-ci ne construisent pas d'image (pgTAP)
+# et ne passent pas de commande (MinIO), et les scripts de test sont ainsi les mêmes ici qu'en local.
+# Aucun secret : les mots de passe sont ceux de la pile locale, versionnés, sans valeur ailleurs.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# veraPDF, épinglé comme dans ci.yml (voir le commentaire qui l'y accompagne).
+env:
+  VERAPDF_IMAGE: ghcr.io/verapdf/cli:v1.31.258
+
+jobs:
+  serveur:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: veraPDF (shim Docker) dans le PATH
+        run: |
+          docker pull --quiet "$VERAPDF_IMAGE"
+          echo "$GITHUB_WORKSPACE/scripts" >> "$GITHUB_PATH"
+      - name: Pile Compose (Postgres 17 et pgTAP, MinIO, Mailpit)
+        run: docker compose up -d --wait --quiet-pull
+      # Le serveur et le Studio embarquent le SDK depuis son dist/.
+      - name: SDK
+        run: pnpm build
+      # Les jeux de règles officiels que juge `POST /v1/validations` (site/validateur/schemas).
+      - name: Jeux de règles du validateur
+        run: pnpm validator:fetch
+      - name: pgTAP, serveur, Studio contre le serveur (les PDF émis passent veraPDF)
+        run: pnpm compte:test
+        env:
+          VERAPDF: '1'
+
+      # Le fichier que Coolify déploie (docs/compte.md, § 5) : l'URL du propriétaire n'entre que
+      # dans le service `migrer`, le serveur attend qu'il ait réussi, aucun port n'est publié, et une
+      # variable manquante arrête le déploiement. Valeurs factices : rien ne se connecte.
+      - name: Le fichier Compose de Coolify
+        run: |
+          for v in DATABASE_URL_PROPRIETAIRE DATABASE_URL FACTURX_ORIGINE FACTURX_SECRET_AUTH S3_ENDPOINT \
+              S3_REGION S3_CLE S3_SECRET S3_BUCKET_FACTURES S3_BUCKET_FICHIERS BREVO_API_KEY \
+              COMPTE_EXPEDITEUR RELANCES_EXPEDITEUR; do
+            export "$v=essai-$v"
+          done
+          docker compose -f serveur/coolify.compose.yml config --format json >/tmp/coolify.json
+          jq -e '
+            (.services.migrer.environment | keys) == ["DATABASE_URL_PROPRIETAIRE"]
+            and (.services.migrer.command == ["node", "dist/migrer-cli.js"])
+            and (.services.serveur.environment | has("DATABASE_URL_PROPRIETAIRE") | not)
+            and (.services.serveur.environment | has("FACTURX_TESTS") | not)
+            and (.services.serveur.environment.FACTURX_INSCRIPTIONS == "0")
+            and (.services.serveur.ports == null)
+            and (.services.migrer.ports == null)
+            and (.services.serveur.depends_on.migrer.condition == "service_completed_successfully")
+            and ([.services.migrer, .services.serveur] | all(.logging.driver == "json-file"
+              and .logging.options["max-size"] == "10m" and .logging.options["max-file"] == "3"))
+          ' /tmp/coolify.json
+          unset DATABASE_URL_PROPRIETAIRE
+          if docker compose -f serveur/coolify.compose.yml config -q 2>/dev/null; then
+            echo "une variable manquante aurait dû arrêter la configuration"; exit 1
+          fi
+          echo "coolify.compose.yml : URL du propriétaire dans migrer seul, aucun port publié"
+
+      # La sauvegarde et la restauration de Coolify (docs/compte.md, § 9 et 10), dans leur image : base
+      # et buckets de la pile, clé age jetable créée pendant l'essai, aucun secret.
+      - name: Sauvegarde et restauration (image, rétention, restauration conforme au manifeste)
+        run: pnpm sauvegarde:test
+
+      # L'image que Coolify construit : elle démarre, applique les migrations à une base neuve et
+      # répond sur /serveur/sante. Le conteneur rejoint le réseau de la pile ; son port n'est publié
+      # que sur la boucle locale du runner, pour l'essai.
+      - name: Image du serveur
+        run: |
+          docker build -f serveur/Dockerfile -t facturx-serveur .
+          # Les jeux de règles de `POST /v1/validations` sont dans l'image, là où FACTURX_REGLES les attend.
+          docker run --rm facturx-serveur \
+            sh -c 'test -f "$FACTURX_REGLES/v1.4.0.04/EN16931-CII-validation.sef.json.gz"'
+      - name: L'image migre une base neuve, démarre et répond
+        run: |
+          reseau=$(docker inspect "$(docker compose ps -q postgres)" \
+            -f '{{range $nom, $_ := .NetworkSettings.Networks}}{{$nom}}{{end}}')
+          psql() { docker compose exec -T postgres psql -X -q -U postgres -v ON_ERROR_STOP=1 "$@"; }
+          psql -d postgres -c 'drop database if exists facturx_image with (force)' \
+            -c 'create database facturx_image'
+          psql -d facturx_image -v mot_de_passe_proprietaire=facturx -v mot_de_passe_serveur=facturx \
+            -f - <serveur/sql/roles.sql
+          base=postgres:5432/facturx_image
+          docker run --rm --network "$reseau" \
+            -e DATABASE_URL_PROPRIETAIRE="postgres://facturx_proprietaire:facturx@$base" \
+            facturx-serveur node dist/migrer-cli.js | tee /tmp/migrer.txt
+          grep -q 'migration appliquée : 0001_socle.sql' /tmp/migrer.txt
+          docker run -d --name serveur --network "$reseau" -p 127.0.0.1:3000:3000 \
+            -e DATABASE_URL="postgres://facturx_serveur:facturx@$base" \
+            -e FACTURX_ORIGINE=http://localhost:3000 \
+            -e FACTURX_SECRET_AUTH=0123456789abcdef0123456789abcdef-local \
+            -e S3_ENDPOINT=http://minio:9000 -e S3_REGION=auto \
+            -e S3_CLE=facturx -e S3_SECRET=facturx-local-secret \
+            -e S3_BUCKET_FACTURES=facturx-factures -e S3_BUCKET_FICHIERS=facturx-fichiers \
+            -e BREVO_API_KEY=local \
+            -e COMPTE_EXPEDITEUR=compte@ibird.dev -e RELANCES_EXPEDITEUR=relances@ibird.dev \
+            facturx-serveur
+          for _ in $(seq 1 30); do
+            curl -fsS -o /dev/null http://127.0.0.1:3000/serveur/sante && break
+            sleep 1
+          done
+          [ "$(curl -s http://127.0.0.1:3000/serveur/sante)" = '{"base":"ok"}' ] \
+            || { echo "/serveur/sante ne répond pas {\"base\":\"ok\"}"; docker logs serveur; exit 1; }
+          [ "$(docker exec serveur id -u)" != 0 ] || { echo "le serveur tourne en root"; exit 1; }
+          # Un jeton n'entre jamais dans une adresse : la route GET de Better Auth est fermée.
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            'http://127.0.0.1:3000/serveur/auth/verify-email?token=x')
+          [ "$code" = 404 ] || { echo "GET verify-email : attendu 404, reçu $code"; exit 1; }
+          echo "image : migrations appliquées, /serveur/sante 200, utilisateur non root"

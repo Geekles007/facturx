@@ -17,7 +17,7 @@ concurrency:
 
 # veraPDF, épinglé comme dans ci.yml (voir son commentaire) : la même version pour publier.
 env:
-  VERAPDF_IMAGE: ghcr.io/verapdf/cli:v1.31.217
+  VERAPDF_IMAGE: ghcr.io/verapdf/cli:v1.31.258
 
 jobs:
   release:

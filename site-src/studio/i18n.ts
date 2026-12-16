@@ -68,7 +68,7 @@ const fr = {
       "Sans compte, rien de ce que vous saisissez ne quitte ce navigateur : le Studio n'envoie vos factures, clients et réglages à aucun serveur, ils restent ici. Un seul signal part, sans contenu, quand un PDF Factur-X est produit — pour savoir si l'outil sert, sans cookie ni rien de votre facture ; comme toute requête, il laisse votre adresse IP au journal du serveur (voir la politique de confidentialité).",
     /** Le pied de l'éditeur avec un compte : où sont les données, et qui peut les lire. */
     footPrivacyCompte:
-      "Avec un compte, vos factures, clients et réglages sont conservés sur un serveur en Europe, à Francfort, chez Supabase, une société américaine. L'hébergeur les chiffre au repos, mais le service les lit : il le faut pour émettre, numéroter et relancer. Le brouillon ouvert est aussi recopié dans ce navigateur. Comme sans compte, un signal sans contenu part vers ce site quand un PDF Factur-X est produit.",
+      "Avec un compte, vos factures, clients et réglages sont conservés sur un serveur dans l'Union européenne, chez Hetzner, en Allemagne, et vos PDF et fichiers dans l'Union européenne chez Cloudflare, société américaine (qui peut être tenue de les communiquer aux autorités américaines). Le service les lit : il le faut pour émettre, numéroter et relancer. Le brouillon ouvert est aussi recopié dans ce navigateur. Comme sans compte, un signal sans contenu part vers ce site quand un PDF Factur-X est produit.",
     footLegal:
       'Le Studio ne constitue pas un conseil juridique et ne remplace pas la plateforme agréée qui transmettra vos factures.',
     footLinks: {
@@ -622,11 +622,15 @@ const fr = {
       connexion: 'Se connecter',
       inscription: 'Créer un compte gratuit',
       oubli: 'Mot de passe oublié',
+      nouveau: 'Choisissez un nouveau mot de passe',
     },
     signUpIntro:
       'Avec un compte, vos factures, clients et réglages sont conservés sur un serveur en Europe, et vous les retrouvez sur tous vos appareils. Sans compte, rien ne change : tout reste dans ce navigateur.',
     forgotIntro:
       'Indiquez votre adresse : nous vous envoyons un lien pour choisir un nouveau mot de passe.',
+    /** Au démarrage, une session ouverte avant (témoin, ou clé de supabase-js) n'est plus reconnue. */
+    sessionExpireeAuDemarrage:
+      'Votre session a expiré : reconnectez-vous pour retrouver votre compte.',
     email: 'Adresse e-mail',
     password: 'Mot de passe',
     forgot: 'Mot de passe oublié ?',
@@ -636,6 +640,7 @@ const fr = {
       connexion: 'Se connecter',
       inscription: 'Créer mon compte',
       oubli: 'Envoyer le lien',
+      nouveau: 'Enregistrer le mot de passe',
     },
     missingFields: "Renseignez l'adresse e-mail et le mot de passe.",
     missingEmail: "Renseignez l'adresse e-mail.",
@@ -647,8 +652,8 @@ const fr = {
     link: {
       expired:
         'Ce lien a expiré ou a déjà servi. Connectez-vous ; sinon, demandez un nouveau lien avec « Mot de passe oublié ? ».',
-      noSession:
-        "Ce lien n'a pas pu ouvrir de session dans ce navigateur : il a sans doute été ouvert ailleurs que là où vous l'aviez demandé, ou il a déjà servi. Si c'était la confirmation de votre adresse, elle est confirmée : connectez-vous. S'il s'agissait d'un nouveau mot de passe, redemandez un lien avec « Mot de passe oublié ? ».",
+      confirmee: 'Adresse confirmée : vous pouvez vous connecter.',
+      adresseChangee: "L'adresse du compte a changé : utilisez la nouvelle pour vous connecter.",
       autreAdresse:
         "Lien accepté. Pour terminer le changement d'adresse, ouvrez aussi le lien envoyé à l'autre adresse : jusque-là, l'adresse du compte ne change pas.",
     },
@@ -662,6 +667,8 @@ const fr = {
       rateLimit: "Trop de tentatives ou d'e-mails envoyés : réessayez dans quelques minutes.",
       signupClosed: 'Les inscriptions sont fermées pour le moment.',
       network: 'Le serveur est injoignable : vérifiez votre connexion, puis réessayez.',
+      tooShort: 'Le mot de passe doit compter au moins 8 caractères.',
+      currentWrong: 'Le mot de passe actuel est incorrect.',
       samePassword: "Choisissez un mot de passe différent de l'actuel.",
       reauth:
         'Changer le mot de passe demande une connexion récente : déconnectez-vous, reconnectez-vous, puis recommencez.',
@@ -868,6 +875,7 @@ const fr = {
       clients: 'Clients',
       catalogue: 'Catalogue',
       entreprise: 'Entreprise',
+      api: 'API',
       chargement:
         "Le module des factures n'a pas pu être chargé : vérifiez votre connexion, puis rechargez la page (votre saisie est enregistrée avant).",
     },
@@ -1216,6 +1224,79 @@ const fr = {
       tropGrand:
         "Le compte dépasse ce qu'une archive zip simple peut contenir (65 535 fichiers, 4 Go, ou quelques centaines de Mo de PDF) : aucune archive n'a été produite. Écrivez-nous pour obtenir vos données.",
     },
+    /** La rubrique « API » : les clés, l'usage du mois et l'offre (spec API § 10). */
+    api: {
+      titre: 'API',
+      intro:
+        "Émettez et validez des factures depuis votre propre logiciel : créez une clé, puis appelez l'API avec elle. Voici ce que votre offre en permet ce mois-ci.",
+      documentation: "Lire la documentation de l'API",
+      usage: {
+        titre: 'Usage du mois',
+        offre: (nom: string) => `Offre ${nom}`,
+        offres: { decouverte: 'Découverte', starter: 'Starter', pro: 'Pro', business: 'Business' },
+        factures: "Factures émises par l'API",
+        validations: 'Fichiers validés',
+        clesLive: 'Clés live actives',
+        sur: (n: number, quota: number) => `${n} / ${quota}`,
+        renouvellement: (date: string) => `Le quota se renouvelle le ${date}.`,
+      },
+      lecture: 'Chargement…',
+      lectureEchec: 'La lecture a échoué : réessayez dans un instant.',
+      reessayer: 'Réessayer',
+      cles: {
+        titre: 'Clés',
+        aucune: 'Aucune clé pour le moment : créez la première ci-dessous.',
+        liste: 'Vos clés',
+        nom: 'Nom',
+        prefixe: 'Début de la clé',
+        mode: 'Mode',
+        derniere: 'Dernière utilisation',
+        jamais: 'Jamais utilisée',
+        revoquee: (date: string) => `Révoquée le ${date}`,
+        revoquer: 'Révoquer',
+        revoquerLa: (nom: string) => `Révoquer la clé ${nom}`,
+        modes: { live: 'Live', test: 'Test' },
+      },
+      creer: {
+        titre: 'Créer une clé',
+        nom: 'Nom de la clé',
+        nomAide: "Pour la reconnaître : le logiciel ou l'usage. 80 caractères au plus.",
+        mode: 'Mode',
+        modeLive: 'Live : de vraies factures',
+        modeTest: "Test : des spécimens, rien d'enregistré",
+        bouton: 'Créer la clé',
+        enCours: 'Création…',
+      },
+      cree: {
+        titre: 'Votre nouvelle clé',
+        libelle: "Clé d'API",
+        avertissement:
+          'Copiez-la maintenant : elle ne sera plus jamais montrée. Si vous la perdez, révoquez-la et créez-en une autre.',
+        fermer: "J'ai copié la clé",
+        copieImpossible: 'Copie impossible : sélectionnez la clé, puis copiez-la à la main.',
+      },
+      revocation: {
+        titre: 'Révoquer cette clé ?',
+        corps: (nom: string, prefixe: string) =>
+          `La clé « ${nom} » (${prefixe}…) cessera aussitôt de fonctionner : les logiciels qui l'emploient seront refusés. Cela ne peut pas être annulé.`,
+        garder: 'Garder la clé',
+        confirmer: 'Révoquer la clé',
+      },
+      erreurs: {
+        abonnement: (cles?: number) =>
+          cles === undefined
+            ? 'Votre offre ne permet pas de clé live de plus.'
+            : cles === 1
+              ? "Votre offre ne permet qu'une clé live."
+              : `Votre offre ne permet que ${cles} clés live.`,
+        clesMax:
+          'Vous avez atteint le maximum de 10 clés actives : révoquez-en une, puis recommencez.',
+        nom: 'Le nom doit compter de 1 à 80 caractères.',
+        reseau: 'Le serveur ne répond pas : réessayez dans un instant.',
+        session: 'Votre session a expiré : reconnectez-vous, puis recommencez.',
+        generique: 'La demande a échoué : réessayez dans un instant.',
+      },
+    },
     /** La page Entreprise (spec § 10) : profil vendeur, logo, numérotation, et le compte. */
     entreprise: {
       titre: 'Entreprise',
@@ -1258,16 +1339,16 @@ const fr = {
       adresseEnvoyee: (actuelle: string, nouvelle: string) =>
         `Pour terminer, ouvrez le lien envoyé à ${nouvelle}, puis celui envoyé à ${actuelle}. Jusque-là, l'adresse du compte reste ${actuelle}.`,
       titre: 'Mot de passe',
+      actuel: 'Mot de passe actuel',
+      actuelManquant: 'Saisissez le mot de passe actuel.',
       nouveau: 'Nouveau mot de passe',
       confirmation: 'Retapez-le',
       changer: 'Changer le mot de passe',
       manquant: 'Saisissez le nouveau mot de passe, deux fois.',
       differents: 'Les deux saisies diffèrent : retapez le nouveau mot de passe.',
       change: 'Mot de passe changé.',
-      recuperationTitre: 'Choisissez un nouveau mot de passe',
       recuperationIntro:
-        'Le lien reçu par e-mail vous a connecté : choisissez maintenant le mot de passe que vous utiliserez désormais.',
-      plusTard: 'Plus tard',
+        'Choisissez le mot de passe que vous utiliserez désormais (8 caractères au moins) : vous pourrez ensuite vous connecter.',
     },
     /** Supprimer le compte en deux temps, et l'écran d'un compte dont la suppression est demandée (spec § 12). */
     suppression: {
@@ -1394,7 +1475,7 @@ const en: Strings = {
     footPrivacy:
       'Without an account, nothing you type leaves this browser: the Studio sends your invoices, customers and settings to no server, they stay here. A single signal is sent, with no content, when a Factur-X PDF is produced — to know whether the tool is used, with no cookie and nothing from your invoice; like any request, it leaves your IP address in the server log (see the privacy policy).',
     footPrivacyCompte:
-      'With an account, your invoices, customers and settings are kept on a server in Europe, in Frankfurt, by Supabase, an American company. The host encrypts them at rest, but the service reads them: it has to, to issue, number and send reminders. The open draft is also copied into this browser. As without an account, a signal with no content is sent to this site when a Factur-X PDF is produced.',
+      'With an account, your invoices, customers and settings are kept on a server in the European Union, at Hetzner, in Germany, and your PDFs and files in the European Union at Cloudflare, a US company (which may be required to disclose them to US authorities). The service reads them: it has to, to issue, number and send reminders. The open draft is also copied into this browser. As without an account, a signal with no content is sent to this site when a Factur-X PDF is produced.',
     footLegal:
       'The Studio is not legal advice and does not replace the approved platform that will transmit your invoices.',
     footLinks: {
@@ -1939,10 +2020,12 @@ const en: Strings = {
       connexion: 'Sign in',
       inscription: 'Create a free account',
       oubli: 'Forgot your password',
+      nouveau: 'Choose a new password',
     },
     signUpIntro:
       'With an account, your invoices, customers and settings are kept on a server in Europe, and you find them on all your devices. Without one, nothing changes: everything stays in this browser.',
     forgotIntro: 'Enter your address: we will email you a link to choose a new password.',
+    sessionExpireeAuDemarrage: 'Your session has expired: sign in again to get your account back.',
     email: 'Email address',
     password: 'Password',
     forgot: 'Forgot your password?',
@@ -1952,6 +2035,7 @@ const en: Strings = {
       connexion: 'Sign in',
       inscription: 'Create my account',
       oubli: 'Send the link',
+      nouveau: 'Save the password',
     },
     missingFields: 'Enter your email address and password.',
     missingEmail: 'Enter your email address.',
@@ -1963,8 +2047,8 @@ const en: Strings = {
     link: {
       expired:
         'This link has expired or has already been used. Sign in; otherwise, request a new link with “Forgot your password?”.',
-      noSession:
-        'This link could not open a session in this browser: it was probably opened somewhere other than where you requested it, or it has already been used. If it was to confirm your address, the address is confirmed: sign in. If it was for a new password, request another link with “Forgot your password?”.',
+      confirmee: 'Address confirmed: you can now sign in.',
+      adresseChangee: 'The address of the account has changed: use the new one to sign in.',
       autreAdresse:
         'Link accepted. To finish changing your address, also open the link sent to the other address: until then, the address of the account does not change.',
     },
@@ -1977,6 +2061,8 @@ const en: Strings = {
       rateLimit: 'Too many attempts or emails sent: try again in a few minutes.',
       signupClosed: 'Sign-ups are closed for the moment.',
       network: 'The server cannot be reached: check your connection, then try again.',
+      tooShort: 'The password must be at least 8 characters long.',
+      currentWrong: 'The current password is incorrect.',
       samePassword: 'Choose a password different from the current one.',
       reauth:
         'Changing the password requires a recent sign-in: sign out, sign in again, then start over.',
@@ -2167,6 +2253,7 @@ const en: Strings = {
       clients: 'Clients',
       catalogue: 'Catalogue',
       entreprise: 'Company',
+      api: 'API',
       chargement:
         'The invoices module could not be loaded: check your connection, then reload the page (what you typed is saved first).',
     },
@@ -2498,6 +2585,77 @@ const en: Strings = {
       tropGrand:
         'The account exceeds what a plain zip archive can hold (65,535 files, 4 GB, or a few hundred MB of PDFs): no archive was produced. Write to us to get your data.',
     },
+    api: {
+      titre: 'API',
+      intro:
+        'Issue and validate invoices from your own software: create a key, then call the API with it. Here is what your plan allows this month.',
+      documentation: 'Read the API documentation',
+      usage: {
+        titre: 'Usage this month',
+        offre: (nom: string) => `${nom} plan`,
+        offres: { decouverte: 'Discovery', starter: 'Starter', pro: 'Pro', business: 'Business' },
+        factures: 'Invoices issued by the API',
+        validations: 'Files validated',
+        clesLive: 'Active live keys',
+        sur: (n: number, quota: number) => `${n} / ${quota}`,
+        renouvellement: (date: string) => `The quota renews on ${date}.`,
+      },
+      lecture: 'Loading…',
+      lectureEchec: 'Loading failed: try again in a moment.',
+      reessayer: 'Try again',
+      cles: {
+        titre: 'Keys',
+        aucune: 'No keys yet: create the first one below.',
+        liste: 'Your keys',
+        nom: 'Name',
+        prefixe: 'Start of the key',
+        mode: 'Mode',
+        derniere: 'Last used',
+        jamais: 'Never used',
+        revoquee: (date: string) => `Revoked on ${date}`,
+        revoquer: 'Revoke',
+        revoquerLa: (nom: string) => `Revoke the key ${nom}`,
+        modes: { live: 'Live', test: 'Test' },
+      },
+      creer: {
+        titre: 'Create a key',
+        nom: 'Key name',
+        nomAide: 'To recognise it: the software or the use. 80 characters at most.',
+        mode: 'Mode',
+        modeLive: 'Live: real invoices',
+        modeTest: 'Test: specimens, nothing saved',
+        bouton: 'Create the key',
+        enCours: 'Creating…',
+      },
+      cree: {
+        titre: 'Your new key',
+        libelle: 'API key',
+        avertissement:
+          'Copy it now: it will never be shown again. If you lose it, revoke it and create another one.',
+        fermer: 'I have copied the key',
+        copieImpossible: 'Copy failed: select the key, then copy it by hand.',
+      },
+      revocation: {
+        titre: 'Revoke this key?',
+        corps: (nom: string, prefixe: string) =>
+          `The key "${nom}" (${prefixe}…) will stop working at once: any software using it will be refused. This cannot be undone.`,
+        garder: 'Keep the key',
+        confirmer: 'Revoke the key',
+      },
+      erreurs: {
+        abonnement: (cles?: number) =>
+          cles === undefined
+            ? 'Your plan does not allow another live key.'
+            : cles === 1
+              ? 'Your plan allows only one live key.'
+              : `Your plan allows only ${cles} live keys.`,
+        clesMax: 'You have reached the maximum of 10 active keys: revoke one, then try again.',
+        nom: 'The name must be 1 to 80 characters long.',
+        reseau: 'The server is not responding: try again in a moment.',
+        session: 'Your session has expired: sign in again, then try again.',
+        generique: 'The request failed: try again in a moment.',
+      },
+    },
     entreprise: {
       titre: 'Company',
       intro:
@@ -2537,16 +2695,16 @@ const en: Strings = {
       adresseEnvoyee: (actuelle: string, nouvelle: string) =>
         `To finish, open the link sent to ${nouvelle}, then the one sent to ${actuelle}. Until then, the address of the account remains ${actuelle}.`,
       titre: 'Password',
+      actuel: 'Current password',
+      actuelManquant: 'Enter the current password.',
       nouveau: 'New password',
       confirmation: 'Type it again',
       changer: 'Change the password',
       manquant: 'Enter the new password, twice.',
       differents: 'The two entries differ: type the new password again.',
       change: 'Password changed.',
-      recuperationTitre: 'Choose a new password',
       recuperationIntro:
-        'The link you received by email signed you in: now choose the password you will use from now on.',
-      plusTard: 'Later',
+        'Choose the password you will use from now on (at least 8 characters): you can then sign in.',
     },
     suppression: {
       titre: 'Delete the account',

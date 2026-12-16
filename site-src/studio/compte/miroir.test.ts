@@ -1,12 +1,12 @@
 // Le miroir du brouillon vit dans IndexedDB : le faux doit exister avant l'évaluation de storage.ts.
 import 'fake-indexeddb/auto';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { defaultAppearance } from '../library.js';
 import { blankForm, blankParty } from '../model.js';
 import { indexedDbPersistence as local } from '../storage.js';
 import type { Loaded } from '../store.js';
-import { clesDuNavigateur, type Miroir, supabasePersistence } from './persistence.js';
+import { clesDuNavigateur, type Miroir, persistenceCompte } from './persistence.js';
+import { faireListe, type Serveur } from './serveur.js';
 
 /**
  * Sonde D (relecture finale) : le miroir local du brouillon ouvert est illisible au démarrage
@@ -26,19 +26,12 @@ function brouillon(client: string): Brouillon {
   return { form, appearance: { ...defaultAppearance() } };
 }
 
-/** Un client Supabase qui n'a rien : chaque requête rend une ligne absente, sans erreur. */
-function serveurVide(): SupabaseClient {
-  const vide = { data: null, error: null, status: 200 };
-  const chaine: unknown = new Proxy(() => undefined, {
-    get: (_cible, nom) =>
-      nom === 'then'
-        ? undefined
-        : nom === 'maybeSingle' || nom === 'single'
-          ? () => Promise.resolve(vide)
-          : chaine,
-    apply: () => chaine,
-  });
-  return chaine as SupabaseClient;
+/** Un serveur qui n'a aucun brouillon : chaque lecture rend une ligne absente, sans erreur. */
+function serveurVide(): Serveur {
+  return {
+    lireBrouillon: async () => undefined,
+    listerBrouillons: faireListe(async () => ({ lignes: [] })),
+  } as Partial<Serveur> as Serveur;
 }
 
 /** La saisie que le serveur n'a pas reçue, gardée par le miroir avant la fermeture de la page. */
@@ -64,7 +57,7 @@ async function preparer(echecs: number) {
     return lire(cle);
   });
   const signal = vi.fn();
-  const p = supabasePersistence(serveurVide(), E, { surSaisieMiseDeCote: signal });
+  const p = persistenceCompte(serveurVide(), E, { surSaisieMiseDeCote: signal });
   /** Le miroir tel qu'il est dans IndexedDB, lu sans l'espion. */
   const miroir = () => lire<Miroir>(cles.miroir);
   return { p, signal, miroir, cles, lire };
@@ -151,7 +144,7 @@ describe('sonde D : un miroir illisible au démarrage ne fait rien perdre', () =
     // Le Studio rouvert : le miroir se lit, la saisie mise de côté est redite, une fois.
     const signal = vi.fn();
     const E = premier.cles.miroir.replace('draft-compte-', '');
-    const p = supabasePersistence(serveurVide(), E, { surSaisieMiseDeCote: signal });
+    const p = persistenceCompte(serveurVide(), E, { surSaisieMiseDeCote: signal });
     await p.brouillonLocal();
     await vi.waitFor(() => expect(signal).toHaveBeenCalledOnce());
     if (!abri) throw new Error('rien de mis de côté');

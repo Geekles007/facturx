@@ -1,6 +1,5 @@
 // La conservation du compte garde son miroir dans IndexedDB : le faux doit exister avant storage.ts.
 import 'fake-indexeddb/auto';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { strFromU8, unzipSync } from 'fflate';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fromPortableJson } from '../../shared/portable.js';
@@ -19,32 +18,43 @@ import { blankParty } from '../model.js';
 import { sampleForm } from '../sample.js';
 import { indexedDbPersistence, utiliser } from '../storage.js';
 import { ErreurExport, exporterArchive, nomsDesPdf, nouvelleArchive } from './export.js';
-import { supabasePersistence } from './persistence.js';
+import { persistenceCompte } from './persistence.js';
 import { aujourdhuiParis } from './suivi.js';
 import {
-  adminDeTest,
-  compteDeTest,
   conservationEnMemoire,
   imageDeTest,
-  insererFacture,
+  insererFactureServeur,
+  type OptionsFacture,
+  sansServeur,
+  serveurDuFichier,
 } from './test-aide.js';
+
+const { site, compteDeTest, requete } = serveurDuFichier();
 
 /**
  * L'export du compte (spec § 10 et § 12, Ruling 56) : une archive zip, `donnees.json` — une
  * sauvegarde du Studio (`facturx-studio-backup`), que « Restaurer une sauvegarde » reprend telle
  * quelle, PDF compris, avec ce que le compte a de plus — et un PDF par facture sous
- * `factures/<numéro>.pdf`. Sans pile, les noms des PDF et les limites du zip ; contre la pile,
- * l'archive relue et restaurée : tout le compte, les paiements annulés compris, un PDF absent ou
+ * `factures/<numéro>.pdf`. Sans serveur, les noms des PDF et les limites du zip ; contre le serveur
+ * à nous (`FACTURX_SERVEUR_TESTS=1`), l'archive relue et restaurée : tout le compte, les paiements annulés compris, un PDF absent ou
  * illisible dit manquant, deux numéros au même nom de fichier sans rien écraser.
  */
 
-/** Le client que `exporterArchive` emploie par `client()` : celui de l'essai en cours. */
-const session = vi.hoisted(() => ({ sb: undefined as unknown }));
-vi.mock('./client.js', () => ({ client: () => session.sb }));
+/** Le serveur que `exporterArchive` emploie par `serveurHttp()` : celui de l'essai en cours. */
+const session = vi.hoisted(() => ({ serveur: undefined as unknown }));
+vi.mock('./serveur.js', async (original) => {
+  const vrai = await original<typeof import('./serveur.js')>();
+  // Avec des arguments, c'est le banc (`siteDeTest`) qui fabrique le client d'un navigateur.
+  return {
+    ...vrai,
+    serveurHttp: (...a: Parameters<typeof vrai.serveurHttp>) =>
+      a.length > 0 ? vrai.serveurHttp(...a) : session.serveur,
+  };
+});
 
 afterEach(() => {
   utiliser(indexedDbPersistence);
-  session.sb = undefined;
+  session.serveur = undefined;
 });
 
 describe('les noms des PDF dans l’archive', () => {
@@ -95,7 +105,7 @@ describe('les limites du zip (sans Zip64)', () => {
   });
 });
 
-// ---------- contre la pile ----------
+// ---------- contre le serveur ----------
 
 /** Un logo : la signature PNG et un en-tête lisible (64 × 32) suffisent au dépôt. */
 const LOGO = imageDeTest('png', 64, 32);
@@ -135,24 +145,31 @@ async function lireArchive(archive: Blob) {
   return { zip, texte, donnees: fromPortableJson<Donnees>(texte) };
 }
 
-/** Un compte neuf, connecté au Studio (`storage` et `client()`). */
+/** Un compte neuf, connecté au Studio (`storage` et `serveurHttp()`). */
 async function compteConnecte() {
-  const { sb, entrepriseId } = await compteDeTest();
-  session.sb = sb as SupabaseClient;
-  const p = supabasePersistence(sb, entrepriseId);
+  const { serveur, entrepriseId } = await compteDeTest();
+  session.serveur = serveur;
+  const p = persistenceCompte(serveur, entrepriseId);
   utiliser(p);
-  return { sb, entrepriseId, p };
+  return { serveur, entrepriseId, p };
 }
 
-const deposerPdf = (chemin: string, texte: string) =>
-  adminDeTest().storage.from('factures').upload(chemin, new TextEncoder().encode(texte), {
-    contentType: 'application/pdf',
-    upsert: true,
-  });
+/** Une facture insérée pour l'entreprise, sans passer par `emettre`. */
+const insererFacture = async (entrepriseId: string, o: OptionsFacture) =>
+  insererFactureServeur(await site(), entrepriseId, o);
 
-describe.skipIf(!process.env.SUPABASE_URL)('exporter l’archive du compte, contre la pile', () => {
+const deposerPdf = async (chemin: string, texte: string) =>
+  (await site()).stockage.deposer(
+    'factures',
+    chemin,
+    new TextEncoder().encode(texte),
+    'application/pdf',
+    { remplacer: true },
+  );
+
+describe.skipIf(sansServeur)('exporter l’archive du compte, contre le serveur', () => {
   test('une sauvegarde du Studio, complète, que « Restaurer une sauvegarde » reprend avec les PDF', async () => {
-    const { sb, entrepriseId, p } = await compteConnecte();
+    const { serveur, entrepriseId, p } = await compteConnecte();
     const company = defaultCompany();
     company.seller.name = 'Atelier Export';
     await p.set('company', company);
@@ -192,36 +209,16 @@ describe.skipIf(!process.env.SUPABASE_URL)('exporter l’archive du compte, cont
     // Un paiement actif, un paiement annulé.
     const jour = aujourdhuiParis();
     const paiement = (montant: number) =>
-      sb
-        .from('paiements')
-        .insert({
-          entreprise_id: entrepriseId,
-          facture_id: facture,
-          date: jour,
-          montant,
-          moyen: 'virement',
-        })
-        .select('id')
-        .single<{ id: string }>();
-    const actif = await paiement(3000);
+      serveur.enregistrerPaiement(facture, { date: jour, montant, moyen: 'virement', note: null });
+    await paiement(3000);
     const annule = await paiement(2000);
-    if (actif.error || annule.error) throw actif.error ?? annule.error;
-    const annulation = await sb
-      .from('paiements')
-      .update({ annule_le: new Date().toISOString() })
-      .eq('id', annule.data.id);
-    if (annulation.error) throw annulation.error;
-    const relance = await adminDeTest().from('relances').insert({
-      entreprise_id: entrepriseId,
-      facture_id: facture,
-      niveau: 1,
-      destinataire: 'compta@client.test',
-      objet: 'Rappel',
-      corps: 'Bonjour',
-      message_id: 'm-1',
-      etat: 'envoyee',
-    });
-    if (relance.error) throw relance.error;
+    await serveur.annulerPaiement(annule.id);
+    await requete(
+      `insert into relances (entreprise_id, facture_id, niveau, destinataire, objet, corps,
+         message_id, etat)
+       values ($1, $2, 1, 'compta@client.test', 'Rappel', 'Bonjour', 'm-1', 'envoyee')`,
+      [entrepriseId, facture],
+    );
 
     const { zip, texte, donnees } = await lireArchive(await exporterArchive());
 
@@ -305,8 +302,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('exporter l’archive du compte, cont
     await insererFacture(entrepriseId, { prefixe: 'EXP', numero: 'F-1', pdf: true });
     const absent = await insererFacture(entrepriseId, { prefixe: 'EXP', numero: 'F-2' });
     const illisible = await insererFacture(entrepriseId, { prefixe: 'EXP', numero: 'F-3' });
-    const depot = await deposerPdf(`${entrepriseId}/${illisible}.pdf`, '<html>pas un PDF</html>');
-    if (depot.error) throw depot.error;
+    await deposerPdf(`${entrepriseId}/${illisible}.pdf`, '<html>pas un PDF</html>');
 
     const { zip, donnees } = await lireArchive(await exporterArchive());
 
@@ -332,8 +328,7 @@ describe.skipIf(!process.env.SUPABASE_URL)('exporter l’archive du compte, cont
       [a, '%PDF-1.7\n% facture a\n'],
       [b, '%PDF-1.7\n% facture b\n'],
     ] as const) {
-      const depot = await deposerPdf(`${entrepriseId}/${id}.pdf`, texte);
-      if (depot.error) throw depot.error;
+      await deposerPdf(`${entrepriseId}/${id}.pdf`, texte);
     }
 
     const { zip, donnees } = await lireArchive(await exporterArchive());

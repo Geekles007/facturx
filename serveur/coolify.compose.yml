@@ -1,0 +1,75 @@
+# L'application `serveur` sur Coolify : une ressource « Docker Compose » (docs/compte.md, § 5), le
+# dépôt pour source, *Base Directory* `/serveur` et *Docker Compose Location* `/coolify.compose.yml`
+# (les chemins ci-dessous sont relatifs à ce dossier : `..` est la racine du dépôt). Deux services de la même image :
+#
+#   - `migrer` applique serveur/migrations/ en `facturx_proprietaire`, puis s'arrête. C'est le SEUL
+#     service qui reçoit l'URL du propriétaire (droits de DDL) : le processus exposé à Internet ne la
+#     voit jamais. Il tourne avec la nouvelle image, avant elle, à chaque déploiement (le premier
+#     compris), ce que la commande de pré-déploiement de Coolify ne fait pas (elle s'exécute dans le
+#     conteneur déjà en service, donc l'ancienne image, et rien au premier déploiement) ;
+#   - `serveur` ne démarre que si `migrer` a réussi ; aucun port publié, Traefik seul le joint.
+#
+# Aucune valeur secrète ici : seulement des références `${…}`, que Coolify remplit depuis ses variables
+# (marquées secrètes). `:?` arrête le déploiement si l'une manque. `FACTURX_TESTS` n'existe pas ici.
+#
+# Les journaux des conteneurs tournent : trois fichiers de 10 Mo au plus par conteneur, effacés avec
+# lui à chaque déploiement. La politique de confidentialité le dit (journaux techniques du serveur).
+x-image: &image
+  build:
+    context: ..
+    dockerfile: serveur/Dockerfile
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '3'
+
+services:
+  migrer:
+    <<: *image
+    command: ['node', 'dist/migrer-cli.js']
+    restart: 'no'
+    environment:
+      DATABASE_URL_PROPRIETAIRE: ${DATABASE_URL_PROPRIETAIRE:?}
+
+  serveur:
+    <<: *image
+    restart: unless-stopped
+    depends_on:
+      migrer:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?}
+      FACTURX_ORIGINE: ${FACTURX_ORIGINE:?}
+      FACTURX_SECRET_AUTH: ${FACTURX_SECRET_AUTH:?}
+      S3_ENDPOINT: ${S3_ENDPOINT:?}
+      S3_REGION: ${S3_REGION:?}
+      S3_CLE: ${S3_CLE:?}
+      S3_SECRET: ${S3_SECRET:?}
+      S3_BUCKET_FACTURES: ${S3_BUCKET_FACTURES:?}
+      S3_BUCKET_FICHIERS: ${S3_BUCKET_FICHIERS:?}
+      BREVO_API_KEY: ${BREVO_API_KEY:?}
+      COMPTE_EXPEDITEUR: ${COMPTE_EXPEDITEUR:?}
+      RELANCES_EXPEDITEUR: ${RELANCES_EXPEDITEUR:?}
+      # Les inscriptions : fermées (`0`) par défaut, jusqu'à la réouverture de la bascule
+      # (docs/compte.md, 12.4) ; `1` les ouvre. La connexion des comptes existants n'en dépend pas.
+      FACTURX_INSCRIPTIONS: ${FACTURX_INSCRIPTIONS:-0}
+    expose:
+      - '3000'
+    # `/serveur/*` de l'origine du site, directement vers ce conteneur, sans `stripprefix` (le serveur
+    # attend le chemin entier) ; la priorité passe devant le routeur du site (`Host(…)` seul).
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.facturx-serveur.rule=Host(`facturx.ibird.dev`) && PathPrefix(`/serveur/`)
+      - traefik.http.routers.facturx-serveur.entrypoints=https
+      - traefik.http.routers.facturx-serveur.tls=true
+      - traefik.http.routers.facturx-serveur.tls.certresolver=letsencrypt
+      - traefik.http.routers.facturx-serveur.priority=100
+      - traefik.http.services.facturx-serveur.loadbalancer.server.port=3000
+      # L'API publique : `/v1/*` de `api.facturx.ibird.dev`, vers le même conteneur et le même port,
+      # toujours sans `stripprefix`. Hors du préfixe `/serveur`, donc hors du contrôle d'`Origin`.
+      - traefik.http.routers.facturx-api.rule=Host(`api.facturx.ibird.dev`) && PathPrefix(`/v1/`)
+      - traefik.http.routers.facturx-api.entrypoints=https
+      - traefik.http.routers.facturx-api.tls=true
+      - traefik.http.routers.facturx-api.tls.certresolver=letsencrypt
+      - traefik.http.routers.facturx-api.service=facturx-serveur

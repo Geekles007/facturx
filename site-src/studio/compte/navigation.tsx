@@ -1,6 +1,6 @@
 /**
  * La navigation du mode compte (spec § 10) : Tableau de bord, Factures, Nouvelle facture,
- * Brouillons, Clients, Catalogue et Entreprise, dans cet ordre. Elle prend la place du bouton
+ * Brouillons, Clients, Catalogue, Entreprise et API, dans cet ordre. Elle prend la place du bouton
  * Bibliothèque de la barre du haut ; sans compte, rien ne change.
  *
  * Le tableau de bord, les factures et la fiche d'une facture s'ouvrent dans une page modale
@@ -9,7 +9,7 @@
  * ramène là d'où l'on vient. Ce qui crée un document (Nouvelle facture, et les actions de la fiche)
  * passe par les chemins de la barre d'outils, qui ne quittent le brouillon ouvert qu'une fois sa
  * saisie sur le serveur. Entreprise ouvre sa page (profil, logo, numérotation, compte), dans la même
- * page modale ; Clients et Catalogue ouvrent les onglets de la bibliothèque, Brouillons la liste du
+ * page modale, comme API (clés, usage de l'offre) ; Clients et Catalogue ouvrent les onglets de la bibliothèque, Brouillons la liste du
  * compte. « Relancer » (tableau de bord, fiche) ouvre le dialogue de relance, monté ici une fois,
  * au-dessus de la page ; après chaque relance, la fiche ouverte se relit. Le dialogue d'import des
  * données de ce navigateur est monté ici aussi : il se propose de lui-même à la première connexion,
@@ -23,12 +23,12 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { ui } from '../store.js';
 import { Button, type IconName, Menu, type MenuItem } from '../ui.js';
+import { Api } from './api.js';
 import { Brouillons } from './brouillons.js';
 import { Entreprise } from './entreprise.js';
 import { Factures } from './factures.js';
 import { Fiche } from './fiche.js';
 import { DialogueImport } from './importation.js';
-import { DialogueRecuperation } from './motdepasse.js';
 import type { TypePeriode } from './periode.js';
 import { DialogueRelance } from './relance.js';
 import type { FiltresSuivi } from './suivi.js';
@@ -41,7 +41,8 @@ export type Entree =
   | 'brouillons'
   | 'clients'
   | 'catalogue'
-  | 'entreprise';
+  | 'entreprise'
+  | 'api';
 
 /** Les entrées de la navigation, dans l'ordre du § 10 de la spec. */
 export const ENTREES: readonly Entree[] = [
@@ -52,6 +53,7 @@ export const ENTREES: readonly Entree[] = [
   'clients',
   'catalogue',
   'entreprise',
+  'api',
 ];
 
 const ICONES: Record<Entree, IconName> = {
@@ -62,6 +64,7 @@ const ICONES: Record<Entree, IconName> = {
   clients: 'user',
   catalogue: 'tag',
   entreprise: 'building',
+  api: 'key',
 };
 
 /**
@@ -72,7 +75,8 @@ export type Page =
   | { vue: 'tableau' }
   | { vue: 'factures' }
   | { vue: 'fiche'; factureId: string; depuis: 'tableau' | 'factures' }
-  | { vue: 'entreprise' };
+  | { vue: 'entreprise' }
+  | { vue: 'api' };
 
 export function Navigation({ nouvelleFacture }: { nouvelleFacture: () => Promise<void> }) {
   const phrases = t.compte.navigation;
@@ -88,6 +92,7 @@ export function Navigation({ nouvelleFacture }: { nouvelleFacture: () => Promise
     clients: () => ui({ library: 'clients' }),
     catalogue: () => ui({ library: 'products' }),
     entreprise: () => setPage({ vue: 'entreprise' }),
+    api: () => setPage({ vue: 'api' }),
   };
   const items = ENTREES.map(
     (entree): MenuItem => ({
@@ -119,7 +124,6 @@ export function Navigation({ nouvelleFacture }: { nouvelleFacture: () => Promise
         }}
       />
       <DialogueImport />
-      <DialogueRecuperation />
     </>
   );
 }
@@ -162,7 +166,9 @@ function PageDuCompte({
             ? t.compte.suivi.fiche.titre
             : page?.vue === 'entreprise'
               ? t.compte.entreprise.titre
-              : t.compte.suivi.liste.titre
+              : page?.vue === 'api'
+                ? t.compte.api.titre
+                : t.compte.suivi.liste.titre
       }
       onClose={fermer}
       onClick={(event) => {
@@ -198,6 +204,7 @@ function PageDuCompte({
         />
       )}
       {page?.vue === 'entreprise' && <Entreprise fermer={fermer} />}
+      {page?.vue === 'api' && <Api fermer={fermer} />}
     </dialog>
   );
 }

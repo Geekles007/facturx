@@ -2779,3 +2779,80 @@ fieldset.font-list {
   border: 0;
   padding: 0;
 }
+
+/* La rubrique API : l'usage du mois, la liste des clés, et la clé montrée une fois. */
+.api-usage {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+.api-compteur {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: center;
+  gap: 4px 12px;
+}
+.api-compteur-libelle {
+  color: var(--muted);
+}
+.api-compteur-valeur {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.api-compteur-valeur progress {
+  flex: 1;
+  min-width: 60px;
+  height: 8px;
+}
+.liste-cles {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ligne-cle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.ligne-cle.revoquee {
+  opacity: 0.55;
+}
+.ligne-cle-nom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.etiquette-mode {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ligne-cle-usage {
+  color: var(--muted);
+  font-size: 13px;
+}
+.cle-creee {
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.cle-creee-libelle {
+  margin: 0 0 -6px;
+  font-weight: 600;
+}

@@ -6,12 +6,12 @@ on:
   pull_request:
 
 # veraPDF, épinglé : la version que CI tire, et non `latest`, qui changerait sous les tests. Le shim
-# scripts/verapdf lit VERAPDF_IMAGE. v1.31.217 est le `latest` du 7 novembre 2026 (même empreinte,
-# sha256:635c849e…) ; la version tirée jusque-là en local, v1.31.169, n'est plus dans le registre, qui
-# ne garde que ses dernières versions (dix ce jour-là, de v1.31.208 à v1.31.217) : quand
-# `docker pull` ne trouve plus celle-ci, la remonter à une version publiée.
+# scripts/verapdf lit VERAPDF_IMAGE. v1.31.258 est le `latest` du 14 décembre 2026 (même empreinte,
+# sha256:01c91e29…). Le registre ne garde que ses dernières versions (cinq ce jour-là, de v1.31.254 à
+# v1.31.258 ; v1.31.217, épinglée le 7 novembre, n'y était plus) : quand `docker pull` ne trouve
+# plus celle-ci, la remonter à une version publiée, ici, dans serveur.yml et dans release.yml.
 env:
-  VERAPDF_IMAGE: ghcr.io/verapdf/cli:v1.31.217
+  VERAPDF_IMAGE: ghcr.io/verapdf/cli:v1.31.258
 
 jobs:
   ci:
@@ -57,8 +57,11 @@ jobs:
         run: pnpm site:check
       - run: pnpm examples:check
 
-  # Le compte : les tests pgTAP (supabase/tests) et ceux des Edge Functions (supabase/functions/tests)
-  # contre une pile Supabase locale. Node 24 seulement : la matrice du job `ci` éprouve déjà le SDK.
+  # Le compte de la production actuelle, jusqu'à la bascule (tâche 18) : les tests pgTAP
+  # (supabase/tests) et ceux des Edge Functions (supabase/functions/tests) contre une pile Supabase
+  # locale. Le Studio ne parle plus à Supabase : ses tests contre un vrai serveur sont dans
+  # serveur.yml, contre le serveur à nous. Node 24 seulement : la matrice du job `ci` éprouve déjà
+  # le SDK.
   compte:
     runs-on: ubuntu-latest
     steps:
@@ -95,27 +98,7 @@ jobs:
           deno check --config supabase/functions/deno.json supabase/mesure-rendu/mesurer.ts \
             supabase/functions/mesure-rendu/index.ts
           rm -r supabase/functions/mesure-rendu
-      - name: Tests du Studio contre la pile (persistance du compte)
-        # L'adresse et les clés de la pile viennent de `supabase status`, masquées avant tout usage :
-        # aucune n'apparaît dans le journal. L'adresse de Mailpit, où la pile dépose les e-mails du
-        # compte, est locale : elle n'a rien à masquer. Sans elles, les tests seraient sautés :
-        # l'étape échoue.
-        run: |
-          while IFS='=' read -r nom valeur; do
-            valeur="${valeur%\"}"
-            valeur="${valeur#\"}"
-            case "$nom" in
-              API_URL) export SUPABASE_URL="$valeur" ;;
-              ANON_KEY) echo "::add-mask::$valeur"; export SUPABASE_ANON_KEY="$valeur" ;;
-              SERVICE_ROLE_KEY) echo "::add-mask::$valeur"; export SUPABASE_SERVICE_ROLE_KEY="$valeur" ;;
-              MAILPIT_URL) export MAILPIT_URL="$valeur" ;;
-            esac
-          done < <(supabase status -o env)
-          : "${SUPABASE_URL:?}" "${SUPABASE_ANON_KEY:?}" "${SUPABASE_SERVICE_ROLE_KEY:?}" "${MAILPIT_URL:?}"
-          pnpm exec vitest run --config vitest.site.config.mts site-src/studio/compte
-      - name: Tests de la base et des fonctions (le PDF émis passe veraPDF), émissions réelles du Studio
-        # `compte:test` sert les fonctions, puis y lance aussi les émissions réelles du Studio
-        # (emission-pile.test.ts, FACTURX_EMETTRE=1), sautées à l'étape précédente.
-        run: pnpm compte:test
+      - name: Tests de la base et des fonctions (le PDF émis passe veraPDF)
+        run: pnpm compte:test:supabase
         env:
           VERAPDF: '1'

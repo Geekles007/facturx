@@ -1,72 +1,121 @@
 /**
- * Faut-il charger le code du compte ? Ce module en décide, et ne doit donc rien importer de
- * `supabase-js` : le Studio sans compte ne télécharge ni la bibliothèque ni `compte/index.ts`.
+ * Faut-il charger le code du compte ? Ce module en décide, et ne doit donc rien importer du code du
+ * compte : le Studio sans compte ne télécharge ni `serveur.ts` ni `compte/index.ts`.
  */
 
-/** Vrai si ce site a été construit avec un projet Supabase (voir `FACTURX_SUPABASE_URL` et `_KEY`). */
+/**
+ * Vrai si ce site a été construit avec un compte (`FACTURX_COMPTE=1`, voir `scripts/build-site.mjs`,
+ * qui l'injecte comme `__FACTURX_COMPTE__`) ; même règle dans `scripts/publier-site.mjs`.
+ */
 export function compteActif(): boolean {
-  return __FACTURX_SUPABASE_URL__ !== '' && __FACTURX_SUPABASE_KEY__ !== '';
+  return __FACTURX_COMPTE__;
 }
 
-/** La clé de `localStorage` où `supabase-js` conserve la session : `sb-<projet>-auth-token`. */
+/** Le cookie témoin que le serveur pose à la connexion (non `HttpOnly`) : `facturx_connecte=1`. */
+const TEMOIN = 'facturx_connecte';
+
+/** La clé de `localStorage` où `supabase-js` conservait la session : `sb-<projet>-auth-token`. */
 const estCleDeSession = (cle: string): boolean =>
   cle.startsWith('sb-') && cle.endsWith('-auth-token');
 
-/** Les clés de session présentes dans `localStorage` (aucune si l'accès est refusé). */
-function clesDeSession(): { stockage: Storage; cles: string[] } | undefined {
+/**
+ * Vrai si une session a probablement été ouverte par ce navigateur : le cookie témoin est là. Le cookie
+ * de la session elle-même est `HttpOnly`, et le script ne le voit pas ; le témoin peut survivre à une
+ * session expirée (le serveur l'efface au premier refus), d'où « probablement ». Sans lui, le Studio
+ * reste local. Un accès refusé vaut « pas de session ».
+ */
+export function sessionProbable(): boolean {
+  try {
+    return globalThis.document.cookie.split(';').some((c) => c.trim() === `${TEMOIN}=1`);
+  } catch {
+    // Pas de `document` (hors d'un navigateur) ou cookies refusés : pas de compte.
+    return false;
+  }
+}
+
+/**
+ * Vrai si `supabase-js` a laissé sa session dans `localStorage` (`sb-<projet>-auth-token`) : ce
+ * navigateur était connecté avant la sortie de Supabase. Cette session ne vaut rien auprès du serveur
+ * (ruling R33) : le Studio le dit une fois, puis la clé est retirée (`oublierSession`). Faux quand le
+ * stockage manque ou refuse l'accès.
+ */
+export function sessionSupabaseLaissee(): boolean {
   try {
     const stockage = globalThis.localStorage;
-    if (!stockage) return undefined;
+    if (!stockage) return false;
+    for (let i = 0; i < stockage.length; i++) {
+      const cle = stockage.key(i);
+      if (cle && estCleDeSession(cle)) return true;
+    }
+  } catch {
+    // Stockage bloqué : rien à lire.
+  }
+  return false;
+}
+
+/**
+ * Efface le cookie témoin, et la session que `supabase-js` a pu laisser dans `localStorage` (d'avant la
+ * sortie de Supabase) : la déconnexion ne dépend pas du serveur. Le cookie de la session est
+ * `HttpOnly` : seul le serveur l'efface (`deconnecter`).
+ */
+export function oublierSession(): void {
+  try {
+    // biome-ignore lint/suspicious/noDocumentCookie: l'API Cookie Store manque à Firefox et Safari ; l'écriture est celle d'une suppression.
+    globalThis.document.cookie = `${TEMOIN}=; Max-Age=0; Path=/; SameSite=Strict; Secure`;
+  } catch {
+    // Rien de plus à faire : le rechargement qui suit reprend sans compte ou redemande la connexion.
+  }
+  try {
+    const stockage = globalThis.localStorage;
+    if (!stockage) return;
     const cles: string[] = [];
     for (let i = 0; i < stockage.length; i++) {
       const cle = stockage.key(i);
       if (cle && estCleDeSession(cle)) cles.push(cle);
     }
-    return { stockage, cles };
+    for (const cle of cles) stockage.removeItem(cle);
   } catch {
-    // Pas de lecture possible (navigation privée stricte, stockage bloqué) : pas de compte.
-    return undefined;
+    // Stockage bloqué (navigation privée stricte) : il n'y a rien à retirer que l'on puisse lire.
   }
 }
 
-/**
- * Vrai si une session `supabase-js` a probablement été conservée par ce navigateur. Sans elle, le
- * Studio reste local. Un accès refusé vaut « pas de session ».
- */
-export function sessionProbable(): boolean {
-  return (clesDeSession()?.cles.length ?? 0) > 0;
+/** Les actions que portent les liens des courriels du serveur (`serveur/src/auth/index.ts`). */
+export type ActionDeLien = 'confirmer' | 'reinitialiser' | 'changer-adresse' | 'confirmer-adresse';
+
+/** Ce qu'un lien reçu par courriel apporte : l'action, son jeton, et la langue du courriel. */
+export interface RetourDeLien {
+  action: ActionDeLien;
+  jeton: string;
+  langue: 'fr' | 'en';
 }
 
-/** Retire de `localStorage` la session de `supabase-js` : la déconnexion ne dépend pas du serveur. */
-export function oublierSession(): void {
-  const trouvees = clesDeSession();
-  if (!trouvees) return;
-  try {
-    for (const cle of trouvees.cles) trouvees.stockage.removeItem(cle);
-  } catch {
-    // Rien de plus à faire : le rechargement qui suit reprend sans compte ou redemande la connexion.
-  }
-}
+const ACTIONS: readonly string[] = [
+  'confirmer',
+  'reinitialiser',
+  'changer-adresse',
+  'confirmer-adresse',
+];
 
-/** Le fragment que Supabase met après le premier des deux liens d'un changement d'adresse. */
-const CONFIRMATION_PARTIELLE = /[#&]message=Confirmation(?:\+|%20)link(?:\+|%20)accepted/i;
+/** Les noms que les liens des courriels mettent dans le fragment de l'adresse. */
+const PARAMETRES_DE_RETOUR = ['action', 'jeton', 'langue'];
 
 /**
- * Nature du retour d'un lien reçu par e-mail (confirmation, réinitialisation, changement
- * d'adresse) : `code` quand Supabase renvoie le code du flux PKCE, `erreur` quand le lien est
- * périmé ou invalide, `message` pour le premier des deux liens d'un changement d'adresse —
- * Supabase le dit, en anglais, dans le fragment (`#message=Confirmation link accepted…`) ; un
- * autre `message` n'en est pas un, et ne fait pas charger `supabase-js` —, rien pour une adresse
- * ordinaire. Le fragment `#access_token=…` du flux implicite n'en est pas un : le client n'accepte
- * que PKCE, qui lie la session au navigateur de la demande, et un lien fabriqué avec les jetons d'un
- * autre compte ne peut donc pas y ouvrir de session.
+ * Le retour d'un lien reçu par courriel : `#action=…&jeton=…&langue=…`. Le jeton est dans le
+ * fragment, que le navigateur n'envoie pas : il ne figure dans aucun journal d'accès du site. Rien
+ * pour une adresse ordinaire, ni pour une action inconnue ou sans jeton. Ne retire rien de l'adresse :
+ * `effacerRetourDeLien` le fait une fois le lien traité.
  */
-export function retourDeLien(): 'code' | 'erreur' | 'message' | undefined {
+export function retourDeLien(): RetourDeLien | undefined {
   try {
-    const { search, hash } = globalThis.location;
-    if (/[?#&]error_(?:code|description)=/.test(search + hash)) return 'erreur';
-    if (/[?&]code=/.test(search)) return 'code';
-    if (CONFIRMATION_PARTIELLE.test(hash)) return 'message';
+    const fragment = new URLSearchParams(globalThis.location.hash.slice(1));
+    const action = fragment.get('action');
+    const jeton = fragment.get('jeton');
+    if (!action || !ACTIONS.includes(action) || !jeton) return undefined;
+    return {
+      action: action as ActionDeLien,
+      jeton,
+      langue: fragment.get('langue') === 'en' ? 'en' : 'fr',
+    };
   } catch {
     // Hors d'un navigateur : aucun lien n'a ramené ici.
   }
@@ -92,21 +141,21 @@ export function creationDemandee(): boolean {
   }
 }
 
-/** Les paramètres que Supabase ajoute à l'adresse de retour. */
-const PARAMETRES_DE_RETOUR = ['code', 'error', 'error_code', 'error_description', 'message'];
-
 /**
- * Retire de l'adresse le code ou l'erreur du retour de lien, une fois traités : un rechargement
- * ne les rejoue pas. Une ancre ordinaire du fragment reste ; le fragment d'une erreur s'en va.
+ * Retire de l'adresse l'action, le jeton et la langue du lien, une fois traités : un rechargement, un
+ * favori ou l'historique ne les rejouent pas, et le jeton ne reste pas affiché. Une ancre ordinaire du
+ * fragment reste.
  */
 export function effacerRetourDeLien(): void {
   try {
     const url = new URL(globalThis.location.href);
-    for (const nom of PARAMETRES_DE_RETOUR) url.searchParams.delete(nom);
     const fragment = new URLSearchParams(url.hash.slice(1));
-    if (PARAMETRES_DE_RETOUR.some((nom) => fragment.has(nom))) url.hash = '';
+    if (!PARAMETRES_DE_RETOUR.some((nom) => fragment.has(nom))) return;
+    for (const nom of PARAMETRES_DE_RETOUR) fragment.delete(nom);
+    const reste = fragment.toString();
+    url.hash = reste;
     globalThis.history.replaceState(globalThis.history.state, '', url.href);
   } catch {
-    // Hors d'un navigateur, ou historique indisponible : l'adresse garde ses paramètres.
+    // Hors d'un navigateur, ou historique indisponible : l'adresse garde son fragment.
   }
 }

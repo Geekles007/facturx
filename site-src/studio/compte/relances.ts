@@ -1,7 +1,7 @@
 /**
  * La relance d'une facture en retard (spec § 9) : l'e-mail préparé dans la langue de la facture, au
  * niveau que donnent les relances déjà envoyées, que l'utilisateur relit et modifie ; puis son envoi
- * par l'Edge Function `relancer`, et ce que la réponse veut dire.
+ * par la route `POST /serveur/relancer`, et ce que la réponse veut dire.
  *
  * Le modèle est du texte brut, sans HTML : le serveur l'échappe et le met en forme. Montants (en
  * centimes) et dates sont formatés par `Intl`, dans la langue et la devise de la facture. Les données
@@ -25,16 +25,15 @@
  * Chargé par `import()` avec le reste du compte.
  */
 
-import { FunctionsHttpError } from '@supabase/supabase-js';
 import { date, type Langue, LOCALES, montant } from '../../shared/courriel.js';
 import { destinataireValide } from '../../shared/destinataire.js';
 import { t } from '../i18n.js';
 import type { CompanyProfile, SavedInvoice } from '../library.js';
 import { type InvoiceForm, parseScaled } from '../model.js';
 import { store } from '../store.js';
-import { client } from './client.js';
 import { factureEnregistree } from './emission.js';
-import { finDAttente, type Issue, reaction } from './erreurs.js';
+import { estReseau, finDAttente, type Issue, panneAnonyme, reaction } from './erreurs.js';
+import { ErreurServeur, serveurHttp } from './serveur.js';
 import { type LigneSuivi, ligneSuivi, type Relance, relancesDe, sessionRefusee } from './suivi.js';
 
 // La langue d'un e-mail vit dans le module partagé ; elle reste exportée d'ici pour qui l'en importe.
@@ -431,51 +430,39 @@ function refusDeRelance(
 
 /**
  * Envoie la relance par `relancer` : l'adresse sans ses espaces de début et de fin, l'objet et le
- * message tels qu'ils ont été relus, et la langue dans laquelle le texte a été préparé. Ne lève jamais. Une session refusée (401) ouvre la connexion,
- * comme pour l'émission. Une panne hors de la fonction (passerelle, worker arrêté, délai) laisse
+ * message tels qu'ils ont été relus, et la langue dans laquelle le texte a été préparé. Ne lève
+ * jamais. Une session refusée (401) ouvre la connexion, comme pour l'émission. Une panne hors du
+ * serveur du compte (passerelle, processus arrêté, délai) laisse
  * l'issue inconnue : l'e-mail a pu partir.
  */
 export async function envoyerRelance(envoi: EnvoiRelance): Promise<IssueRelance> {
-  let reponse: { data: unknown; error: unknown };
+  let relance: { niveau?: unknown; incertain?: unknown } | null;
   try {
-    reponse = await client().functions.invoke('relancer', {
-      body: {
+    relance = await serveurHttp().relancer(
+      {
         factureId: envoi.factureId,
         destinataire: envoi.destinataire.trim(),
         objet: envoi.objet,
         corps: envoi.corps,
         langue: envoi.langue,
       },
-      timeout: DELAI_RELANCE_MS,
-    });
-  } catch {
-    return { kind: 'sansReponse' };
+      { delaiMs: DELAI_RELANCE_MS },
+    );
+  } catch (e) {
+    if (!(e instanceof ErreurServeur) || estReseau(e)) return { kind: 'sansReponse' };
+    // Deux 5xx viennent du serveur, qui sait ce qu'il en est : `ENVOI` (rien n'est parti) et
+    // `INTERNE`. Les autres (passerelle, processus arrêté) ne disent rien de l'e-mail.
+    if (panneAnonyme(e, ['ENVOI', 'INTERNE'])) return { kind: 'sansReponse' };
+    sessionRefusee(e.status);
+    // Un corps hors format (`INCONNU`) n'a pas de code à lire : comme avant, aucun.
+    const code = e.code === 'INCONNU' ? '' : e.code;
+    return {
+      kind: 'refus',
+      refus: refusDeRelance(e.status, { code, message: e.message, details: e.details }),
+    };
   }
-  const { data, error } = reponse;
-  if (!error) {
-    const relance = data as { niveau?: unknown; incertain?: unknown } | null;
-    if (relance?.incertain === true) return { kind: 'incertaine' };
-    return typeof relance?.niveau === 'number'
-      ? { kind: 'envoyee', niveau: relance.niveau }
-      : { kind: 'sansReponse' };
-  }
-  if (!(error instanceof FunctionsHttpError)) return { kind: 'sansReponse' };
-  const reponseHttp = error.context as Response;
-  const lu: unknown = await reponseHttp.json().catch(() => undefined);
-  const corps = (typeof lu === 'object' && lu !== null ? lu : {}) as Record<string, unknown>;
-  const code = typeof corps.code === 'string' ? corps.code : '';
-  // Deux 5xx viennent de la fonction, qui sait ce qu'il en est : `ENVOI` (rien n'est parti) et
-  // `INTERNE`. Les autres (passerelle, worker arrêté) ne disent rien de l'e-mail.
-  if (reponseHttp.status >= 500 && code !== 'ENVOI' && code !== 'INTERNE') {
-    return { kind: 'sansReponse' };
-  }
-  sessionRefusee(reponseHttp.status);
-  return {
-    kind: 'refus',
-    refus: refusDeRelance(reponseHttp.status, {
-      code,
-      message: typeof corps.message === 'string' ? corps.message : '',
-      details: corps.details,
-    }),
-  };
+  if (relance?.incertain === true) return { kind: 'incertaine' };
+  return typeof relance?.niveau === 'number'
+    ? { kind: 'envoyee', niveau: relance.niveau }
+    : { kind: 'sansReponse' };
 }

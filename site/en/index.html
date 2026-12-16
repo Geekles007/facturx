@@ -33,6 +33,7 @@
     <nav aria-label="Main navigation">
       <a href="studio/">Studio</a>
       <a href="validateur/">Validator</a>
+      <a data-compte href="api/">API</a>
       <a href="#proof">Proof</a>
       <a href="#code">Code</a>
       <a href="#capabilities">Capabilities</a>
@@ -145,6 +146,7 @@
   id: <span class="s">'F-2026-0001'</span>, issueDate: <span class="s">'2026-09-11'</span>, typeCode: <span class="s">'380'</span>, currency: <span class="s">'EUR'</span>,
   operationCategory: <span class="s">'services'</span>,                       <span class="c">// goods / services / mixed (French reform)</span>
   seller: { name: <span class="s">'Atelier Exemple SAS'</span>, siren: <span class="s">'443061841'</span>, vatId: <span class="s">'FR64443061841'</span>,
+            electronicAddress: { value: <span class="s">'443061841'</span>, scheme: <span class="s">'0225'</span> },   <span class="c">// required (BR-FR-13)</span>
             address: { postCode: <span class="s">'75011'</span>, city: <span class="s">'Paris'</span>, countryCode: <span class="s">'FR'</span> } },
   buyer:  { name: <span class="s">'Client Démo SARL'</span>, siren: <span class="s">'732829320'</span>,
             electronicAddress: { value: <span class="s">'732829320'</span>, scheme: <span class="s">'0225'</span> },   <span class="c">// platform routing</span>
@@ -183,6 +185,28 @@
 
 <span class="c">// FacturXParseError { code, path } when a document cannot be read</span></code></pre>
       </div>
+    </div>
+  </div>
+</section>
+
+<section id="api" class="api-encart" data-compte>
+  <div class="wrap reveal">
+    <div class="api-encart-carte">
+      <div>
+        <p class="label">API · 10 free invoices a month</p>
+        <h2>Issue your invoices from your code, with nothing to install.</h2>
+        <p class="pitch">Your website, software or ERP sends JSON; the API returns a <b>numbered, compliant, stored</b> invoice with its Factur-X PDF. The official rules check it before it is issued, and a complete test mode lets you integrate without risk.</p>
+        <div class="actions">
+          <a class="btn primary" href="api/docs/">Read the documentation <span aria-hidden="true">→</span></a>
+          <a class="btn" href="api/pricing/">See pricing</a>
+        </div>
+      </div>
+      <pre><code>curl -X POST https://api.facturx.ibird.dev/v1/factures \
+  -H "Authorization: Bearer fx_live_your_key" \
+  -H "Idempotency-Key: order-118" \
+  -d @invoice.json
+
+<span class="c">→ 201 { "numero": "FA-2026-0042", "pdf": { "url": "…" } }</span></code></pre>
     </div>
   </div>
 </section>
@@ -287,6 +311,7 @@
     <nav class="foot-links" aria-label="Secondary links">
       <a class="foot-link" href="studio/">Studio</a>
       <a class="foot-link" href="validateur/">Validator</a>
+      <a class="foot-link" data-compte href="api/">API</a>
       <a class="foot-link" data-compte href="cgu/">Terms</a>
       <a class="foot-link" href="confidentialite/">Privacy</a>
       <a class="foot-link" data-compte href="sous-traitance/">Data processing</a>

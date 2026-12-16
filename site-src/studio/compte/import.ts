@@ -10,7 +10,7 @@
  * repris du navigateur que si ceux du compte sont encore à leur état initial ; le rang, lui, monte au
  * plus haut connu, jamais plus bas. Le bilan dit ce qui a été gardé.
  *
- * Les factures passent une à une par l'Edge Function `importer`, qui les lit dans leur PDF
+ * Les factures passent une à une par la route `POST /serveur/importer`, qui les lit dans leur PDF
  * Factur-X. Elle est idempotente par numéro (un numéro déjà là : 409 `DOUBLON`, avant même le
  * plafond) : un import repris, ou refait, ne crée rien en double. Un numéro déjà pris est dit
  * « déjà dans le compte » si la facture du compte est la même (date, total TTC, devise), sinon
@@ -27,7 +27,6 @@
  * Chargé par `import()` avec le reste du compte.
  */
 
-import { FunctionsHttpError } from '@supabase/supabase-js';
 import { isCreditNoteType } from 'facturx-sdk';
 import { toPortableJson } from '../../shared/portable.js';
 import { formatDate, t } from '../i18n.js';
@@ -54,9 +53,8 @@ import {
   store,
 } from '../store.js';
 import { startDraft } from '../workflows.js';
-import { client } from './client.js';
 import { PLAFOND_CORPS } from './emission.js';
-import { finDAttente, reaction } from './erreurs.js';
+import { estReseau, finDAttente, panneAnonyme, reaction } from './erreurs.js';
 import { canonique, estPersistenceCompte, estUnPdf } from './persistence.js';
 import {
   brouillonSaisi,
@@ -64,6 +62,7 @@ import {
   lireMarqueImport,
   retenirImport,
 } from './proposition.js';
+import { ErreurServeur, serveurHttp } from './serveur.js';
 import { sessionRefusee } from './suivi.js';
 
 /** Le plus long qu'on attend la réponse d'`importer` (lecture du PDF, dépôt, enregistrement). */
@@ -631,7 +630,7 @@ function issueDuRefus(
  * Importe une facture locale par `importer` : son formulaire et son apparence, que le serveur garde
  * tels quels, et son PDF, d'où il lit la facture. Ne lève jamais. Un corps de plus de 10 Mio ne part
  * pas (le serveur le refuserait). Une session refusée ouvre la connexion. Sans réponse, ou après une
- * panne hors de la fonction, la facture a pu être importée : la passe s'arrête, et la reprise le
+ * panne hors du serveur du compte, la facture a pu être importée : la passe s'arrête, et la reprise le
  * dira (doublon).
  */
 export async function importerSurServeur(s: SavedInvoice, pdf: Uint8Array): Promise<IssueDImport> {
@@ -643,29 +642,18 @@ export async function importerSurServeur(s: SavedInvoice, pdf: Uint8Array): Prom
   const corps = new Blob([texte], { type: 'application/json' });
   if (corps.size > PLAFOND_CORPS) return { kind: 'refusee', raison: phrases.raisons.tropLourde };
   const sansReponse: IssueDImport = { kind: 'arret', raison: phrases.arrets.reseau };
-  let reponse: { error: unknown };
   try {
-    reponse = await client().functions.invoke('importer', {
-      body: corps,
-      timeout: DELAI_IMPORT_MS,
-    });
-  } catch {
-    return sansReponse;
+    await serveurHttp().importer(corps, { delaiMs: DELAI_IMPORT_MS });
+    return { kind: 'importee' };
+  } catch (e) {
+    if (!(e instanceof ErreurServeur) || estReseau(e)) return sansReponse;
+    // `INTERNE` vient du serveur, qui a tout annulé ; une autre panne ne dit rien de l'import.
+    if (panneAnonyme(e, ['INTERNE'])) return sansReponse;
+    sessionRefusee(e.status);
+    // Un corps hors format (`INCONNU`) n'a pas de code à lire : comme avant, aucun.
+    const code = e.code === 'INCONNU' ? '' : e.code;
+    return issueDuRefus(e.status, { code, message: e.message, details: e.details }, dateDe(s));
   }
-  const { error } = reponse;
-  if (!error) return { kind: 'importee' };
-  if (!(error instanceof FunctionsHttpError)) return sansReponse;
-  const http = error.context as Response;
-  const lu = objet(await http.json().catch(() => undefined));
-  const code = typeof lu.code === 'string' ? lu.code : '';
-  // `INTERNE` vient de la fonction, qui a tout annulé ; une autre panne ne dit rien de l'import.
-  if (http.status >= 500 && code !== 'INTERNE') return sansReponse;
-  sessionRefusee(http.status);
-  return issueDuRefus(
-    http.status,
-    { code, message: typeof lu.message === 'string' ? lu.message : '', details: lu.details },
-    dateDe(s),
-  );
 }
 
 // ---------- ce navigateur ----------

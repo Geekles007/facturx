@@ -1,127 +1,140 @@
-import { describe, expect, test } from 'vitest';
-import { adminDeTest, clientAnonyme, compteDeTest, courrielRecu } from './test-aide.js';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { ErreurServeur } from './serveur.js';
+import { type CourrielRecu, type SiteDeTest, sansServeur, siteDeTest } from './test-aide.js';
 
 /**
- * Les e-mails du compte, tels que la pile les envoie : chaque flux d'Auth est déclenché pour de bon
- * et son e-mail lu dans Mailpit. C'est la seule preuve que Supabase accepte les gabarits de
- * supabase/templates/, qu'il évalue `.Data.langue` dans l'objet comme dans le corps, et que les
- * variables (`.ConfirmationURL`, `.Email`, `.NewEmail`, `.Token`) s'y remplissent. La pile doit
- * avoir été démarrée avec le config.toml du dépôt : une pile plus ancienne envoie les e-mails par
- * défaut de Supabase, en anglais, et ces tests le disent.
+ * Les e-mails du compte, tels que le serveur à nous les envoie (D76) : chaque flux est déclenché par le
+ * client du Studio (`Serveur`) et son e-mail lu dans Mailpit. L'objet, la langue (`<html lang>`), le
+ * lien du Studio (`#action=…&jeton=…`, dans `/en/studio/` en anglais) et les adresses citées suivent
+ * la langue du compte : l'anglais quand elle vaut `en`, le français sinon, y compris sans langue.
  *
- * Chaque test prend une adresse neuve : aucun ne lit l'e-mail d'un autre.
+ * Repris de la version contre la pile Supabase (D76) : le serveur n'envoie ni lien de connexion ni
+ * code de réauthentification, et refuse (400 `LANGUE`) une langue qui n'est ni `fr` ni `en`, là où
+ * Supabase la gardait et écrivait en français.
+ *
+ * Piles requises : `docker compose up -d` ; sautés sans `FACTURX_SERVEUR_TESTS=1`.
  */
 
-const adresseNeuve = () => `essai-${crypto.randomUUID()}@facturx.test`;
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-/** Le lien que le titulaire suit : celui de la vérification d'Auth, dans un `href`. */
-const LIEN_DE_VERIFICATION = /href="[^"]*\/auth\/v1\/verify\?[^"]+"/;
+const adresseNeuve = () => `essai-${crypto.randomUUID().slice(0, 8)}@facturx.test`;
 
-/** La langue de l'e-mail, telle que le gabarit l'écrit dans `<html lang>`. */
+/** Le lien du Studio que le titulaire suit, dans un `href`, avec son jeton dans le fragment. */
+const lienDuStudio = (lang: 'fr' | 'en') =>
+  new RegExp(
+    `href="http://localhost:3000/${lang === 'en' ? 'en/' : ''}studio/#action=[a-z-]+&amp;jeton=`,
+  );
+
+/** La langue de l'e-mail, telle que le cadre l'écrit dans `<html lang>`. */
 const langueDuCourriel = (html: string) => /<html lang="(\w+)">/.exec(html)?.[1];
 
-describe.skipIf(!process.env.MAILPIT_URL || !process.env.SUPABASE_URL)(
-  'Les e-mails du compte, contre la pile (Mailpit)',
-  // L'e-mail peut mettre quelques secondes à arriver (10 s au plus) : le délai de 5 s de Vitest
-  // couperait `courrielRecu` avant qu'il nomme l'adresse qui n'a rien reçu.
-  { timeout: 30_000 },
-  () => {
-    describe('confirmation, à l’inscription', () => {
-      const FRANCAIS = { lang: 'fr', objet: 'Confirmez votre adresse e-mail' };
-      const ANGLAIS = { lang: 'en', objet: 'Confirm your email address' };
+describe.skipIf(sansServeur)('Les e-mails du compte, contre le serveur (Mailpit)', () => {
+  let site: SiteDeTest;
 
-      test.each([
-        { nom: 'langue « en » : en anglais', data: { langue: 'en' }, ...ANGLAIS },
-        { nom: 'langue « fr » : en français', data: { langue: 'fr' }, ...FRANCAIS },
-        { nom: 'sans langue : en français', data: {}, ...FRANCAIS },
-        {
-          nom: 'langue qui n’est pas un texte (42) : en français',
-          data: { langue: 42 },
-          ...FRANCAIS,
-        },
-        { nom: 'langue qui est un objet : en français', data: { langue: { a: 1 } }, ...FRANCAIS },
-      ])('$nom', async ({ data, lang, objet }) => {
-        const adresse = adresseNeuve();
-        const { error } = await clientAnonyme().auth.signUp({
-          email: adresse,
-          password: crypto.randomUUID(),
-          options: {
-            data: { cgu: '2026-11', ...data },
-            emailRedirectTo: 'http://localhost:8080/studio/',
-          },
-        });
-        expect(error).toBeNull();
+  beforeAll(async () => {
+    site = await siteDeTest();
+  });
+  afterAll(async () => {
+    await site?.arreter();
+  });
 
-        const courriel = await courrielRecu(adresse);
-        expect(courriel.Subject).toBe(objet);
-        expect(langueDuCourriel(courriel.HTML)).toBe(lang);
-        expect(courriel.HTML).toMatch(LIEN_DE_VERIFICATION);
-      });
+  /** Inscrit `email` dans `langue` et rend l'e-mail de confirmation reçu. */
+  async function inscription(langue: 'fr' | 'en' | undefined): Promise<CourrielRecu> {
+    const email = adresseNeuve();
+    const { serveur } = site.navigateur();
+    await serveur.inscrire(
+      { email, motDePasse: `mdp-${crypto.randomUUID()}`, cguVersion: '2026-11' },
+      langue as 'fr' | 'en',
+    );
+    const [courriel] = await site.courriels(email);
+    if (!courriel) throw new Error(`aucun e-mail pour ${email}`);
+    expect(courriel.html).toContain(email);
+    return courriel;
+  }
+
+  describe('confirmation, à l’inscription', () => {
+    test('langue « en » : en anglais', async () => {
+      const c = await inscription('en');
+      expect(c.objet).toBe('Confirm your email address');
+      expect(langueDuCourriel(c.html)).toBe('en');
+      expect(c.html).toMatch(lienDuStudio('en'));
     });
 
-    test('mot de passe oublié : en anglais pour un compte dont la langue est « en »', async () => {
-      const { sb, email, userId } = await compteDeTest();
-      const langue = await adminDeTest().auth.admin.updateUserById(userId, {
-        user_metadata: { langue: 'en' },
-      });
-      expect(langue.error).toBeNull();
-
-      const { error } = await sb.auth.resetPasswordForEmail(email);
-      expect(error).toBeNull();
-
-      const courriel = await courrielRecu(email);
-      expect(courriel.Subject).toBe('Reset your password');
-      expect(langueDuCourriel(courriel.HTML)).toBe('en');
-      expect(courriel.HTML).toMatch(LIEN_DE_VERIFICATION);
+    test('langue « fr » : en français', async () => {
+      const c = await inscription('fr');
+      expect(c.objet).toBe('Confirmez votre adresse e-mail');
+      expect(langueDuCourriel(c.html)).toBe('fr');
+      expect(c.html).toMatch(lienDuStudio('fr'));
     });
 
-    test('changement d’adresse : un e-mail à chaque adresse, qui les cite toutes deux', async () => {
-      const { sb, email, userId } = await compteDeTest();
-      const nouvelle = adresseNeuve();
-      const { error } = await sb.auth.updateUser({ email: nouvelle, data: { langue: 'en' } });
-      expect(error).toBeNull();
-
-      // La double confirmation : l'ancienne adresse et la nouvelle reçoivent chacune le leur.
-      for (const adresse of [email, nouvelle]) {
-        const courriel = await courrielRecu(adresse);
-        expect(courriel.Subject, adresse).toBe('Confirm your email change');
-        expect(langueDuCourriel(courriel.HTML), adresse).toBe('en');
-        expect(courriel.HTML, adresse).toContain(email);
-        expect(courriel.HTML, adresse).toContain(nouvelle);
-        expect(courriel.HTML, adresse).toMatch(LIEN_DE_VERIFICATION);
-      }
-
-      // `data` s'ajoute aux métadonnées du compte (spec § 5.2) : les CGU acceptées y restent.
-      const { data } = await adminDeTest().auth.admin.getUserById(userId);
-      expect(data.user?.user_metadata.cgu).toBe('2026-11');
-      expect(data.user?.user_metadata.langue).toBe('en');
+    test('sans langue : en français', async () => {
+      const c = await inscription(undefined);
+      expect(c.objet).toBe('Confirmez votre adresse e-mail');
+      expect(langueDuCourriel(c.html)).toBe('fr');
     });
 
-    test('lien de connexion : en français pour un compte sans langue', async () => {
-      const { sb, email } = await compteDeTest();
-      const { error } = await sb.auth.signInWithOtp({
-        email,
-        options: { shouldCreateUser: false },
-      });
-      expect(error).toBeNull();
-
-      const courriel = await courrielRecu(email);
-      expect(courriel.Subject).toBe('Votre lien de connexion');
-      expect(langueDuCourriel(courriel.HTML)).toBe('fr');
-      expect(courriel.HTML).toMatch(LIEN_DE_VERIFICATION);
+    test('une autre langue est refusée (400 LANGUE), et rien ne part', async () => {
+      const { serveur } = site.navigateur();
+      const email = adresseNeuve();
+      const refus = await serveur
+        .inscrire({ email, motDePasse: 'motdepasse-1', cguVersion: '2026-11' }, 'de' as 'fr')
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      expect(refus).toBeInstanceOf(ErreurServeur);
+      expect(refus).toMatchObject({ status: 400, code: 'LANGUE' });
+      const lignes = await site.requete('select 1 from utilisateurs where email = $1', [email]);
+      expect(lignes).toEqual([]);
     });
+  });
 
-    test('réauthentification : le code à six chiffres', async () => {
-      const { sb, email } = await compteDeTest();
-      const { error } = await sb.auth.reauthenticate();
-      expect(error).toBeNull();
+  test('mot de passe oublié : en anglais pour un compte dont la langue est « en »', async () => {
+    const { serveur, email } = await site.compte();
+    await serveur.changerLangue('en');
+    const { serveur: anonyme } = site.navigateur();
+    await anonyme.demanderReinitialisation(email);
 
-      const courriel = await courrielRecu(email);
-      expect(courriel.Subject).toBe('Votre code de vérification');
-      expect(langueDuCourriel(courriel.HTML)).toBe('fr');
-      // Le code est seul dans son paragraphe : `>123456<`. Un « \d{6} » partout ailleurs
-      // reconnaîtrait aussi les couleurs de la feuille de style (`#000000`).
-      expect(courriel.HTML).toMatch(/>\s*\d{6}\s*</);
-    });
-  },
-);
+    const recus = await site.courriels(email, 2);
+    const courriel = recus[1];
+    expect(courriel?.objet).toBe('Reset your password');
+    expect(langueDuCourriel(courriel?.html ?? '')).toBe('en');
+    expect(courriel?.html).toMatch(lienDuStudio('en'));
+  });
+
+  test('changement d’adresse : un e-mail à chaque adresse, qui les cite toutes deux', async () => {
+    const { serveur, email } = await site.compte();
+    const nouvelle = adresseNeuve();
+    await serveur.changerLangue('en');
+    await serveur.demanderChangementAdresse(nouvelle);
+
+    // Le premier temps, à l'ancienne adresse ; sa confirmation envoie le second, à la nouvelle.
+    const premier = (await site.courriels(email, 2))[1];
+    const jeton = /[#&]jeton=([^&\s"<>]+)/.exec(premier?.texte ?? '')?.[1];
+    if (!jeton) throw new Error('aucun lien de changement d’adresse');
+    await serveur.confirmerAdresse(jeton);
+    const [second] = await site.courriels(nouvelle);
+
+    for (const courriel of [premier, second]) {
+      expect(courriel?.objet).toBe('Confirm your email change');
+      expect(langueDuCourriel(courriel?.html ?? '')).toBe('en');
+      expect(courriel?.html).toContain(email);
+      expect(courriel?.html).toContain(nouvelle);
+      expect(courriel?.html).toMatch(lienDuStudio('en'));
+    }
+
+    // La langue s'ajoute au compte : les CGU acceptées y restent.
+    const [compte] = await site.requete<{ cgu_version: string; langue: string }>(
+      'select cgu_version, langue from utilisateurs where email = $1',
+      [email],
+    );
+    expect(compte).toEqual({ cgu_version: '2026-11', langue: 'en' });
+  });
+
+  test('GET /compte rend la langue du compte, que le Studio compare à la sienne', async () => {
+    const { serveur } = await site.compte();
+    expect((await serveur.lireCompte()).langue).toBe('fr');
+    await serveur.changerLangue('en');
+    expect((await serveur.lireCompte()).langue).toBe('en');
+  });
+});

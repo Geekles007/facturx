@@ -1,10 +1,5 @@
 // Le miroir du brouillon vit dans IndexedDB : le faux doit exister avant l'évaluation de storage.ts.
 import 'fake-indexeddb/auto';
-import {
-  FunctionsFetchError,
-  FunctionsHttpError,
-  type SupabaseClient,
-} from '@supabase/supabase-js';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { formatDate, t } from '../i18n.js';
 import { defaultAppearance, defaultNumbering } from '../library.js';
@@ -14,7 +9,8 @@ import { setForm, startPersistence, store } from '../store.js';
 import { emettreSurServeur } from './emission.js';
 import { telechargerExport } from './export.js';
 import { demarrer } from './index.js';
-import { supabasePersistence } from './persistence.js';
+import { persistenceCompte } from './persistence.js';
+import { ErreurServeur, type Serveur } from './serveur.js';
 import { aujourdhuiParis } from './suivi.js';
 import {
   annulerSuppression,
@@ -26,18 +22,37 @@ import {
   peutSupprimer,
   retenirExport,
 } from './suppression.js';
-import { adminDeTest, compteDeTest, insererFacture, refusDeFonction } from './test-aide.js';
+import {
+  insererFactureServeur,
+  type OptionsFacture,
+  refusServeur,
+  sansServeur,
+  serveurDuFichier,
+} from './test-aide.js';
+
+const { site, compteDeTest, requete } = serveurDuFichier();
 
 /**
  * Supprimer le compte en deux temps (spec § 12) : l'export imposé, la demande, puis l'annulation
- * pendant les 30 jours de grâce. Sans pile, ce que le Studio fait des réponses de `supprimer-compte` ;
- * contre la pile, avec les fonctions servies (`FACTURX_EMETTRE=1`), une vraie demande, ce qu'elle
- * ferme, et son annulation, puis l'annulation refusée d'une demande de plus de 30 jours.
+ * pendant les 30 jours de grâce. Sans serveur, ce que le Studio fait des réponses de
+ * `POST /serveur/compte/suppression` ; contre le serveur à nous (`FACTURX_SERVEUR_TESTS=1`), une vraie
+ * demande, ce qu'elle ferme, et son annulation, puis l'annulation refusée d'une demande de plus de 30 jours.
  */
 
-/** Le client de l'essai en cours : `suppression.ts`, `index.ts` et l'émission l'emploient par `client()`. */
-const session = vi.hoisted(() => ({ sb: undefined as unknown }));
-vi.mock('./client.js', () => ({ client: () => session.sb }));
+/**
+ * Le serveur de l'essai en cours : `suppression.ts`, `index.ts` et l'émission l'emploient par
+ * `serveurHttp()`.
+ */
+const session = vi.hoisted(() => ({ serveur: undefined as unknown }));
+vi.mock('./serveur.js', async (original) => {
+  const vrai = await original<typeof import('./serveur.js')>();
+  // Avec des arguments, c'est le banc (`siteDeTest`) qui fabrique le client d'un navigateur.
+  return {
+    ...vrai,
+    serveurHttp: (...a: Parameters<typeof vrai.serveurHttp>) =>
+      a.length > 0 ? vrai.serveurHttp(...a) : session.serveur,
+  };
+});
 
 const compteUi = (entrepriseId: string) => ({
   email: 'essai@facturx.test',
@@ -55,31 +70,29 @@ let arreter: (() => void) | undefined;
 afterEach(async () => {
   arreter?.();
   arreter = undefined;
-  session.sb = undefined;
+  session.serveur = undefined;
   utiliser(indexedDbPersistence);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   store.set({ ui: uiAvant, history: [] });
-  // Une demande laissée en place deviendrait échue dans 30 jours, et `purger` (les tests Deno de
-  // `pnpm compte:test`) refuse de tourner tant qu'une entreprise échue n'est pas la sienne.
+  // Une demande laissée en place deviendrait échue dans 30 jours : l'essai suivant de la même base
+  // la trouverait à purger.
   const ids = [...demandees];
   demandees.clear();
   if (ids.length > 0) {
-    const { error } = await adminDeTest()
-      .from('entreprises')
-      .update({ suppression_demandee_le: null })
-      .in('id', ids);
-    if (error) throw error;
+    await requete('update entreprises set suppression_demandee_le = null where id = any($1)', [
+      ids,
+    ]);
   }
 });
 
-/** Un client factice dont `functions.invoke` rend `reponse`. */
+/** Un serveur factice dont `suppressionDuCompte` rend `reponse` (ou la lève, si c'est une erreur). */
 function fonction(reponse: unknown) {
-  const invoke = vi.fn(async () => {
+  const invoke = vi.fn(async (_action: string) => {
     if (reponse instanceof Error) throw reponse;
     return reponse;
   });
-  session.sb = { functions: { invoke } };
+  session.serveur = { suppressionDuCompte: invoke };
   return invoke;
 }
 
@@ -111,12 +124,12 @@ describe('l’export imposé avant la demande', () => {
   });
 });
 
-describe('les réponses de `supprimer-compte`', () => {
+describe('les réponses de `POST /serveur/compte/suppression`', () => {
   test('demander : le corps attendu, la date rendue, et le compte qui la porte', async () => {
     store.set((s) => ({ ui: { ...s.ui, compte: compteUi('e-1') } }));
-    const invoke = fonction({ data: { suppressionDemandeeLe: '2026-11-07T10:00:00.000Z' } });
+    const invoke = fonction({ suppressionDemandeeLe: '2026-11-07T10:00:00.000Z' });
     expect(await demanderSuppression()).toBe('2026-11-07T10:00:00.000Z');
-    expect(invoke).toHaveBeenCalledWith('supprimer-compte', { body: { action: 'demander' } });
+    expect(invoke).toHaveBeenCalledWith('demander');
     expect(store.get().ui.compte?.suppressionDemandeeLe).toBe('2026-11-07T10:00:00.000Z');
   });
 
@@ -127,15 +140,15 @@ describe('les réponses de `supprimer-compte`', () => {
         compte: { ...compteUi('e-1'), suppressionDemandeeLe: '2026-11-07T10:00:00.000Z' },
       },
     }));
-    const invoke = fonction({ data: { suppressionDemandeeLe: null }, error: null });
+    const invoke = fonction({ suppressionDemandeeLe: null });
     await annulerSuppression();
-    expect(invoke).toHaveBeenCalledWith('supprimer-compte', { body: { action: 'annuler' } });
+    expect(invoke).toHaveBeenCalledWith('annuler');
     expect(store.get().ui.compte?.suppressionDemandeeLe).toBeUndefined();
   });
 
   test('annuler passé 30 jours : 409 `SUPPRESSION`, dit dans la langue de l’interface', async () => {
     fonction(
-      refusDeFonction(409, {
+      refusServeur(409, {
         code: 'SUPPRESSION',
         message: 'La suppression du compte a été demandée il y a plus de 30 jours.',
         details: { suppressionDemandeeLe: '2026-09-01T08:00:00.000Z' },
@@ -145,49 +158,53 @@ describe('les réponses de `supprimer-compte`', () => {
       t.compte.suppression.tropTard(formatDate('2026-09-01')),
     );
     // Sans la date de la demande dans la réponse : la même phrase, sans date.
-    fonction(refusDeFonction(409, { code: 'SUPPRESSION', message: 'Trop tard.' }));
+    fonction(refusServeur(409, { code: 'SUPPRESSION', message: 'Trop tard.' }));
     await expect(annulerSuppression()).rejects.toThrow(t.compte.suppression.tropTardSansDate);
   });
 
   test('session refusée : la connexion s’ouvre, et la phrase le dit', async () => {
     store.set((s) => ({ ui: { ...s.ui, compte: compteUi('e-1') } }));
-    fonction(refusDeFonction(401, { code: 'SESSION', message: 'Session absente.' }));
+    fonction(refusServeur(401, { code: 'SESSION', message: 'Session absente.' }));
     await expect(demanderSuppression()).rejects.toThrow(t.compte.suppression.session);
     expect(store.get().ui.compte?.session).toBe('expiree');
     expect(store.get().ui.connexion).toBe('connexion');
   });
 
   test('sans réponse : rien n’a changé, réessayer', async () => {
-    fonction({ data: null, error: new FunctionsFetchError(new TypeError('Failed to fetch')) });
+    fonction(new ErreurServeur(0, 'RESEAU', 'Failed to fetch'));
     await expect(annulerSuppression()).rejects.toThrow(t.compte.suppression.reseau);
     fonction(new TypeError('Failed to fetch'));
     await expect(demanderSuppression()).rejects.toThrow(t.compte.suppression.reseau);
   });
 
   test('les autres refus passent par les phrases du § 13', async () => {
-    fonction(refusDeFonction(403, { code: 'DROITS', message: 'Pas membre.' }));
+    fonction(refusServeur(403, { code: 'DROITS', message: 'Pas membre.' }));
     await expect(demanderSuppression()).rejects.toThrow(t.compte.erreurs.droits);
     fonction(
-      refusDeFonction(500, { code: 'INTERNE', message: 'Erreur.', details: { requete: 'r-1' } }),
+      refusServeur(500, { code: 'INTERNE', message: 'Erreur.', details: { requete: 'r-1' } }),
     );
     await expect(demanderSuppression()).rejects.toThrow(t.compte.erreurs.interne('r-1'));
   });
 });
 
-// ---------- contre la pile ----------
+// ---------- contre le serveur ----------
 
-const pile = !process.env.SUPABASE_URL || process.env.FACTURX_EMETTRE !== '1';
+/** Une facture insérée pour l'entreprise, sans passer par `emettre`. */
+const insererFacture = async (entrepriseId: string, o: OptionsFacture) =>
+  insererFactureServeur(await site(), entrepriseId, o);
 
-describe.skipIf(pile)('la suppression contre la pile, fonctions servies', () => {
+describe.skipIf(sansServeur)('la suppression contre le serveur', () => {
   /** Le Studio connecté au compte de l'essai, l'exemple du jour à l'écran, enregistré au délai d'une seconde. */
   async function studioConnecte() {
-    const { sb, entrepriseId } = await compteDeTest();
-    session.sb = sb as SupabaseClient;
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    session.serveur = serveur;
+    const p = persistenceCompte(serveur, entrepriseId);
     const numbering = (await p.get<ReturnType<typeof defaultNumbering>>('numbering')) ?? {
       ...defaultNumbering(),
     };
     const fenetre = new EventTarget();
+    // Le témoin de session que le serveur pose à la connexion : `demarrer()` le lit avant tout.
+    vi.stubGlobal('document', { cookie: 'facturx_connecte=1' });
     vi.stubGlobal('addEventListener', fenetre.addEventListener.bind(fenetre));
     vi.stubGlobal('removeEventListener', fenetre.removeEventListener.bind(fenetre));
     utiliser(p);
@@ -211,22 +228,21 @@ describe.skipIf(pile)('la suppression contre la pile, fonctions servies', () => 
       },
     }));
     arreter = startPersistence({ delai: 1000 });
-    return { sb: sb as SupabaseClient, entrepriseId };
+    return { serveur, entrepriseId };
   }
 
   /** La date de la demande, telle que la base la garde. */
   async function dateEnBase(entrepriseId: string): Promise<string | null> {
-    const { data, error } = await adminDeTest()
-      .from('entreprises')
-      .select('suppression_demandee_le')
-      .eq('id', entrepriseId)
-      .single<{ suppression_demandee_le: string | null }>();
-    if (error) throw error;
-    return data.suppression_demandee_le;
+    const [ligne] = await requete<{ suppression_demandee_le: Date | string | null }>(
+      'select suppression_demandee_le from entreprises where id = $1',
+      [entrepriseId],
+    );
+    const le = ligne?.suppression_demandee_le ?? null;
+    return le instanceof Date ? le.toISOString() : le;
   }
 
   test('après une demande, `emettre` répond 403 SUPPRESSION et demarrer() la rend ; après l’annulation, tout redevient normal', async () => {
-    const { sb, entrepriseId } = await studioConnecte();
+    const { serveur, entrepriseId } = await studioConnecte();
     demandees.add(entrepriseId);
 
     const le = await demanderSuppression();
@@ -235,11 +251,10 @@ describe.skipIf(pile)('la suppression contre la pile, fonctions servies', () => 
     // Une seconde demande ne repousse pas le délai.
     expect(new Date(await demanderSuppression()).getTime()).toBe(new Date(le).getTime());
 
-    const refus = await sb.functions.invoke('emettre', { body: {} });
-    expect(refus.error).toBeInstanceOf(FunctionsHttpError);
-    const reponse = (refus.error as FunctionsHttpError).context as Response;
-    expect(reponse.status).toBe(403);
-    expect(((await reponse.json()) as { code: string }).code).toBe('SUPPRESSION');
+    await expect(serveur.emettre('{}')).rejects.toMatchObject({
+      status: 403,
+      code: 'SUPPRESSION',
+    });
 
     const compte = await demarrer();
     expect(compte?.entrepriseId).toBe(entrepriseId);
@@ -252,7 +267,7 @@ describe.skipIf(pile)('la suppression contre la pile, fonctions servies', () => 
     expect((await demarrer())?.suppressionDemandeeLe).toBeUndefined();
     // `demarrer` a remis une conservation neuve derrière `storage` : le Studio émet de nouveau.
     arreter?.();
-    await studioConnecteSur(sb, entrepriseId);
+    await studioConnecteSur(serveur, entrepriseId);
     setForm('buyer.name', 'Client après annulation');
     expect(await emettreSurServeur()).toBe(true);
     expect(store.get().history[0]?.summary.id).toBe(`F-${aujourdhuiParis().slice(0, 4)}-0001`);
@@ -262,11 +277,10 @@ describe.skipIf(pile)('la suppression contre la pile, fonctions servies', () => 
     const { entrepriseId } = await studioConnecte();
     demandees.add(entrepriseId);
     const anciennete = new Date(Date.now() - (DELAI_GRACE_JOURS + 1) * 86_400_000).toISOString();
-    const { error } = await adminDeTest()
-      .from('entreprises')
-      .update({ suppression_demandee_le: anciennete })
-      .eq('id', entrepriseId);
-    if (error) throw error;
+    await requete('update entreprises set suppression_demandee_le = $1 where id = $2', [
+      anciennete,
+      entrepriseId,
+    ]);
 
     await expect(annulerSuppression()).rejects.toThrow(
       t.compte.suppression.tropTard(formatDate(aujourdhuiParis(new Date(anciennete)))),
@@ -276,8 +290,8 @@ describe.skipIf(pile)('la suppression contre la pile, fonctions servies', () => 
   }, 30_000);
 
   test('les factures émises depuis l’export : la confirmation de la suppression les compte', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    session.sb = sb as SupabaseClient;
+    const { serveur, entrepriseId } = await compteDeTest();
+    session.serveur = serveur;
     store.set((s) => ({ ui: { ...s.ui, compte: compteUi(entrepriseId) } }));
     await insererFacture(entrepriseId, { prefixe: 'AVANT' });
     // Une archive d'une facture : rien n'y manque. Le compte, pas l'horloge de ce navigateur, fait foi.
@@ -288,8 +302,8 @@ describe.skipIf(pile)('la suppression contre la pile, fonctions servies', () => 
   }, 30_000);
 
   /** Le même compte, de nouveau à l'écran, sur la conservation que `demarrer` a posée. */
-  async function studioConnecteSur(sb: SupabaseClient, entrepriseId: string) {
-    const p = supabasePersistence(sb, entrepriseId);
+  async function studioConnecteSur(serveur: Serveur, entrepriseId: string) {
+    const p = persistenceCompte(serveur, entrepriseId);
     utiliser(p);
     const numbering = await p.get<ReturnType<typeof defaultNumbering>>('numbering');
     store.set((s) => ({

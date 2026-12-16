@@ -4,18 +4,19 @@
  *
  *   node scripts/publier-site.mjs <dossier>
  *
- * Le compte est offert quand FACTURX_SUPABASE_URL et FACTURX_SUPABASE_KEY sont tous deux renseignés :
- * la règle est celle du Studio (`compteActif`, compte/session.ts), à qui la construction les donne.
+ * Le compte est offert quand FACTURX_COMPTE vaut 1 : la règle est celle du Studio (`compteActif`,
+ * compte/session.ts), à qui la construction la donne.
  * Les pages de `site/` sont écrites pour un site avec compte, et marquées :
  *   - `data-compte` : l'élément ne vaut que pour le compte (un bloc, une phrase, un lien vers les CGU) ;
  *     sans compte, il disparaît avec son contenu ;
  *   - `data-sans-compte` : la variante d'un élément pour un site sans compte (un intitulé, une
  *     description) ; avec un compte, elle disparaît. `site/style.css` la cache dans les pages telles
  *     que le dépôt les sert, en développement.
- * La marque qui reste est retirée des pages publiées. Sans compte, les pages `cgu/` et
- * `sous-traitance/` (français et anglais) ne sont pas publiées non plus, et la publication échoue si
- * une page publiée y mène encore. `site/README.md` n'est jamais publié. Le dossier `site/` n'est
- * jamais modifié.
+ * La marque qui reste est retirée des pages publiées. Sans compte, les pages `cgu/`,
+ * `sous-traitance/` et `api/` (français et anglais, `api/openapi.json` compris) ne sont pas
+ * publiées non plus, et la publication échoue si une page publiée y mène encore. `site/README.md`
+ * n'est jamais publié. Le dossier `site/` n'est jamais modifié. Avec le compte, la commande
+ * refuse de publier tant qu'un marqueur `[[…]]` reste dans `site/` (`exigerSansMarqueur`).
  */
 
 import {
@@ -34,17 +35,21 @@ import { fileURLToPath } from 'node:url';
 const racine = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Les pages qui n'existent que pour le compte, retirées d'un site qui n'en offre pas. */
-export const PAGES_DU_COMPTE = ['cgu', 'sous-traitance', 'en/cgu', 'en/sous-traitance'];
+export const PAGES_DU_COMPTE = [
+  'cgu',
+  'sous-traitance',
+  'api',
+  'en/cgu',
+  'en/sous-traitance',
+  'en/api',
+];
 
 /** Les éléments HTML sans fermeture : la marque n'y retire que la balise. */
 const VIDES = new Set(['meta', 'link', 'br', 'hr', 'img', 'input', 'source', 'wbr']);
 
-/** Le site offre-t-il un compte ? Les deux variables, comme le Studio. */
+/** Le site offre-t-il un compte ? `FACTURX_COMPTE=1`, comme le Studio. */
 export function compteOffert(env = process.env) {
-  return (
-    (env.FACTURX_SUPABASE_URL?.trim() ?? '') !== '' &&
-    (env.FACTURX_SUPABASE_KEY?.trim() ?? '') !== ''
-  );
+  return env.FACTURX_COMPTE?.trim() === '1';
 }
 
 /** La position juste après la balise fermante de l'élément `nom` ouvert avant `depuis`. */
@@ -116,8 +121,42 @@ export function liensVersLeCompte(html) {
     .filter(
       (lien) =>
         !/^[a-z]+:/i.test(lien) &&
-        pages.some((p) => new RegExp(`(^|/)${p}/?$`).test(lien.replace(/[?#].*$/, ''))),
+        pages.some((p) => new RegExp(`(^|/)${p}(/.*)?$`).test(lien.replace(/[?#].*$/, ''))),
     );
+}
+
+/**
+ * Un marqueur laissé pour l'éditeur (`[[HÉBERGEUR, PAYS]]`, `[[DATE]]`…) : deux capitales au moins
+ * entre doubles crochets, la règle de `scripts/verifier-marqueurs.mjs`. Les bundles écrivent les
+ * lettres accentuées en échappements (`[[H\xC9BERGEUR, PAYS]]`), qui comptent comme des lettres. Ne
+ * sont pas des marqueurs : les tableaux imbriqués des bundles (`[[1, 2]]`, `[[Fe,"PDFFont"]]`) ni la
+ * lettre seule de SaxonJS (`[[P]]`, `validateur/vendor/`).
+ */
+const LETTRE = String.raw`(?:[A-ZÀ-Ý]|\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4})`;
+const MARQUEUR = new RegExp(String.raw`\[\[${LETTRE}(?:${LETTRE}|[0-9 ,.+_'-])+\]\]`, 'u');
+
+/** Les fichiers où un marqueur peut se lire : du texte. */
+const TEXTE = /\.(html|md|ts|tsx|mjs|js|css|json|txt|xml|svg)$/;
+
+/**
+ * Refuse de publier `source` si un de ses fichiers texte (hors `README.md`, jamais publié) porte
+ * encore un marqueur `[[…]]` : des pages légales « en vigueur depuis le [[DATE]] » ne doivent pas
+ * partir. Appelée par la commande seule, pas par `publier` : la branche de la bascule porte des
+ * marqueurs par construction, et `pnpm check` comme les tests publient `site/` tel quel (ruling R35).
+ */
+export function exigerSansMarqueur(source) {
+  const fautifs = fichiers(source).filter(
+    (chemin) =>
+      chemin !== 'README.md' &&
+      TEXTE.test(chemin) &&
+      MARQUEUR.test(readFileSync(join(source, chemin), 'utf8')),
+  );
+  if (fautifs.length > 0) {
+    throw new Error(
+      `publication refusée : des marqueurs [[…]] restent dans ${fautifs.join(', ')}. ` +
+        'Les remplacer, puis vérifier avec `pnpm verifier:marqueurs` (docs/compte.md, 12.1).',
+    );
+  }
 }
 
 /** Publie `source` dans `cible` (vidé d'abord) ; rend la liste des pages publiées. */
@@ -160,6 +199,18 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const avecCompte = compteOffert();
   const source = join(racine, 'site');
   if (!existsSync(source)) throw new Error('site/ introuvable');
+  // Avec le compte seulement : c'est la publication du site de production à partir de la fusion du
+  // jour J (docs/compte.md, 12.4, 6), celle qui met les pages légales en vigueur. L'image construite
+  // par la CI (image.yml) est sans compte : elle se construit encore sur la branche de la bascule,
+  // dont les marqueurs attendent l'éditeur.
+  if (avecCompte) {
+    try {
+      exigerSansMarqueur(source);
+    } catch (e) {
+      console.error(`publier-site : ${e.message}`);
+      process.exit(1);
+    }
+  }
   const pages = publier(source, resolve(cible), avecCompte);
   console.log(
     `publier-site — ${pages.length} pages dans ${cible}, ${avecCompte ? 'avec' : 'sans'} le compte${

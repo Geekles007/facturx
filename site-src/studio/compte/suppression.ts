@@ -1,6 +1,6 @@
 /**
  * Supprimer le compte en deux temps (spec § 12) : l'export d'abord, imposé, puis la demande, que
- * l'Edge Function `supprimer-compte` enregistre. Pendant les 30 jours de grâce, le compte ne sert
+ * la route `POST /serveur/compte/suppression` enregistre. Pendant les 30 jours de grâce, le compte ne sert
  * plus qu'à exporter et à annuler (`emettre`, `importer` et `relancer` répondent 403 `SUPPRESSION`,
  * et le Studio n'ouvre que l'écran d'annulation) ; au-delà, la purge de la nuit efface tout, et
  * l'annulation est refusée (409 `SUPPRESSION`).
@@ -12,14 +12,13 @@
  * l'export réussi.
  */
 
-import { FunctionsHttpError } from '@supabase/supabase-js';
 import { formatDate, t } from '../i18n.js';
 import { store, ui } from '../store.js';
-import { client } from './client.js';
-import { reaction } from './erreurs.js';
+import { estReseau, panneAnonyme, reactionDe } from './erreurs.js';
+import { ErreurServeur, serveurHttp } from './serveur.js';
 import { aujourdhuiParis, sessionRefusee } from './suivi.js';
 
-/** Le délai de grâce d'une suppression (spec § 12), en jours : celui de `supprimer-compte` et `purger`. */
+/** Le délai de grâce d'une suppression (spec § 12), en jours : celui du serveur et de la purge. */
 export const DELAI_GRACE_JOURS = 30;
 
 const JOUR_MS = 86_400_000;
@@ -54,12 +53,13 @@ export function exportDeLaSession(): Partial<ContenuExport> & { exportFaitLe?: s
 export async function facturesHorsDeLArchive(exportees: number): Promise<number> {
   const entrepriseId = store.get().ui.compte?.entrepriseId;
   if (!entrepriseId) return 0;
-  const { count, error } = await client()
-    .from('factures')
-    .select('id', { count: 'exact', head: true })
-    .eq('entreprise_id', entrepriseId);
-  if (error || count === null) throw new Error(t.compte.suppression.reseau);
-  return Math.max(0, count - exportees);
+  let ids: unknown[];
+  try {
+    ids = await serveurHttp().listerFactures.tout({ colonnes: ['id'] });
+  } catch {
+    throw new Error(t.compte.suppression.reseau);
+  }
+  return Math.max(0, ids.length - exportees);
 }
 
 /** Vrai seulement si un export a abouti pendant cette session : sans lui, pas de demande. */
@@ -75,21 +75,17 @@ export function datePurge(demandeeLe: string): string {
 /** Le jour d'une date ISO, à Paris, dans la langue de l'interface. */
 const jourDe = (iso: string): string => formatDate(aujourdhuiParis(new Date(iso)));
 
-/** Le refus de `supprimer-compte`, en une phrase de l'interface. */
-async function refus(erreur: unknown): Promise<Error> {
+/** Le refus du serveur, en une phrase de l'interface. */
+function refus(erreur: unknown): Error {
   const phrases = t.compte.suppression;
-  if (!(erreur instanceof FunctionsHttpError)) return new Error(phrases.reseau);
-  const http = erreur.context as Response;
-  const lu: unknown = await http.json().catch(() => undefined);
-  const corps = (typeof lu === 'object' && lu !== null ? lu : {}) as Record<string, unknown>;
-  const code = typeof corps.code === 'string' ? corps.code : '';
-  if (http.status === 401) {
+  if (!(erreur instanceof ErreurServeur) || estReseau(erreur)) return new Error(phrases.reseau);
+  if (erreur.status === 401) {
     sessionRefusee(401);
     return new Error(phrases.session);
   }
   // Une annulation trop tardive : la purge a pu commencer.
-  if (http.status === 409 && code === 'SUPPRESSION') {
-    const details = corps.details as { suppressionDemandeeLe?: unknown } | undefined;
+  if (erreur.status === 409 && erreur.code === 'SUPPRESSION') {
+    const details = erreur.details as { suppressionDemandeeLe?: unknown } | undefined;
     const le = details?.suppressionDemandeeLe;
     return new Error(
       typeof le === 'string' && !Number.isNaN(Date.parse(le))
@@ -97,29 +93,25 @@ async function refus(erreur: unknown): Promise<Error> {
         : phrases.tropTardSansDate,
     );
   }
-  // Une panne hors de la fonction (passerelle, worker arrêté) ne dit rien de plus qu'une absence.
-  if (http.status >= 500 && code !== 'INTERNE') return new Error(phrases.reseau);
-  const r = reaction(http.status, {
-    code,
-    message: typeof corps.message === 'string' ? corps.message : '',
-    details: corps.details,
-  });
+  // Une panne hors du serveur du compte (passerelle, processus arrêté) ne dit rien de plus qu'une
+  // absence.
+  if (panneAnonyme(erreur, ['INTERNE'])) return new Error(phrases.reseau);
+  const r = reactionDe(erreur);
   return new Error(r.kind === 'message' ? r.texte : t.compte.erreurs.inconnue);
 }
 
 /**
- * Appelle `supprimer-compte` ; rend la date de la demande en vigueur après l'appel, ou rien. Lève
- * une erreur dont le message est la phrase de l'interface.
+ * Demande ou annule la suppression ; rend la date de la demande en vigueur après l'appel, ou rien.
+ * Lève une erreur dont le message est la phrase de l'interface.
  */
 async function supprimerCompte(action: 'demander' | 'annuler'): Promise<string | undefined> {
-  let reponse: { data: unknown; error: unknown };
+  let reponse: { suppressionDemandeeLe?: unknown };
   try {
-    reponse = await client().functions.invoke('supprimer-compte', { body: { action } });
-  } catch {
-    throw new Error(t.compte.suppression.reseau);
+    reponse = await serveurHttp().suppressionDuCompte(action);
+  } catch (e) {
+    throw refus(e);
   }
-  if (reponse.error) throw await refus(reponse.error);
-  const le = (reponse.data as { suppressionDemandeeLe?: unknown } | null)?.suppressionDemandeeLe;
+  const le = reponse?.suppressionDemandeeLe;
   const date = typeof le === 'string' ? le : undefined;
   const compte = store.get().ui.compte;
   if (compte) ui({ compte: { ...compte, suppressionDemandeeLe: date } });

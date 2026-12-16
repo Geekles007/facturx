@@ -33,6 +33,7 @@
     <nav aria-label="Navigation principale">
       <a href="studio/">Studio</a>
       <a href="validateur/">Validateur</a>
+      <a data-compte href="api/">API</a>
       <a href="#preuves">Preuves</a>
       <a href="#code">Code</a>
       <a href="#capacites">Capacités</a>
@@ -144,6 +145,7 @@
   id: <span class="s">'F-2026-0001'</span>, issueDate: <span class="s">'2026-09-11'</span>, typeCode: <span class="s">'380'</span>, currency: <span class="s">'EUR'</span>,
   operationCategory: <span class="s">'services'</span>,                       <span class="c">// nature de l'opération (réforme)</span>
   seller: { name: <span class="s">'Atelier Exemple SAS'</span>, siren: <span class="s">'443061841'</span>, vatId: <span class="s">'FR64443061841'</span>,
+            electronicAddress: { value: <span class="s">'443061841'</span>, scheme: <span class="s">'0225'</span> },   <span class="c">// obligatoire (BR-FR-13)</span>
             address: { postCode: <span class="s">'75011'</span>, city: <span class="s">'Paris'</span>, countryCode: <span class="s">'FR'</span> } },
   buyer:  { name: <span class="s">'Client Démo SARL'</span>, siren: <span class="s">'732829320'</span>,
             electronicAddress: { value: <span class="s">'732829320'</span>, scheme: <span class="s">'0225'</span> },   <span class="c">// routage plateforme</span>
@@ -183,6 +185,28 @@
 <span class="c">// Router sans tout lire : profil (BT-24) et cadre de facturation (BT-23)</span>
 <span class="k">const</span> { guidelineId, businessProcessId } = readCiiGuideline(xmlString);</code></pre>
       </div>
+    </div>
+  </div>
+</section>
+
+<section id="api" class="api-encart" data-compte>
+  <div class="wrap reveal">
+    <div class="api-encart-carte">
+      <div>
+        <p class="label">API · 10 factures par mois gratuites</p>
+        <h2>Émettez vos factures depuis votre code, sans rien installer.</h2>
+        <p class="pitch">Votre site, votre logiciel ou votre ERP envoie du JSON ; l'API rend une facture <b>numérotée, conforme et conservée</b>, avec son PDF Factur-X. Les règles officielles la contrôlent avant l'émission, et un mode test complet permet d'intégrer sans risque.</p>
+        <div class="actions">
+          <a class="btn primary" href="api/docs/">Lire la documentation <span aria-hidden="true">→</span></a>
+          <a class="btn" href="api/tarifs/">Voir les tarifs</a>
+        </div>
+      </div>
+      <pre><code>curl -X POST https://api.facturx.ibird.dev/v1/factures \
+  -H "Authorization: Bearer fx_live_votre_cle" \
+  -H "Idempotency-Key: commande-118" \
+  -d @facture.json
+
+<span class="c">→ 201 { "numero": "FA-2026-0042", "pdf": { "url": "…" } }</span></code></pre>
     </div>
   </div>
 </section>
@@ -287,6 +311,7 @@
     <nav class="foot-links" aria-label="Liens secondaires">
       <a class="foot-link" href="studio/">Studio</a>
       <a class="foot-link" href="validateur/">Validateur</a>
+      <a class="foot-link" data-compte href="api/">API</a>
       <a class="foot-link" data-compte href="cgu/">CGU</a>
       <a class="foot-link" href="confidentialite/">Confidentialité</a>
       <a class="foot-link" data-compte href="sous-traitance/">Sous-traitance</a>

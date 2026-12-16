@@ -30,6 +30,7 @@ function draft(id: string): InvoiceDraft {
       name: 'Fournisseur SAS',
       siren: '443061841',
       vatId: 'FR64443061841',
+      electronicAddress: { value: '443061841', scheme: '0225' },
       address: { postCode: '75011', city: 'Paris', countryCode: 'FR' },
     },
     buyer: {

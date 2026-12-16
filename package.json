@@ -12,7 +12,7 @@
     "test": "pnpm --filter facturx-sdk test",
     "build": "pnpm --filter facturx-sdk build",
     "examples:check": "pnpm -r --filter \"./examples/*\" run check",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm site:check && pnpm examples:check",
+    "check": "pnpm lint && pnpm typecheck && pnpm serveur:typecheck && pnpm test && pnpm build && pnpm site:check && pnpm examples:check",
     "bump": "node scripts/bump.mjs",
     "release:check": "node scripts/release-check.mjs",
     "schemas:fetch": "node scripts/fetch-schemas.mjs",
@@ -27,8 +27,17 @@
     "compte:polices": "node scripts/compte-polices.mjs",
     "compte:start": "supabase start",
     "compte:test": "node scripts/compte-test.mjs",
+    "compte:test:supabase": "node scripts/compte-test-supabase.mjs",
+    "serveur:dev": "pnpm --filter facturx-serveur dev",
+    "serveur:test": "pnpm --filter facturx-serveur test",
+    "serveur:test:sql": "node scripts/serveur-test-sql.mjs",
+    "serveur:migrer": "pnpm --filter facturx-serveur migrer",
+    "sauvegarde:test": "bash scripts/sauvegarde-coolify.test.sh",
+    "serveur:typecheck": "tsc --noEmit -p serveur",
+    "serveur:build": "pnpm --filter facturx-serveur build",
     "emails:construire": "node scripts/emails-construire.mjs",
-    "emails:deployer": "node scripts/emails-deployer.mjs"
+    "emails:deployer": "node scripts/emails-deployer.mjs",
+    "verifier:marqueurs": "node scripts/verifier-marqueurs.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.13",

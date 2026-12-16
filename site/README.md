@@ -12,9 +12,9 @@ Dans Coolify : **+ New → Resource → Public Repository**, dépôt `https://gi
 branche `main`, **Build Pack : Dockerfile**, **Port Exposes : 80**, puis le domaine
 `https://facturx.ibird.dev` et *Deploy*. Rien d'autre à régler pour un site sans compte : ni commande
 de build, ni dossier de publication, ni variable d'environnement. Le compte du Studio demande deux
-variables de construction, `FACTURX_SUPABASE_URL` et `FACTURX_SUPABASE_KEY` : voir
-[`docs/compte.md`](../docs/compte.md), § 1.9. Sans elles, les pages publiées ne parlent pas du
-compte : voir « Pages avec ou sans compte ».
+variables de construction, `FACTURX_COMPTE=1` et `FACTURX_S3_PUBLIC` : voir
+[`docs/compte.md`](../docs/compte.md), § 7. Sans `FACTURX_COMPTE`, les pages publiées ne parlent pas
+du compte : voir « Pages avec ou sans compte ».
 
 Trois points à connaître.
 
@@ -27,7 +27,8 @@ chargé, prévoir du swap ou un serveur de build dédié dans Coolify.
 
 Le conteneur ne sert que des fichiers statiques : aucune donnée du visiteur n'y transite. Le
 validateur et le Studio sans compte s'exécutent chez lui ; avec un compte, le Studio parle
-directement au projet Supabase, sans passer par le conteneur.
+au serveur du compte, sous `/serveur/`, que le proxy de Coolify envoie à un autre conteneur sans
+passer par celui-ci (`docs/compte.md`, § 5), et lit les PDF émis chez Cloudflare R2.
 
 Vérifier localement avant de pousser :
 
@@ -44,7 +45,8 @@ consentement à afficher. Les seules requêtes que les pages émettent d'elles-m
 les décomptes décrits plus bas — un contrôle du validateur, un PDF du Studio —, sans contenu,
 journalisées comme une page vue ; le fichier déposé dans le validateur, lui, ne quitte jamais la
 machine du visiteur. Un visiteur qui s'est connecté au Studio émet en plus les requêtes de son
-compte, vers Supabase et non vers ce site (voir « Le Studio »).
+compte, vers le serveur du compte (`/serveur/`, un autre conteneur, dont nginx ne journalise rien)
+et vers le bucket des PDF chez Cloudflare R2 (voir « Le Studio »).
 
 Le rapport est servi sur `/stats/`, protégé par mot de passe, et régénéré toutes les cinq minutes.
 À côté, `/stats/compteurs.html` détaille ces décomptes jour par jour.
@@ -175,9 +177,9 @@ le JavaScript : le décompte ne voit que des contrôles humains.
 
 **Deux modes** (D73, `docs/decisions.md`). C'est l'utilisateur qui choisit : créer un compte exige d'accepter les CGU, et sans compte le Studio reste local, comme le validateur.
 
-**Sans compte, rien n'est transmis.** Le Studio n'envoie rien à un serveur, hors le décompte décrit plus bas : brouillon, entreprise, clients, catalogue, historique des factures émises (PDF compris) et numérotation vivent dans IndexedDB, dans le navigateur du visiteur, et nulle part ailleurs. L'onglet « Bibliothèque › Sauvegarde » télécharge l'ensemble dans un fichier que le visiteur garde où il veut, et le restaure. Si le stockage est indisponible (navigation privée stricte), le Studio travaille en mémoire et le dit dans un bandeau. Tant que le navigateur ne garde pas de session, et qu'on n'arrive pas par un lien reçu par e-mail, le Studio ne télécharge ni `supabase-js` ni le code du compte (`site-src/studio/compte/`, chargé par `import()`, à la première connexion).
+**Sans compte, rien n'est transmis.** Le Studio n'envoie rien à un serveur, hors le décompte décrit plus bas : brouillon, entreprise, clients, catalogue, historique des factures émises (PDF compris) et numérotation vivent dans IndexedDB, dans le navigateur du visiteur, et nulle part ailleurs. L'onglet « Bibliothèque › Sauvegarde » télécharge l'ensemble dans un fichier que le visiteur garde où il veut, et le restaure. Si le stockage est indisponible (navigation privée stricte), le Studio travaille en mémoire et le dit dans un bandeau. Tant que le navigateur ne garde pas de session, et qu'on n'arrive pas par un lien reçu par e-mail, le Studio ne télécharge pas le code du compte (`site-src/studio/compte/`, chargé par `import()`, à la première connexion).
 
-**Avec un compte, les données sont chez Supabase.** Brouillons, entreprise, clients, catalogue, numérotation, factures émises avec leur PDF, paiements et relances sont dans un projet de la région `eu-central-1` (Francfort). L'hébergeur les chiffre au repos, mais le service les lit : l'émission, la numérotation, le calcul du reste dû et les relances se font sur le serveur (fonctions `supabase/functions/`). Le navigateur garde la session (`localStorage`) et une copie du brouillon ouvert (IndexedDB), pour ne rien perdre de la saisie si le réseau ou la session lâche. Le pied de l'éditeur dit l'un ou l'autre mode (`app.footPrivacy`, `app.footPrivacyCompte`, `site-src/studio/i18n.ts`). Un site construit sans l'une de ces deux variables, `FACTURX_SUPABASE_URL` ou `FACTURX_SUPABASE_KEY`, n'a aucun bouton de compte : c'est le Studio sans compte seul, et ses pages ne parlent pas du compte (voir « Pages avec ou sans compte »). Le lien « Créer un compte gratuit » de l'accueil ouvre `studio/?compte=creer` : le Studio ouvre alors le dialogue de connexion sur la création d'un compte, et retire le paramètre de l'adresse. Mise en service : [`docs/compte.md`](../docs/compte.md).
+**Avec un compte, les données sont sur notre serveur.** Brouillons, entreprise, clients, catalogue, numérotation, factures émises, paiements et relances sont dans la base Postgres du serveur du compte (`serveur/`, sur Coolify, chez Hetzner, en Allemagne) ; les PDF, logos et polices chez Cloudflare R2, dans l'Union européenne (juridiction UE ; Cloudflare, Inc. est une société américaine, D80). Le service les lit : l'émission, la numérotation, le calcul du reste dû et les relances se font sur le serveur. Le navigateur garde la session (un cookie `HttpOnly`, plus le témoin `facturx_connecte`) et une copie du brouillon ouvert (IndexedDB), pour ne rien perdre de la saisie si le réseau ou la session lâche. Le pied de l'éditeur dit l'un ou l'autre mode (`app.footPrivacy`, `app.footPrivacyCompte`, `site-src/studio/i18n.ts`). Un site construit sans `FACTURX_COMPTE=1` n'a aucun bouton de compte : c'est le Studio sans compte seul, et ses pages ne parlent pas du compte (voir « Pages avec ou sans compte »). Le lien « Créer un compte gratuit » de l'accueil ouvre `studio/?compte=creer` : le Studio ouvre alors le dialogue de connexion sur la création d'un compte, et retire le paramètre de l'adresse. Mise en service : [`docs/compte.md`](../docs/compte.md).
 
 **Ce qu'il emprunte.** Le runtime XSLT, les trois schematrons et le code du validateur servent aussi aux « Validateurs officiels » de l'onglet Contrôle : la page les désigne par `data-assets="../validateur/"`, sans copie. La page anglaise déclare en plus `data-studio="../../studio/"` pour les polices et le bundle.
 
@@ -199,13 +201,12 @@ pages publiées, dans un autre dossier ; `site/` n'est jamais modifié :
   description, un titre renuméroté) : avec un compte, elle disparaît. `style.css` la cache dans les
   pages telles que le dépôt les sert : en développement, on voit le site avec compte.
 
-Le compte est offert quand `FACTURX_SUPABASE_URL` et `FACTURX_SUPABASE_KEY` sont tous deux
-renseignés, la règle du Studio (`compteActif`). Sans eux, les pages `cgu/` et `sous-traitance/` (et
+Le compte est offert quand `FACTURX_COMPTE` vaut `1`, la règle du Studio (`compteActif`). Sans eux, les pages `cgu/` et `sous-traitance/` (et
 leurs versions anglaises) ne sont pas publiées, et la publication échoue si une page publiée y mène
 encore. La marque qui reste est retirée ; `README.md` n'est jamais publié. Le
 [`Dockerfile`](../Dockerfile) publie dans `/app/publie`, que nginx sert. Une phrase qui ne vaut que
 pour le compte, ajoutée sans marque, est ce que `scripts/publier-site.test.mjs` cherche (Supabase,
-Brevo, « Créer un compte », « avec ou sans compte »…) : le test échoue.
+Cloudflare, Brevo, « Créer un compte », « avec ou sans compte »…) : le test échoue.
 
 ## Déployer sans Coolify (rsync)
 
@@ -221,9 +222,9 @@ node scripts/publier-site.mjs dist/site    # les pages publiées (voir « Pages 
 (runtime Saxon-JS et jeux de règles compressés, mis en cache après le premier appel),
 `pnpm downloads:fetch` (le relevé des téléchargements npm, voir plus bas) et `pnpm site:build`
 (bundle esbuild du validateur et exemples). Le contrôle `pnpm site:check`
-(types, tests, bundle) fait partie de `pnpm check` et tourne en CI. Les variables
-`FACTURX_SUPABASE_URL` et `FACTURX_SUPABASE_KEY` valent pour les deux dernières commandes : le
-bundle du Studio et les pages publiées doivent dire le même mode.
+(types, tests, bundle) fait partie de `pnpm check` et tourne en CI. La variable
+`FACTURX_COMPTE` vaut pour les deux dernières commandes : le bundle du Studio et les pages publiées
+doivent dire le même mode.
 
 ### 2. Envoyer
 
@@ -245,15 +246,15 @@ et la compression, qui fait passer le bundle d'environ 430 Ko à 195 Ko.
 
 ## La politique de sécurité du contenu (CSP)
 
-Une session du Studio vit dans le navigateur (`localStorage`) : un script injecté dans une page pourrait la lire. Toutes les réponses de l'image portent donc un en-tête `Content-Security-Policy` : `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`, et `connect-src` limité au site et au projet Supabase du compte, seule origine extérieure. Les styles en ligne sont admis (`style-src 'unsafe-inline'`), les scripts jamais : ni en ligne, ni `eval` : Saxon-JS et le Studio tournent sans `unsafe-eval` ni `wasm-unsafe-eval`, ce qui s'est vérifié au navigateur (les trois schematrons rendent leur verdict). `blob:` et `data:` servent aux images, aux polices importées et à l'aperçu PDF du Studio, `frame-src` n'admet que `blob:`.
+Une session du Studio vit dans un cookie `HttpOnly`, qu'aucun script ne lit ; un script injecté dans une page pourrait pourtant appeler le serveur en son nom. Toutes les réponses de l'image portent donc un en-tête `Content-Security-Policy` : `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`, et `connect-src` limité au site et au bucket des PDF du compte (`FACTURX_S3_PUBLIC`), seule adresse extérieure. Les styles en ligne sont admis (`style-src 'unsafe-inline'`), les scripts jamais : ni en ligne, ni `eval` : Saxon-JS et le Studio tournent sans `unsafe-eval` ni `wasm-unsafe-eval`, ce qui s'est vérifié au navigateur (les trois schematrons rendent leur verdict). `blob:` et `data:` servent aux images, aux polices importées et à l'aperçu PDF du Studio, `frame-src` n'admet que `blob:`.
 
-- **Le gabarit** est [`docker/csp.conf`](../docker/csp.conf), une ligne avec `${FACTURX_SUPABASE_URL}`. [`docker/ecrire-csp.sh`](../docker/ecrire-csp.sh) en tire `/etc/nginx/csp.conf` **à la construction de l'image**, à partir du même argument que le bundle du Studio : les deux disent la même origine, ce qu'une variable lue au démarrage ne garantirait pas. Sans URL (image sans compte), `connect-src` se réduit à `'self'`. Une valeur qui n'est pas une origine (`https://<projet>.supabase.co`, rien après) arrête la construction.
+- **Le gabarit** est [`docker/csp.conf`](../docker/csp.conf), une ligne avec `${FACTURX_S3_PUBLIC}`. [`docker/ecrire-csp.sh`](../docker/ecrire-csp.sh) en tire `/etc/nginx/csp.conf` **à la construction de l'image**, ce qu'une variable lue au démarrage ne garantirait pas. Sans URL (image sans compte), `connect-src` se réduit à `'self'`. Une valeur qui n'est ni une origine ni une origine suivie du chemin d'un bucket (`https://<id-compte>.eu.r2.cloudflarestorage.com/facturx-factures/`) arrête la construction, comme une image avec `FACTURX_COMPTE=1` et sans elle.
 - **nginx n'hérite pas des `add_header`** du niveau `server` dans une `location` qui en définit un. Chaque `location` de [`docker/nginx.conf`](../docker/nginx.conf) qui a un `Cache-Control` inclut donc `/etc/nginx/csp.conf` ; une nouvelle `location` à en-têtes propres doit faire de même. Le contrôle de CI (`.github/workflows/image.yml`) interroge un chemin par `location`.
 - **`/stats/` n'a pas cette CSP** : le rapport de GoAccess repose sur des scripts en ligne. Il n'est pas une page du site, et son mot de passe le garde.
 - **Aucun script en ligne dans les pages.** L'ancien `<script>` de l'en-tête, qui posait la classe `js` sur `<html>`, est dans `classe-js.js`, chargé sans `defer` à la même place pour que la classe soit posée avant le premier rendu. Un nouveau script va dans un fichier ; pas de `on…=` ni de `javascript:` non plus. La CI le vérifie dans le HTML servi.
-- **Les pages sont revalidées à chaque visite** (`Cache-Control: no-cache` au niveau `server`, réponses 304 par `ETag`) : sans cela, un navigateur garderait des heures une page et sa CSP, et après un changement de l'URL du projet, un visiteur qui revient verrait son Studio refuser d'appeler le compte. Les `location` qui ont leur propre `Cache-Control` (polices, schémas, compteurs) gardent le leur. Hors de l'image (`rsync` vers un autre serveur), il faut le même en-tête sur les pages.
+- **Les pages sont revalidées à chaque visite** (`Cache-Control: no-cache` au niveau `server`, réponses 304 par `ETag`) : sans cela, un navigateur garderait des heures une page et sa CSP, et après un changement du bucket des PDF, un visiteur qui revient verrait son Studio refuser d'appeler le compte. Les `location` qui ont leur propre `Cache-Control` (polices, schémas, compteurs) gardent le leur. Hors de l'image (`rsync` vers un autre serveur), il faut le même en-tête sur les pages.
 
-**Vérifier.** `curl -sI https://facturx.ibird.dev/studio/ | grep -i content-security-policy` doit montrer le projet dans `connect-src` ; dans un navigateur, la console de l'accueil, du validateur et du Studio ne signale aucune violation. En dehors de l'image (rsync, voir plus haut), rien ne l'ajoute : reprendre la ligne de `docker/csp.conf` dans le serveur, l'URL substituée.
+**Vérifier.** `curl -sI https://facturx.ibird.dev/studio/ | grep -i content-security-policy` doit montrer le bucket des PDF dans `connect-src` ; dans un navigateur, la console de l'accueil, du validateur et du Studio ne signale aucune violation. En dehors de l'image (rsync, voir plus haut), rien ne l'ajoute : reprendre la ligne de `docker/csp.conf` dans le serveur, l'URL substituée.
 
 ## Vérifier après déploiement
 

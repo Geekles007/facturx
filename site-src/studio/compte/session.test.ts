@@ -6,16 +6,31 @@ import {
   oublierSession,
   retourDeLien,
   sessionProbable,
+  sessionSupabaseLaissee,
 } from './session.js';
 
-/** Un `localStorage` réduit à ce que `sessionProbable` lit : `length` et `key(i)`. */
-function faireStockage(...cles: string[]): Storage {
+/** Un `document` réduit à son cookie : lu comme `a=1; b=2`, écrit comme un `Set-Cookie`. */
+function faireDocument(initial = ''): { cookie: string; ecrits: string[] } {
+  const ecrits: string[] = [];
+  let lu = initial;
   return {
-    get length() {
-      return cles.length;
+    get cookie() {
+      return lu;
     },
-    key: (i: number) => cles[i] ?? null,
-  } as Storage;
+    set cookie(ligne: string) {
+      ecrits.push(ligne);
+      // Max-Age=0 retire le cookie du nom : la lecture ne le montre plus.
+      if (/Max-Age=0/.test(ligne)) {
+        const nom = ligne.split('=')[0];
+        lu = lu
+          .split(';')
+          .map((c) => c.trim())
+          .filter((c) => c !== '' && !c.startsWith(`${nom}=`))
+          .join('; ');
+      }
+    },
+    ecrits,
+  };
 }
 
 describe('sessionProbable', () => {
@@ -23,40 +38,49 @@ describe('sessionProbable', () => {
     vi.unstubAllGlobals();
   });
 
-  it('est faux sans localStorage', () => {
-    vi.stubGlobal('localStorage', undefined);
+  it('est faux sans document', () => {
+    vi.stubGlobal('document', undefined);
     expect(sessionProbable()).toBe(false);
   });
 
-  it('est faux avec une autre clé', () => {
-    vi.stubGlobal('localStorage', faireStockage('draft', 'sb-abc-code-verifier', 'auth-token'));
+  it('est faux sans le cookie témoin, ou avec un autre cookie', () => {
+    vi.stubGlobal('document', faireDocument(''));
+    expect(sessionProbable()).toBe(false);
+    vi.stubGlobal(
+      'document',
+      faireDocument('theme=sombre; facturx_connecte_non=1; x_facturx_connecte=1'),
+    );
     expect(sessionProbable()).toBe(false);
   });
 
-  it('est vrai avec la clé de session de supabase-js', () => {
-    vi.stubGlobal('localStorage', faireStockage('autre', 'sb-abc-auth-token'));
+  it('est faux quand le témoin n’est pas à 1', () => {
+    vi.stubGlobal('document', faireDocument('facturx_connecte=0'));
+    expect(sessionProbable()).toBe(false);
+  });
+
+  it('est vrai avec facturx_connecte=1, seul ou parmi d’autres cookies', () => {
+    vi.stubGlobal('document', faireDocument('facturx_connecte=1'));
+    expect(sessionProbable()).toBe(true);
+    vi.stubGlobal('document', faireDocument('theme=sombre; facturx_connecte=1; autre=2'));
     expect(sessionProbable()).toBe(true);
   });
 
-  it('est faux, sans lever, quand l’accès au stockage lève une exception', () => {
-    vi.stubGlobal('localStorage', undefined);
-    Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true,
-      get() {
+  it('ne lit plus la session de supabase-js : une clé sb-*-auth-token seule ne suffit pas', () => {
+    vi.stubGlobal('document', faireDocument(''));
+    vi.stubGlobal('localStorage', {
+      length: 1,
+      key: () => 'sb-abc-auth-token',
+    });
+    expect(sessionProbable()).toBe(false);
+  });
+
+  it('est faux, sans lever, quand l’accès aux cookies lève une exception', () => {
+    vi.stubGlobal('document', {
+      get cookie(): string {
         throw new DOMException('accès refusé', 'SecurityError');
       },
     });
     expect(() => sessionProbable()).not.toThrow();
-    expect(sessionProbable()).toBe(false);
-  });
-
-  it('est faux, sans lever, quand la lecture des clés lève une exception', () => {
-    vi.stubGlobal('localStorage', {
-      get length(): number {
-        throw new Error('lecture impossible');
-      },
-      key: () => null,
-    });
     expect(sessionProbable()).toBe(false);
   });
 });
@@ -67,62 +91,37 @@ function poserAdresse(adresse: string): void {
   vi.stubGlobal('location', { href: url.href, search: url.search, hash: url.hash });
 }
 
-describe('retourDeLien', () => {
+describe('retourDeLien : les liens des courriels du serveur, jeton dans le fragment', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('reconnaît le code que Supabase ajoute au retour d’un lien reçu par e-mail (flux PKCE)', () => {
-    poserAdresse('https://exemple.test/studio/?code=abc123');
-    expect(retourDeLien()).toBe('code');
-    poserAdresse('https://exemple.test/en/studio/?utm=x&code=abc123#contenu');
-    expect(retourDeLien()).toBe('code');
+  it('lit l’action, le jeton et la langue du fragment', () => {
+    poserAdresse('https://exemple.test/studio/#action=confirmer&jeton=abc.def-1&langue=fr');
+    expect(retourDeLien()).toEqual({ action: 'confirmer', jeton: 'abc.def-1', langue: 'fr' });
+    poserAdresse('https://exemple.test/en/studio/#action=reinitialiser&jeton=xyz&langue=en');
+    expect(retourDeLien()).toEqual({ action: 'reinitialiser', jeton: 'xyz', langue: 'en' });
+    poserAdresse('https://exemple.test/studio/#action=changer-adresse&jeton=j');
+    expect(retourDeLien()).toEqual({ action: 'changer-adresse', jeton: 'j', langue: 'fr' });
+    poserAdresse('https://exemple.test/studio/#action=confirmer-adresse&jeton=j&langue=en');
+    expect(retourDeLien()).toMatchObject({ action: 'confirmer-adresse', langue: 'en' });
   });
 
-  it('reconnaît une erreur de lien, dans la requête comme dans le fragment', () => {
-    poserAdresse(
-      'https://exemple.test/studio/#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired',
-    );
-    expect(retourDeLien()).toBe('erreur');
-    poserAdresse(
-      'https://exemple.test/studio/?error=access_denied&error_code=otp_expired&error_description=expired',
-    );
-    expect(retourDeLien()).toBe('erreur');
-  });
-
-  it('donne le pas à l’erreur quand le code l’accompagne', () => {
-    poserAdresse('https://exemple.test/studio/?code=abc&error_code=otp_expired');
-    expect(retourDeLien()).toBe('erreur');
-  });
-
-  it('reconnaît le premier des deux liens d’un changement d’adresse, tel que Supabase le rend', () => {
-    poserAdresse(
-      'https://exemple.test/studio/?message=Confirmation+link+accepted.+Please+proceed+to+confirm+link+sent+to+the+other+email#message=Confirmation+link+accepted.+Please+proceed+to+confirm+link+sent+to+the+other+email&sb=',
-    );
-    expect(retourDeLien()).toBe('message');
-  });
-
-  it('un autre `message` dans l’adresse n’en est pas un : supabase-js ne se charge pas pour lui', () => {
-    poserAdresse('https://exemple.test/studio/?message=x');
-    expect(retourDeLien()).toBeUndefined();
-    poserAdresse('https://exemple.test/studio/#message=bonjour');
-    expect(retourDeLien()).toBeUndefined();
-    // Le texte de Supabase dans la requête seule, sans son fragment : pas un retour de lien non plus.
-    poserAdresse('https://exemple.test/studio/?message=Confirmation+link+accepted');
+  it('ne lit pas la requête : un jeton qui y serait ne compte pas', () => {
+    poserAdresse('https://exemple.test/studio/?action=confirmer&jeton=abc');
     expect(retourDeLien()).toBeUndefined();
   });
 
-  it('ignore le fragment du flux implicite : un lien fabriqué n’ouvre aucune session', () => {
-    poserAdresse(
-      'https://exemple.test/studio/#access_token=celui-de-l-attaquant&refresh_token=r&type=signup',
-    );
+  it('refuse une action inconnue ou sans jeton, et une adresse ordinaire', () => {
+    poserAdresse('https://exemple.test/studio/#action=supprimer&jeton=abc');
     expect(retourDeLien()).toBeUndefined();
-  });
-
-  it('ne prend pas une adresse ordinaire pour un retour de lien', () => {
+    poserAdresse('https://exemple.test/studio/#action=confirmer');
+    expect(retourDeLien()).toBeUndefined();
+    poserAdresse('https://exemple.test/studio/#action=confirmer&jeton=');
+    expect(retourDeLien()).toBeUndefined();
     poserAdresse('https://exemple.test/studio/');
     expect(retourDeLien()).toBeUndefined();
-    poserAdresse('https://exemple.test/studio/?lang=en&barcode=1#contenu');
+    poserAdresse('https://exemple.test/studio/?lang=en#contenu');
     expect(retourDeLien()).toBeUndefined();
   });
 
@@ -140,34 +139,26 @@ describe('effacerRetourDeLien', () => {
     replaceState.mockClear();
   });
 
-  it('retire le code de l’adresse, sans toucher au reste ni recharger la page', () => {
-    poserAdresse('https://exemple.test/studio/?code=abc123&lang=en#contenu');
+  it('retire le fragment du lien (jeton compris), sans toucher à la requête ni recharger', () => {
+    poserAdresse('https://exemple.test/studio/?lang=en#action=confirmer&jeton=abc&langue=fr');
     vi.stubGlobal('history', { state: { n: 1 }, replaceState });
     effacerRetourDeLien();
     expect(replaceState).toHaveBeenCalledOnce();
-    expect(replaceState).toHaveBeenCalledWith(
-      { n: 1 },
-      '',
-      'https://exemple.test/studio/?lang=en#contenu',
-    );
+    expect(replaceState).toHaveBeenCalledWith({ n: 1 }, '', 'https://exemple.test/studio/?lang=en');
   });
 
-  it('retire les paramètres d’erreur, y compris ceux du fragment', () => {
-    poserAdresse(
-      'https://exemple.test/studio/?error_code=otp_expired&error_description=x#error=access_denied&error_code=otp_expired',
-    );
+  it('garde une ancre ordinaire du fragment', () => {
+    poserAdresse('https://exemple.test/studio/#contenu=1&action=reinitialiser&jeton=abc');
     vi.stubGlobal('history', { state: null, replaceState });
     effacerRetourDeLien();
-    expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
+    expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/#contenu=1');
   });
 
-  it('retire le message d’un changement d’adresse, et son fragment', () => {
-    poserAdresse(
-      'https://exemple.test/studio/?message=Confirmation+link+accepted#message=Confirmation+link+accepted&sb=',
-    );
+  it('ne touche pas à une adresse sans lien', () => {
+    poserAdresse('https://exemple.test/studio/#contenu');
     vi.stubGlobal('history', { state: null, replaceState });
     effacerRetourDeLien();
-    expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
+    expect(replaceState).not.toHaveBeenCalled();
   });
 
   it('ne lève pas hors d’un navigateur', () => {
@@ -221,7 +212,17 @@ describe('oublierSession', () => {
     vi.unstubAllGlobals();
   });
 
-  it('retire la session de supabase-js et rien d’autre', () => {
+  it('efface le cookie témoin, sans toucher aux autres', () => {
+    const doc = faireDocument('theme=sombre; facturx_connecte=1');
+    vi.stubGlobal('document', doc);
+    oublierSession();
+    expect(doc.ecrits).toEqual(['facturx_connecte=; Max-Age=0; Path=/; SameSite=Strict; Secure']);
+    expect(sessionProbable()).toBe(false);
+    expect(doc.cookie).toBe('theme=sombre');
+  });
+
+  it('retire aussi la session que supabase-js a pu laisser dans localStorage', () => {
+    vi.stubGlobal('document', faireDocument('facturx_connecte=1'));
     const contenu = new Map([
       ['draft', '{}'],
       ['sb-abc-auth-token', '{}'],
@@ -239,7 +240,12 @@ describe('oublierSession', () => {
     expect([...contenu.keys()]).toEqual(['draft', 'sb-abc-code-verifier']);
   });
 
-  it('ne lève pas quand le stockage refuse l’accès', () => {
+  it('ne lève pas quand les cookies ou le stockage refusent l’accès', () => {
+    vi.stubGlobal('document', {
+      set cookie(_: string) {
+        throw new Error('accès refusé');
+      },
+    });
     vi.stubGlobal('localStorage', {
       get length(): number {
         throw new Error('accès refusé');
@@ -249,8 +255,32 @@ describe('oublierSession', () => {
   });
 });
 
+describe('sessionSupabaseLaissee', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('est vrai quand supabase-js a laissé sa session (sb-<projet>-auth-token)', () => {
+    const cles = ['draft', 'sb-abc-auth-token'];
+    vi.stubGlobal('localStorage', { length: cles.length, key: (i: number) => cles[i] ?? null });
+    expect(sessionSupabaseLaissee()).toBe(true);
+  });
+
+  it('est faux sans elle, pour une autre clé sb-, et sans lever quand le stockage refuse', () => {
+    const cles = ['draft', 'sb-abc-code-verifier'];
+    vi.stubGlobal('localStorage', { length: cles.length, key: (i: number) => cles[i] ?? null });
+    expect(sessionSupabaseLaissee()).toBe(false);
+    vi.stubGlobal('localStorage', {
+      get length(): number {
+        throw new Error('accès refusé');
+      },
+    });
+    expect(sessionSupabaseLaissee()).toBe(false);
+    vi.stubGlobal('localStorage', undefined);
+    expect(sessionSupabaseLaissee()).toBe(false);
+  });
+});
+
 describe('compteActif', () => {
-  it('est faux quand le site est construit sans projet Supabase', () => {
+  it('est faux quand le site est construit sans compte (FACTURX_COMPTE absent)', () => {
     expect(compteActif()).toBe(false);
   });
 });

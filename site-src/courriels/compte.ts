@@ -15,6 +15,10 @@
  * `.Token`) ; `.Data`, que le titulaire modifie lui-même, ne sert qu'à comparer la langue. Aucun
  * e-mail ne dit combien de temps son lien ou son code vaut : cette durée est un réglage de Supabase,
  * qui peut changer sans toucher au texte.
+ *
+ * Le serveur du compte (serveur/src/auth/gabarits.ts) prend les mêmes textes et le même cadre par
+ * `courrielDuCompte` : une langue choisie d'avance, les valeurs mises à la place des variables du
+ * gabarit Go, échappées comme tout le reste, et un texte brut à côté du HTML.
  */
 import {
   bouton,
@@ -155,20 +159,75 @@ const CODE = '{{ .Token }}';
 /** La condition du gabarit : la langue connue du compte est l'anglais. */
 const EN = 'eq (printf "%v" .Data.langue) "en"';
 
+/** Ce qu'un e-mail affiche du compte : le lien (ou le code), l'adresse et la nouvelle adresse. */
+interface Valeurs {
+  lien: string;
+  code: string;
+  email: string;
+  nouvelleAdresse: string;
+}
+
+/** Les variables du gabarit Go elles-mêmes : le document que Supabase remplira. */
+const GO: Valeurs = {
+  lien: LIEN,
+  code: CODE,
+  email: '{{ .Email }}',
+  nouvelleAdresse: '{{ .NewEmail }}',
+};
+
+/**
+ * Le texte avec les adresses à la place de `{{ .Email }}` et `{{ .NewEmail }}`, en une passe : une
+ * adresse qui contiendrait le nom d'une variable n'est pas remplacée à son tour. Avec `GO`, le texte
+ * ne change pas.
+ */
+function remplir(texte: string, v: Valeurs): string {
+  return texte.replace(/\{\{ \.(Email|NewEmail) \}\}/g, (_, nom: string) =>
+    nom === 'Email' ? v.email : v.nouvelleAdresse,
+  );
+}
+
 /** Le document d'un modèle dans une langue. */
-function document(modele: Modele, lang: Langue): string {
+function document(modele: Modele, lang: Langue, v: Valeurs = GO): string {
   const t = TEXTES[modele][lang];
   const action =
     t.bouton === undefined
-      ? code(CODE)
-      : bouton(t.bouton, LIEN) + lienEnClair(INTRO_LIEN[lang], LIEN);
+      ? code(v.code)
+      : bouton(t.bouton, v.lien) + lienEnClair(INTRO_LIEN[lang], v.lien);
   return cadre({
     lang,
     preheader: t.preheader,
     entete: ENTETE,
-    contenu: titre(t.objet) + paragraphes(t.texte) + action + mention(t.mention),
+    contenu: titre(t.objet) + paragraphes(remplir(t.texte, v)) + action + mention(t.mention),
     pied: PIED,
   });
+}
+
+/** Les modèles qu'un lien suffit à remplir : tous sauf la réauthentification, qui montre un code. */
+export type ModeleALien = Exclude<Modele, 'reauthentication'>;
+
+/**
+ * Un e-mail du compte tel que le serveur du compte l'envoie : la langue choisie, `lien` sous le
+ * bouton et en clair, l'adresse du compte (`email`) et, pour un changement d'adresse, la nouvelle.
+ * Les mêmes textes et le même cadre que les modèles de Supabase ; tout ce qui est remplacé est
+ * échappé. `texte` est la version en texte brut (le message, le lien, la mention, le pied).
+ */
+export function courrielDuCompte(
+  modele: ModeleALien,
+  lang: Langue,
+  valeurs: { lien: string; email: string; nouvelleAdresse?: string },
+): { objet: string; html: string; texte: string } {
+  const t = TEXTES[modele][lang];
+  const v: Valeurs = {
+    lien: valeurs.lien,
+    code: '',
+    email: valeurs.email,
+    nouvelleAdresse: valeurs.nouvelleAdresse ?? '',
+  };
+  return {
+    objet: t.objet,
+    html: document(modele, lang, v),
+    texte: [remplir(t.texte, v), v.lien, t.mention, `-- \n${PIED}`].join('\n\n'),
+  };
 }
 
 /**

@@ -63,14 +63,65 @@ describe('analyse d’un XML CII', () => {
     expect(report.ok).toBe(false);
   });
 
-  it('refuse un document qui n’est pas du CII, sans lancer les juges', async () => {
+  it('refuse un document ni CII ni UBL, sans lancer les juges', async () => {
     const report = await analyze(
-      { filename: 'autre.xml', bytes: bytesOf('<?xml version="1.0"?><note/>') },
+      { filename: 'autre.xml', bytes: bytesOf('<?xml version="1.0"?><foo/>') },
       deps(),
     );
-    expect(report.error?.code).toBe('NOT_CII');
+    expect(report.error?.code).toBe('UNKNOWN_FORMAT');
     expect(report.judges).toHaveLength(0);
     expect(report.ok).toBe(false);
+  });
+});
+
+describe('analyse d’un XML UBL', () => {
+  const ubl = readFileSync(
+    new URL('../../packages/facturx/test/golden/ubl/simple.xml', import.meta.url),
+    'utf8',
+  );
+
+  it('reconnaît l’UBL : le SDK et le schematron CEN UBL, les juges Factur-X hors de propos', async () => {
+    const ran: SchematronId[] = [];
+    const report = await analyze(
+      { filename: 'facture.xml', bytes: bytesOf(ubl) },
+      deps({
+        runSchematron: async (id) => {
+          ran.push(id);
+          return [];
+        },
+      }),
+    );
+    expect(report.error).toBeUndefined();
+    expect(report.source.kind).toBe('ubl');
+    expect(report.document.guidelineId).toBe('urn:cen.eu:en16931:2017');
+    expect(report.profile?.id).toBe('en16931');
+    expect(ran).toEqual(['cen-ubl']);
+    const statut = Object.fromEntries(report.judges.map((j) => [j.id, j.status]));
+    expect(statut).toMatchObject({ sdk: 'ok', 'cen-ubl': 'ok', facturx: 'na' });
+    expect(report.ok).toBe(true);
+  });
+
+  it('le SDK juge l’UBL : un total faux est une anomalie', async () => {
+    const faux = ubl.replace(
+      /<cbc:TaxInclusiveAmount currencyID="EUR">([\d.]+)<\/cbc:TaxInclusiveAmount>/,
+      '<cbc:TaxInclusiveAmount currencyID="EUR">1.00</cbc:TaxInclusiveAmount>',
+    );
+    expect(faux).not.toBe(ubl);
+    const report = await analyze({ filename: 'faux.xml', bytes: bytesOf(faux) }, deps());
+    const sdk = report.judges.find((j) => j.id === 'sdk');
+    expect(sdk?.status).toBe('failed');
+    expect(sdk?.findings.map((f) => f.code)).toContain('BR-CO-15');
+    expect(report.ok).toBe(false);
+  });
+
+  it('une spécification UBL hors EN 16931 n’est pas jugée', async () => {
+    const autre = ubl.replace(
+      '<cbc:CustomizationID>urn:cen.eu:en16931:2017</cbc:CustomizationID>',
+      '<cbc:CustomizationID>urn:exemple:autre</cbc:CustomizationID>',
+    );
+    const report = await analyze({ filename: 'autre.xml', bytes: bytesOf(autre) }, deps());
+    expect(report.unsupportedProfile).toBe(true);
+    expect(report.judges).toHaveLength(0);
   });
 });
 

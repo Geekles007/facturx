@@ -1,6 +1,6 @@
 // Le miroir du brouillon vit dans IndexedDB : le faux doit exister avant l'évaluation de storage.ts.
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { tailleDuLogo } from '../files.js';
 import { t } from '../i18n.js';
 import {
@@ -13,8 +13,10 @@ import { rangSaisi, saisirRang } from '../librarypanel.js';
 import { indexedDbPersistence, utiliser } from '../storage.js';
 import { store } from '../store.js';
 import { changerLogo, retirerLogo } from './entreprise.js';
-import { refusDuLogo, supabasePersistence } from './persistence.js';
-import { compteDeTest, conservationEnMemoire, imageDeTest } from './test-aide.js';
+import { persistenceCompte, refusDuLogo } from './persistence.js';
+import { conservationEnMemoire, imageDeTest, sansServeur, serveurDuFichier } from './test-aide.js';
+
+const { compteDeTest } = serveurDuFichier();
 
 /**
  * La page Entreprise (spec § 10) : la numérotation, dont le prochain rang ne descend pas sous celui
@@ -22,8 +24,6 @@ import { compteDeTest, conservationEnMemoire, imageDeTest } from './test-aide.js
  * pèse plus de 1 Mio, si ses octets ne sont ni ceux d'un PNG ni ceux d'un JPEG (spec § 11), ou s'il
  * dépasse 2000 × 2000 pixels (Ruling 62 : la mémoire du rendu suit les pixels, pas le poids).
  */
-
-vi.mock('./client.js', () => ({ client: () => undefined }));
 
 const MIO = 1024 * 1024;
 /** Des octets qui commencent comme un GIF, une police TrueType. */
@@ -88,10 +88,10 @@ describe('la numérotation : le prochain rang ne recule pas', () => {
   });
 });
 
-describe.skipIf(!process.env.SUPABASE_URL)('la numérotation contre la pile', () => {
+describe.skipIf(sansServeur)('la numérotation contre le serveur', () => {
   test('le rang du serveur, relu ou écrit, est le plus bas qu’on puisse saisir', async () => {
-    const { sb, entrepriseId } = await compteDeTest();
-    const p = supabasePersistence(sb, entrepriseId);
+    const { serveur, entrepriseId } = await compteDeTest();
+    const p = persistenceCompte(serveur, entrepriseId);
     const lue = (await p.get<Numbering>('numbering')) as Numbering;
     expect(p.numerotationDuServeur()?.next).toBe(lue.next);
     await p.set('numbering', { ...lue, next: 25 });
@@ -138,7 +138,7 @@ describe('le logo : 1 Mio et 2000 × 2000 pixels au plus, PNG ou JPEG d’après
   });
 
   test('la conservation du compte refuse aussi un logo trop grand, avant l’envoi', async () => {
-    const p = supabasePersistence({} as never, 'e-1');
+    const p = persistenceCompte({} as never, 'e-1');
     await expect(p.setFile('logo-x', png(4096, 4000, 4000))).rejects.toMatchObject({
       code: 'FICHIER',
       detail: 'DIMENSIONS',

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>API facturx — émettre des factures Factur-X par API</title>
+<meta name="description" content="L’API facturx émet des factures Factur-X numérotées, conformes et conservées, et valide des fichiers de facture. Mode test complet, 10 factures par mois gratuites.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
+<meta property="og:title" content="API facturx">
+<meta property="og:description" content="L’API facturx émet des factures Factur-X numérotées, conformes et conservées, et valide des fichiers de facture. Mode test complet, 10 factures par mois gratuites.">
+<meta property="og:url" content="https://facturx.ibird.dev/api/">
+<link rel="canonical" href="https://facturx.ibird.dev/api/">
+<link rel="alternate" hreflang="fr" href="https://facturx.ibird.dev/api/">
+<link rel="alternate" hreflang="en" href="https://facturx.ibird.dev/en/api/">
+<link rel="alternate" hreflang="x-default" href="https://facturx.ibird.dev/api/">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#contenu">Aller au contenu</a>
+
+<header class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="../" aria-label="facturx-sdk, accueil">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><title>API facturx — émettre des factures Factur-X par API</title><path d="M4 3.5h11l5 5V20.5H4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M15 3.5v5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 12h8M8 16h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span>facturx-sdk</span>
+    </a>
+    <nav aria-label="Navigation principale">
+      <a href="../studio/">Studio</a>
+      <a href="../validateur/">Validateur</a>
+      <a data-compte href="./" aria-current="page">API</a>
+      <a href="../#preuves">Preuves</a>
+      <a href="../#code">Code</a>
+      <a href="https://github.com/Geekles007/facturx/blob/main/docs/reforme.md">Guide</a>
+    </nav>
+    <div class="nav-actions">
+      <a class="ghost lang" href="../en/api/" hreflang="en" lang="en" title="English version">EN</a>
+      <a class="ghost" href="https://github.com/Geekles007/facturx" aria-label="Dépôt GitHub">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><title>API facturx — émettre des factures Factur-X par API</title><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <a class="btn small" href="https://www.npmjs.com/package/facturx-sdk">npm</a>
+    </div>
+  </div>
+</header>
+
+<main id="contenu" class="legal api-page">
+  <div class="wrap">
+    <p class="chip"><span class="dot"></span>API v1</p>
+    <h1>Émettre vos factures Factur-X par API</h1>
+    <p class="lede">Envoyez du JSON, recevez une facture numérotée, conforme à la réforme et conservée, avec son PDF Factur-X. Depuis votre site, votre logiciel ou votre ERP, sans rien installer.</p>
+    <div class="actions">
+      <a class="btn primary" href="docs/">Lire la documentation <span aria-hidden="true">→</span></a>
+      <a class="btn" href="tarifs/">Voir les tarifs</a>
+    </div>
+
+    <pre class="api-exemple"><code>curl -X POST https://api.facturx.ibird.dev/v1/factures \
+  -H "Authorization: Bearer fx_live_votre_cle" \
+  -H "Idempotency-Key: commande-2026-118" \
+  -d '{ "client": { "nom": "Atelier Durand SARL", "siren": "732829320", … },
+        "lignes": [ { "libelle": "Site vitrine", "quantite": "1",
+                      "prix_unitaire_ht": "1200.00", "tva": "20" } ] }'
+
+→ 201  { "numero": "FA-2026-0042", "total_ttc": "1440.00", "pdf": { "url": "…" } }</code></pre>
+
+    <section id="ce-quelle-fait">
+    <h2>Ce que fait l’API</h2>
+    <div class="api-cartes">
+      <article class="api-carte">
+        <h3>Émettre</h3>
+        <p>Une facture, un acompte ou un avoir : le vendeur vient de votre profil, la demande décrit le client et les lignes. Numéro attribué sans trou, PDF Factur-X EN 16931 contrôlé avant d’être émis.</p>
+        <a href="docs/#emettre"><code>POST /v1/factures</code></a>
+      </article>
+      <article class="api-carte">
+        <h3>Valider</h3>
+        <p>Un PDF Factur-X ou un XML CII ou UBL, reçu d’un fournisseur ou produit ailleurs, jugé par les schematrons officiels et les règles françaises.</p>
+        <a href="docs/#valider"><code>POST /v1/validations</code></a>
+      </article>
+      <article class="api-carte">
+        <h3>Suivre</h3>
+        <p>Les factures émises, leur statut de paiement et leur PDF ; et dans le Studio, les mêmes factures avec les paiements et les relances.</p>
+        <a href="docs/#lire"><code>GET /v1/factures</code></a>
+      </article>
+    </div>
+    </section>
+
+    <section id="pourquoi">
+    <h2>Pourquoi facturx</h2>
+    <ul>
+    <li><b>Elle émet, elle ne fait pas que convertir.</b> Une facture numérotée et conservée, que vous retrouvez dans le Studio, et non un fichier de plus à archiver vous-même.</li>
+    <li><b>Les règles officielles, avant l’émission.</b> EN 16931 et règles françaises (BR-FR) : une facture refusée ne consomme pas de numéro, et l’erreur dit quel champ corriger.</li>
+    <li><b>Un mode test complet.</b> Mêmes contrôles qu’en live, PDF « SPÉCIMEN », rien d’écrit : intégrez sans risque.</li>
+    <li><b>Ouvert.</b> Le SDK <a href="https://www.npmjs.com/package/facturx-sdk">facturx-sdk</a> qui produit les factures est libre (MIT) ; le contrat de l’API est publié en <a href="openapi.json">OpenAPI 3.1</a>.</li>
+    </ul>
+    </section>
+
+    <section id="demarrer">
+    <h2>Démarrer en trois étapes</h2>
+    <ol>
+    <li><b>Créez un compte</b> dans le <a href="../studio/">Studio</a> et renseignez le SIREN de votre entreprise.</li>
+    <li><b>Créez une clé de test</b> (rubrique « API ») et émettez une facture d’essai : rien n’est écrit.</li>
+    <li><b>Passez en live</b> avec une clé <code>fx_live_…</code> : 10 factures par mois sont gratuites.</li>
+    </ol>
+    </section>
+
+    <section id="sommaire">
+    <h2>La documentation</h2>
+    <ul class="api-sommaire">
+    <li id="demarrage"><a href="docs/#demarrage">Premiers pas</a></li>
+    <li id="authentification"><a href="docs/#authentification">Authentification</a></li>
+    <li id="contrat"><a href="docs/#contrat">Émettre une facture : le corps de la demande</a></li>
+    <li id="test"><a href="docs/#mode-test">Le mode test</a></li>
+    <li id="lectures"><a href="docs/#lire">Lire les factures et le compte</a></li>
+    <li id="validations"><a href="docs/#valider">Valider un fichier</a></li>
+    <li id="limites"><a href="docs/#quotas">Limites et quotas</a></li>
+    <li id="erreurs"><a href="docs/#erreurs">Les erreurs</a></li>
+    </ul>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <p><b>facturx-sdk</b> · MIT · publié sur npm avec attestation de provenance</p>
+    <nav class="foot-links" aria-label="Liens secondaires">
+      <a class="foot-link" href="../">Accueil</a>
+      <a class="foot-link" href="../studio/">Studio</a>
+      <a class="foot-link" href="../validateur/">Validateur</a>
+      <a class="foot-link" href="./">API</a>
+      <a class="foot-link" href="tarifs/">Tarifs</a>
+      <a class="foot-link" href="../cgu/">CGU</a>
+      <a class="foot-link" href="../confidentialite/">Confidentialité</a>
+      <a class="foot-link" href="../sous-traitance/">Sous-traitance</a>
+      <a class="foot-link" href="https://github.com/Geekles007/facturx/blob/main/CHANGELOG.md">CHANGELOG</a>
+      <a class="foot-link" href="https://github.com/Geekles007/facturx">GitHub</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

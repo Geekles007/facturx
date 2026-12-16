@@ -56,6 +56,8 @@ export function toFacturX(app: AppInvoice): Invoice {
       ...(app.seller.siret ? { siret: app.seller.siret } : {}),
       vatId: app.seller.vat,
       ...(app.seller.legal ? { legalInfo: app.seller.legal } : {}),
+      // BR-FR-13 : l'adresse électronique du vendeur (BT-34) figure sur toute facture.
+      electronicAddress: electronicAddress0225(app.seller.siren),
       address: address(app.seller.address),
     },
     buyer: {

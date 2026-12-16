@@ -17,7 +17,7 @@
  *                          sans rien restaurer.
  *
  * Deux numéros qui donnent le même nom de fichier (`fileStem`) ne s'écrasent pas : le suivant prend
- * un suffixe tiré de l'identifiant de sa facture. Un PDF absent du Storage, ou qui n'est pas un PDF,
+ * un suffixe tiré de l'identifiant de sa facture. Un PDF absent du stockage, ou qui n'est pas un PDF,
  * ne fait pas échouer l'export : il est listé dans `compte.pdfManquants`. Toute autre erreur
  * (session, réseau après un second essai) le fait échouer : une archive à qui manqueraient des PDF
  * sans le dire ne vaudrait rien.
@@ -41,8 +41,9 @@ import { ErreurConservation } from '../persistence.js';
 import { download, fileStem } from '../pipeline.js';
 import { storage } from '../storage.js';
 import { toast } from '../store.js';
-import { client } from './client.js';
-import { estPersistenceCompte, estUnPdf, type PersistenceCompte, toutLire } from './persistence.js';
+import { codeDeConservation } from './erreurs.js';
+import { estPersistenceCompte, estUnPdf, type PersistenceCompte } from './persistence.js';
+import { ErreurServeur, serveurHttp, type TableExport } from './serveur.js';
 import { sessionRefusee } from './suivi.js';
 import { retenirExport } from './suppression.js';
 
@@ -60,7 +61,7 @@ const LIMITES_ZIP = { entrees: 0xffff, octets: 0xffffffff };
 
 type Ligne = Record<string, unknown>;
 
-/** Un PDF qui manque à l'archive, et pourquoi : absent du Storage, ou pas un PDF. */
+/** Un PDF qui manque à l'archive, et pourquoi : absent du stockage, ou pas un PDF. */
 export interface PdfManquant {
   factureId: string;
   numero: string;
@@ -165,11 +166,11 @@ export function nouvelleArchive(limites: { entrees: number; octets: number } = L
  */
 async function lirePdf(
   p: PersistenceCompte,
-  chemin: string,
+  factureId: string,
 ): Promise<Uint8Array | PdfManquant['raison']> {
   for (let essai = 1; ; essai++) {
     try {
-      const octets = await p.pdfDeFacture(chemin);
+      const octets = await p.pdfDeFacture(factureId);
       if (!octets) return 'absent';
       return estUnPdf(octets) ? octets : 'illisible';
     } catch (erreur) {
@@ -192,46 +193,52 @@ export async function construireArchive(): Promise<{
 }> {
   const p = storage;
   if (!estPersistenceCompte(p)) throw new Error(t.compte.export.sansCompte);
-  const sb = client();
-  const E = p.entrepriseId;
-  /** Toutes les lignes de `table` pour l'entreprise, dans l'ordre de `ordre`, puis de l'identifiant. */
-  const lignes = (table: string, ordre?: string) =>
-    toutLire<Ligne>((debut, fin) => {
-      const q = sb.from(table).select('*').eq('entreprise_id', E);
-      return (ordre ? q.order(ordre) : q).order('id').range(debut, fin);
-    });
-  /** La ligne unique de `table` dont `colonne` est l'entreprise. */
-  const ligne = async (table: string, colonne: string): Promise<Ligne> => {
-    const [l] = await toutLire<Ligne>((debut, fin) =>
-      sb.from(table).select('*').eq(colonne, E).range(debut, fin),
-    );
+  const serveur = serveurHttp();
+  /**
+   * Toutes les lignes de `table` pour l'entreprise, dans l'ordre que le serveur leur donne (date,
+   * puis identifiant). Un refus devient une `ErreurConservation` (`SESSION`, `RESEAU`, `REFUS`).
+   */
+  const auServeur = async <T>(appel: () => Promise<T>): Promise<T> => {
+    try {
+      return await appel();
+    } catch (e) {
+      if (!(e instanceof ErreurServeur)) throw e;
+      throw new ErreurConservation(codeDeConservation(e), e.code);
+    }
+  };
+  const lignes = (table: TableExport): Promise<Ligne[]> =>
+    auServeur(() => serveur.exporterTable(table).tout());
+  /** La ligne unique de `table` pour l'entreprise. */
+  const ligne = async (table: TableExport): Promise<Ligne> => {
+    const [l] = await lignes(table);
     // Sans ligne, ce compte n'est pas (ou plus) membre de l'entreprise.
     if (!l) throw new ErreurConservation('REFUS', 'DROITS');
     return l;
   };
-  const utilisateur = (await sb.auth.getSession()).data.session?.user;
 
-  const [sauvegarde, entreprise, numerotation, brouillons, factures, paiements, relances] =
-    await Promise.all([
-      p.dump() as Promise<DonneesSauvegarde>,
-      ligne('entreprises', 'id'),
-      ligne('numerotation', 'entreprise_id'),
-      lignes('brouillons', 'modifie_le'),
-      lignes('factures', 'emise_le'),
-      lignes('paiements', 'cree_le'),
-      lignes('relances', 'envoyee_le'),
-    ]);
-  // La ligne `membres` de l'utilisateur : la trace de son acceptation des CGU.
-  const membres = utilisateur
-    ? await toutLire<Ligne>((debut, fin) =>
-        sb
-          .from('membres')
-          .select('*')
-          .eq('entreprise_id', E)
-          .eq('user_id', utilisateur.id)
-          .range(debut, fin),
-      )
-    : [];
+  const [
+    sauvegarde,
+    compte,
+    entreprise,
+    numerotation,
+    brouillons,
+    factures,
+    paiements,
+    relances,
+    membres,
+  ] = await Promise.all([
+    p.dump() as Promise<DonneesSauvegarde>,
+    // L'adresse du compte, telle que la session la connaît.
+    auServeur(() => serveur.lireCompte()),
+    ligne('entreprises'),
+    ligne('numerotation'),
+    lignes('brouillons'),
+    lignes('factures'),
+    lignes('paiements'),
+    lignes('relances'),
+    // La ligne `membres` de l'utilisateur : la trace de son acceptation des CGU.
+    lignes('membres'),
+  ]);
 
   const zip = nouvelleArchive();
   const noms = nomsDesPdf(factures.map((f) => ({ id: String(f.id), numero: String(f.numero) })));
@@ -242,7 +249,7 @@ export async function construireArchive(): Promise<{
   let pdf = 0;
   for (let debut = 0; debut < factures.length; debut += LOT_PDF) {
     const lot = factures.slice(debut, debut + LOT_PDF);
-    const lus = await Promise.all(lot.map((f) => lirePdf(p, String(f.pdf_chemin))));
+    const lus = await Promise.all(lot.map((f) => lirePdf(p, String(f.id))));
     for (const [n, f] of lot.entries()) {
       const id = String(f.id);
       const lu = lus[n];
@@ -266,7 +273,7 @@ export async function construireArchive(): Promise<{
     data: { ...sauvegarde, files: { ...sauvegarde.files, ...pdfs } },
     compte: {
       exporteLe: new Date().toISOString(),
-      email: utilisateur?.email ?? null,
+      email: compte.email,
       membres,
       entreprise,
       numerotation,

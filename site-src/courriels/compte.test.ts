@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
-import { MODELES, type Modele, modelesDuCompte } from './compte.js';
+import { courrielDuCompte, MODELES, type Modele, modelesDuCompte } from './compte.js';
 
 /** Un fichier du dépôt, lu à partir de sa racine. */
 const lire = (chemin: string): string =>
@@ -316,5 +316,66 @@ describe('la pile locale', () => {
       (m) => m[1],
     );
     expect(sections.sort()).toEqual([...MODELES].sort());
+  });
+});
+
+describe('courrielDuCompte : les mêmes e-mails, remplis par le serveur du compte', () => {
+  const LIEN = 'https://facturx.test/studio/#action=confirmer&jeton=a.b-c&langue=fr';
+
+  test('le document de Supabase, les variables remplacées et échappées, sans action Go', () => {
+    const { objet, html } = courrielDuCompte('confirmation', 'fr', {
+      lien: LIEN,
+      email: 'a@exemple.fr',
+    });
+    expect(objet).toBe('Confirmez votre adresse e-mail');
+    expect(actions(html)).toEqual([]);
+    const attendu = parties(modeles.confirmation.html)
+      .fr.replaceAll('{{ .ConfirmationURL }}', LIEN.replaceAll('&', '&amp;'))
+      .replaceAll('{{ .Email }}', 'a@exemple.fr');
+    expect(html).toBe(attendu);
+  });
+
+  test('en anglais, le même modèle que la branche anglaise du gabarit', () => {
+    const { objet, html } = courrielDuCompte('recovery', 'en', { lien: LIEN, email: 'a@x.fr' });
+    expect(objet).toBe('Reset your password');
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain('Choose a new password');
+  });
+
+  test('le changement d’adresse cite les deux adresses', () => {
+    const { html, texte } = courrielDuCompte('email_change', 'fr', {
+      lien: LIEN,
+      email: 'ancienne@x.fr',
+      nouvelleAdresse: 'nouvelle@x.fr',
+    });
+    for (const adresse of ['ancienne@x.fr', 'nouvelle@x.fr']) {
+      expect(html).toContain(adresse);
+      expect(texte).toContain(adresse);
+    }
+  });
+
+  test('ce qui est remplacé est échappé, et ne se remplace pas à son tour', () => {
+    const { html, texte } = courrielDuCompte('email_change', 'fr', {
+      lien: 'https://x.test/"><script>',
+      email: '<b>{{ .NewEmail }}</b>',
+      nouvelleAdresse: '$& $1',
+    });
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('<b>');
+    expect(html).toContain('&lt;b&gt;{{ .NewEmail }}&lt;/b&gt;');
+    expect(html).toContain('$&amp; $1');
+    expect(texte).toContain('<b>{{ .NewEmail }}</b>');
+  });
+
+  test('le texte brut : le message, le lien, la mention et le pied', () => {
+    const { texte } = courrielDuCompte('confirmation', 'en', { lien: LIEN, email: 'a@x.fr' });
+    expect(texte).toBe(
+      [
+        'You just created a facturx account with the address a@x.fr. Confirm it to keep your invoices and send payment reminders.',
+        LIEN,
+        'Didn’t ask for this? Ignore this email: the account won’t be activated.',
+        '-- \nfacturx · facturx.ibird.dev',
+      ].join('\n\n'),
+    );
   });
 });

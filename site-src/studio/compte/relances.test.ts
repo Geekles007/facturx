@@ -1,4 +1,3 @@
-import { FunctionsFetchError, FunctionsRelayError } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { formatDate, t } from '../i18n.js';
 import { defaultCompany } from '../library.js';
@@ -16,26 +15,38 @@ import {
   preparer,
   preparerRelance,
 } from './relances.js';
+import { ErreurServeur } from './serveur.js';
 import { aujourdhuiParis, relancesDe } from './suivi.js';
 import {
-  adminDeTest,
-  compteDeTest,
   DONNEES_DE_TEST,
-  insererFacture,
+  insererFactureServeur,
   LIGNE_EN_RETARD,
-  refusDeFonction,
+  type OptionsFacture,
+  refusServeur,
+  sansServeur,
+  serveurDuFichier,
 } from './test-aide.js';
+
+const { site, compteDeTest, requete } = serveurDuFichier();
 
 /**
  * La relance d'une facture en retard : le modèle préparé dans la langue de la facture (sans pile),
  * l'adresse que le bouton laisse partir, le niveau proposé, d'où viennent les données, et ce que
- * chaque réponse de `relancer` veut dire (faux client) ; contre la pile, avec `relancer` servie et
- * le simulateur d'envoi (`BREVO_API_KEY=simule`, `FACTURX_EMETTRE=1`), le vrai contrat.
+ * chaque réponse de `relancer` veut dire (faux serveur) ; contre le serveur à nous
+ * (`FACTURX_SERVEUR_TESTS=1`) et son simulateur d'envoi (`BREVO_API_KEY=simule`), le vrai contrat.
  */
 
-/** Le client que `relances.ts` et `suivi.ts` emploient par `client()` : celui de l'essai en cours. */
-const session = vi.hoisted(() => ({ sb: undefined as unknown }));
-vi.mock('./client.js', () => ({ client: () => session.sb }));
+/** Le serveur que `relances.ts` et `suivi.ts` emploient par `serveurHttp()` : celui de l'essai. */
+const session = vi.hoisted(() => ({ serveur: undefined as unknown }));
+vi.mock('./serveur.js', async (original) => {
+  const vrai = await original<typeof import('./serveur.js')>();
+  // Avec des arguments, c'est le banc (`siteDeTest`) qui fabrique le client d'un navigateur.
+  return {
+    ...vrai,
+    serveurHttp: (...a: Parameters<typeof vrai.serveurHttp>) =>
+      a.length > 0 ? vrai.serveurHttp(...a) : session.serveur,
+  };
+});
 
 const phrases = t.compte.relance;
 
@@ -58,12 +69,12 @@ const historiqueAvant = store.get().history;
 
 afterEach(() => {
   store.set({ ui: uiAvant, history: historiqueAvant });
-  session.sb = undefined;
+  session.serveur = undefined;
 });
 
 /** Connecte la relance au client `sb`, pour l'entreprise `entrepriseId`. */
-function connecter(sb: unknown, entrepriseId: string): void {
-  session.sb = sb;
+function connecter(serveur: unknown, entrepriseId: string): void {
+  session.serveur = serveur;
   store.set((s) => ({ ui: { ...s.ui, compte: compteUi(entrepriseId), connexion: undefined } }));
 }
 
@@ -377,7 +388,7 @@ describe('le niveau et les données de la relance (sans pile)', () => {
 
 // ---------- l'envoi, faux client ----------
 
-const refusDe = refusDeFonction;
+const refusDe = refusServeur;
 
 /** Une anomalie (422) de code `code` sur `path`, avec le texte du serveur (en français). */
 const anomalie = (code: string, path: string) => ({
@@ -398,42 +409,48 @@ describe('envoyerRelance (faux client)', () => {
 
   beforeEach(() => {
     invoke.mockReset();
-    connecter({ functions: { invoke } }, 'e-1');
+    // `invoke` rend la réponse du serveur, ou l'`ErreurServeur` que le client lèverait.
+    const relancer = async (...a: unknown[]) => {
+      const r = await invoke(...a);
+      if (r instanceof ErreurServeur) throw r;
+      return r;
+    };
+    connecter({ relancer }, 'e-1');
   });
 
   test('201 : envoyée, au niveau du serveur ; l’adresse part sans ses espaces, le reste tel quel', async () => {
-    invoke.mockResolvedValueOnce({ data: { id: 'r-1', niveau: 2 }, error: null });
+    invoke.mockResolvedValueOnce({ id: 'r-1', niveau: 2 });
     expect(await envoyerRelance(ENVOI)).toEqual({ kind: 'envoyee', niveau: 2 });
     expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith('relancer', {
-      body: { ...ENVOI, destinataire: 'compta@client.fr' },
-      timeout: DELAI_RELANCE_MS,
-    });
+    expect(invoke).toHaveBeenCalledWith(
+      { ...ENVOI, destinataire: 'compta@client.fr' },
+      { delaiMs: DELAI_RELANCE_MS },
+    );
   });
 
   test('la langue du texte part avec la demande : le serveur habille l’e-mail dans cette langue', async () => {
-    invoke.mockResolvedValueOnce({ data: { id: 'r-1', niveau: 1 }, error: null });
+    invoke.mockResolvedValueOnce({ id: 'r-1', niveau: 1 });
     await envoyerRelance({ ...ENVOI, langue: 'en' });
-    expect(invoke).toHaveBeenCalledWith('relancer', {
-      body: { ...ENVOI, destinataire: 'compta@client.fr', langue: 'en' },
-      timeout: DELAI_RELANCE_MS,
-    });
+    expect(invoke).toHaveBeenCalledWith(
+      { ...ENVOI, destinataire: 'compta@client.fr', langue: 'en' },
+      { delaiMs: DELAI_RELANCE_MS },
+    );
   });
 
   test('201 `incertain` : peut-être partie, jamais « envoyée »', async () => {
-    invoke.mockResolvedValueOnce({ data: { id: 'r-1', niveau: 1, incertain: true }, error: null });
+    invoke.mockResolvedValueOnce({ id: 'r-1', niveau: 1, incertain: true });
     expect(await envoyerRelance(ENVOI)).toEqual({ kind: 'incertaine' });
   });
 
   test('pas de réponse lisible (réseau, passerelle, délai) : peut-être partie', async () => {
     const reponses = [
-      { data: null, error: new FunctionsFetchError(new TypeError('Failed to fetch')) },
-      { data: null, error: new FunctionsRelayError(new Response('', { status: 502 })) },
+      new ErreurServeur(0, 'RESEAU', 'Failed to fetch'),
+      refusDe(502, ''),
       refusDe(503, '<html>Service Unavailable</html>'),
       refusDe(504, { message: 'upstream timeout' }),
       refusDe(546, { code: 'WORKER_LIMIT', message: 'x' }),
-      { data: { id: 'r-1' }, error: null },
-      { data: null, error: null },
+      { id: 'r-1' },
+      null,
     ];
     for (const r of reponses) {
       invoke.mockResolvedValueOnce(r);
@@ -573,24 +590,26 @@ describe('envoyerRelance (faux client)', () => {
 
 // ---------- contre la pile ----------
 
-const pile = !process.env.SUPABASE_URL || process.env.FACTURX_EMETTRE !== '1';
+/** Une facture insérée pour l'entreprise, sans passer par `emettre`. */
+const insererFacture = async (entrepriseId: string, o: OptionsFacture) =>
+  insererFactureServeur(await site(), entrepriseId, o);
 
-describe.skipIf(pile)('la relance contre la pile, `relancer` servie (simulateur d’envoi)', () => {
+describe.skipIf(sansServeur)('la relance contre le serveur (simulateur d’envoi)', () => {
   const J = aujourdhuiParis();
 
   /** Un compte connecté dont l'entreprise a un nom et un SIREN : ce qu'il faut pour relancer. */
   async function relanceur(siren = '443061841') {
-    const { sb, entrepriseId } = await compteDeTest();
-    connecter(sb, entrepriseId);
-    const admin = adminDeTest();
-    const lu = await admin.from('entreprises').select('profil').eq('id', entrepriseId).single();
-    if (lu.error) throw new Error(`profil : ${lu.error.message}`);
-    const profil = (lu.data as { profil: { seller?: object } | null }).profil ?? {};
-    const ecrit = await admin
-      .from('entreprises')
-      .update({ profil: { ...profil, seller: { ...profil.seller, siren, name: 'Atelier Essai' } } })
-      .eq('id', entrepriseId);
-    if (ecrit.error) throw new Error(`profil : ${ecrit.error.message}`);
+    const { serveur, entrepriseId } = await compteDeTest();
+    connecter(serveur, entrepriseId);
+    const [lu] = await requete<{ profil: { seller?: object } | null }>(
+      'select profil from entreprises where id = $1',
+      [entrepriseId],
+    );
+    const profil = lu?.profil ?? {};
+    await requete('update entreprises set profil = $1 where id = $2', [
+      { ...profil, seller: { ...profil.seller, siren, name: 'Atelier Essai' } },
+      entrepriseId,
+    ]);
     return entrepriseId;
   }
 

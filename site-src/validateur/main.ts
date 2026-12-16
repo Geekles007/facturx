@@ -104,7 +104,12 @@ function renderJudge(judge: JudgeReport, profile: string): HTMLElement {
   // Le descriptif vient de la table par identifiant ; le nom du juge, lui, est un nom propre.
   card.append(head, el('p', 'judge-detail', t.judgeDetail[judge.id] ?? judge.detail));
   // Un juge hors de son profil le dit dans la langue de la page ; les autres notes viennent du moteur.
-  const note = judge.status === 'na' ? t.notApplicable(profile) : judge.note;
+  const note =
+    judge.status !== 'na'
+      ? judge.note
+      : judge.id === 'sdk'
+        ? t.notApplicable(profile)
+        : t.notApplicableUbl;
   if (note) card.append(el('p', 'note', note));
   if (judge.findings.length === 0 && judge.status === 'ok') {
     card.append(el('p', 'none', t.noFindings));
@@ -120,7 +125,7 @@ function describe(report: AnalysisReport): string {
   const parts = [
     report.source.filename,
     formatBytes(report.source.bytes),
-    report.source.kind === 'pdf' ? 'PDF' : 'XML',
+    { pdf: 'PDF', xml: 'XML', ubl: 'XML UBL' }[report.source.kind],
   ];
   const { businessProcessId, attachmentName } = report.document;
   const profile = profileLabel(report);

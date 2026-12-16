@@ -1,6 +1,5 @@
 // Le magasin et la conservation importent IndexedDB : le faux doit exister avant leur évaluation.
 import 'fake-indexeddb/auto';
-import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { t } from '../i18n.js';
 import {
@@ -29,12 +28,24 @@ import {
 import { issueInvoice, messageEnAttente } from '../workflows.js';
 import { emettreSurServeur, PLAFOND_CORPS } from './emission.js';
 import type { PersistenceCompte } from './persistence.js';
+import { ErreurServeur } from './serveur.js';
+import { refusServeur } from './test-aide.js';
 
-/** Le client Supabase simulé : `functions.invoke` pour l'émission, `auth.resend` pour la confirmation. */
-const faux = vi.hoisted(() => ({ invoke: vi.fn(), resend: vi.fn() }));
-vi.mock('./client.js', () => ({
-  client: () => ({ functions: { invoke: faux.invoke }, auth: { resend: faux.resend } }),
-}));
+/** Le serveur simulé : `emettre` (`faux.appel`) et `renvoyerConfirmation`. */
+const faux = vi.hoisted(() => ({ appel: vi.fn(), resend: vi.fn() }));
+vi.mock('./serveur.js', async (original) => {
+  const vrai = await original<typeof import('./serveur.js')>();
+  // `faux.appel` rend la réponse du serveur, ou l'`ErreurServeur` que le client lèverait.
+  const appeler = async (...a: unknown[]) => {
+    const r = await faux.appel(...a);
+    if (r instanceof vrai.ErreurServeur) throw r;
+    return r;
+  };
+  return {
+    ...vrai,
+    serveurHttp: () => ({ renvoyerConfirmation: faux.resend, emettre: appeler }),
+  };
+});
 
 type Brouillon = NonNullable<Loaded['draft']>;
 
@@ -188,29 +199,15 @@ function emise(
   };
 }
 
-/** Une réponse de la fonction : un succès, ou une erreur `{ code, message, details? }`. */
-const succes = (corps: unknown, status = 201) => ({
-  data: corps,
-  error: null,
-  response: new Response(null, { status }),
-});
-function erreurHttp(status: number, corps: unknown) {
-  const response = new Response(typeof corps === 'string' ? corps : JSON.stringify(corps), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-  return { data: null, error: new FunctionsHttpError(response), response };
-}
-const coupure = () => ({
-  data: null,
-  error: new FunctionsFetchError(new TypeError('Failed to fetch')),
-  response: undefined,
-});
+/** Une réponse du serveur : un succès, ou un refus `{ code, message, details? }`. */
+const succes = (corps: unknown) => corps;
+const erreurHttp = (status: number, corps: unknown) => refusServeur(status, corps);
+const coupure = () => new ErreurServeur(0, 'RESEAU', 'Failed to fetch');
 
 /** Le corps envoyé au n-ième appel, relu en JSON (les octets restent en `{ $bytes }`). */
 async function corpsEnvoye(n = 0): Promise<Record<string, unknown>> {
-  const options = faux.invoke.mock.calls[n]?.[1] as { body: Blob };
-  return JSON.parse(await options.body.text());
+  const corps = faux.appel.mock.calls[n]?.[0] as Blob;
+  return JSON.parse(await corps.text());
 }
 
 const uiAvant = store.get().ui;
@@ -251,7 +248,7 @@ function demarrer(p: PersistenceCompte): void {
 const texteDuMessage = () => store.get().ui.toast?.text ?? '';
 
 beforeEach(() => {
-  faux.invoke.mockReset();
+  faux.appel.mockReset();
   faux.resend.mockReset();
 });
 
@@ -270,15 +267,15 @@ describe('emettreSurServeur', () => {
     setForm('buyer.name', 'Client émis');
     const { form, appearance } = store.get();
     etat.historique = [emise('f-1', 'F-2026-0007', form, appearance)];
-    faux.invoke.mockImplementation(async () => {
+    faux.appel.mockImplementation(async () => {
       if (etat.enFile) etat.dansLaFile.push('emettre');
       return succes({ id: 'f-1', numero: 'F-2026-0007' });
     });
 
     expect(await emettreSurServeur()).toBe(true);
 
-    expect(faux.invoke).toHaveBeenCalledTimes(1);
-    expect(faux.invoke.mock.calls[0]?.[0]).toBe('emettre');
+    expect(faux.appel).toHaveBeenCalledTimes(1);
+    expect(faux.appel.mock.calls[0]?.[0]).toBeInstanceOf(Blob);
     const corps = await corpsEnvoye();
     expect(corps.brouillonId).toBe('b-1');
     expect(corps.version).toBe(etat.version);
@@ -307,7 +304,7 @@ describe('emettreSurServeur', () => {
     // pour une issue incertaine.
     const pendant: { enCours?: boolean; formeInchangee?: boolean; apparenceInchangee?: boolean } =
       {};
-    faux.invoke.mockImplementation(async () => {
+    faux.appel.mockImplementation(async () => {
       pendant.enCours = store.get().ui.emissionEnCours;
       setForm('lines[0].quantity', '99');
       updateForm<string>('buyer.name', (n) => `${n}, modifié`);
@@ -328,7 +325,7 @@ describe('emettreSurServeur', () => {
     demarrer(p);
     const { form, appearance } = store.get();
     etat.historique = [emise('f-1', 'F-2026-0007', form, appearance)];
-    faux.invoke.mockImplementation(async () => {
+    faux.appel.mockImplementation(async () => {
       store.set((s) => ({ ui: { ...s.ui, conflit: 'supprime' } }));
       return succes({ id: 'f-1', numero: 'F-2026-0007' });
     });
@@ -342,7 +339,7 @@ describe('emettreSurServeur', () => {
     const party = structuredClone(store.get().form.buyer);
     const client: ClientRecord = { uid: 'client-7', party, updatedAt: '2026-11-01T00:00:00.000Z' };
     store.set({ clients: [client] });
-    faux.invoke.mockResolvedValue(coupure());
+    faux.appel.mockResolvedValue(coupure());
     await emettreSurServeur();
     expect((await corpsEnvoye()).clientId).toBe('client-7');
   });
@@ -352,7 +349,7 @@ describe('emettreSurServeur', () => {
     demarrer(p);
     const party = { ...structuredClone(store.get().form.buyer), siren: '732829320' };
     store.set({ clients: [{ uid: 'client-8', party, updatedAt: '2026-11-01T00:00:00.000Z' }] });
-    faux.invoke.mockResolvedValue(coupure());
+    faux.appel.mockResolvedValue(coupure());
     for (const [n, siren] of ['732.829.320', '732-829-320', '732 829 320'].entries()) {
       setForm('buyer.siren', siren);
       await emettreSurServeur();
@@ -370,7 +367,7 @@ describe('emettreSurServeur', () => {
         { uid: 'c-ni', party: { ...acheteur, siren: 'NI123456' }, updatedAt: '2026-11-01' },
       ],
     });
-    faux.invoke.mockResolvedValue(coupure());
+    faux.appel.mockResolvedValue(coupure());
     setForm('buyer.siren', 'ni-123.456');
     await emettreSurServeur();
     expect((await corpsEnvoye()).clientId).toBe('c-ni');
@@ -381,9 +378,9 @@ describe('emettreSurServeur', () => {
     try {
       const { p } = fausseConservation();
       demarrer(p);
-      faux.invoke.mockReturnValue(new Promise(() => undefined));
+      faux.appel.mockReturnValue(new Promise(() => undefined));
       const emission = emettreSurServeur();
-      await vi.waitFor(() => expect(faux.invoke).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(faux.appel).toHaveBeenCalledTimes(1));
       expect(store.get().ui.emissionEnCours).toBe(true);
       await vi.advanceTimersByTimeAsync(59_000);
       expect(store.get().ui.emissionEnCours).toBe(true);
@@ -392,7 +389,7 @@ describe('emettreSurServeur', () => {
       expect(store.get().ui.emissionEnCours).toBe(false);
       expect(texteDuMessage()).toBe(t.compte.emission.incertain);
       // L'appel lui-même est borné aussi (le fetch est abandonné au même délai).
-      expect(faux.invoke.mock.calls[0]?.[1]).toMatchObject({ timeout: 60_000 });
+      expect(faux.appel.mock.calls[0]?.[1]).toMatchObject({ delaiMs: 60_000 });
     } finally {
       vi.useRealTimers();
     }
@@ -404,14 +401,14 @@ describe('emettreSurServeur', () => {
     const { form, appearance } = store.get();
     etat.historique = [emise('f-1', 'F-2026-0007', form, appearance)];
     let repondre: (v: unknown) => void = () => undefined;
-    faux.invoke.mockReturnValue(
+    faux.appel.mockReturnValue(
       new Promise((resolve) => {
         repondre = resolve;
       }),
     );
     const premier = emettreSurServeur();
     const second = emettreSurServeur();
-    await vi.waitFor(() => expect(faux.invoke).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(faux.appel).toHaveBeenCalledTimes(1));
     const ouvertures: (string | undefined)[] = [];
     const desabonner = store.subscribe(() => {
       const issued = store.get().ui.issued;
@@ -421,7 +418,7 @@ describe('emettreSurServeur', () => {
     expect(await premier).toBe(true);
     expect(await second).toBe(false);
     desabonner();
-    expect(faux.invoke).toHaveBeenCalledTimes(1);
+    expect(faux.appel).toHaveBeenCalledTimes(1);
     expect(etat.emis).toEqual(['b-1']);
     expect(ouvertures).toEqual(['f-1']);
   });
@@ -430,7 +427,7 @@ describe('emettreSurServeur', () => {
     const { p, etat } = fausseConservation();
     demarrer(p);
     const avant = store.get().form;
-    faux.invoke.mockResolvedValue(coupure());
+    faux.appel.mockResolvedValue(coupure());
     expect(await emettreSurServeur()).toBe(false);
     expect(etat.emis).toEqual([]);
     expect(store.get().form).toBe(avant);
@@ -441,7 +438,7 @@ describe('emettreSurServeur', () => {
   test('réponse perdue mais facture émise : retrouvée par son brouillon, ouverte', async () => {
     const { p, etat } = fausseConservation();
     demarrer(p);
-    faux.invoke.mockResolvedValue(coupure());
+    faux.appel.mockResolvedValue(coupure());
     etat.factureDuBrouillon = { id: 'f-9', numero: 'F-2026-0009' };
     // L'historique ne se relit pas : la facture est reconstituée de ce qui a été envoyé.
     etat.historique = new Error('réseau');
@@ -458,7 +455,7 @@ describe('emettreSurServeur', () => {
     const { p, etat } = fausseConservation();
     demarrer(p);
     const avant = store.get().form;
-    faux.invoke.mockResolvedValue(
+    faux.appel.mockResolvedValue(
       erreurHttp(409, { code: 'BROUILLON_MODIFIE', message: 'Le brouillon a changé.' }),
     );
     expect(await emettreSurServeur()).toBe(false);
@@ -473,7 +470,7 @@ describe('emettreSurServeur', () => {
   test('ANOMALIES sans anomalie lisible : un message, pas d’onglet Contrôle vide', async () => {
     const { p } = fausseConservation();
     demarrer(p);
-    faux.invoke.mockResolvedValue(
+    faux.appel.mockResolvedValue(
       erreurHttp(422, { code: 'ANOMALIES', message: '', details: [{ code: 1 }] }),
     );
     expect(await emettreSurServeur()).toBe(false);
@@ -489,18 +486,14 @@ describe('emettreSurServeur', () => {
     const { p } = fausseConservation();
     demarrer(p);
     vi.stubGlobal('location', { origin: 'http://localhost:8080' });
-    faux.invoke.mockResolvedValue(erreurHttp(403, { code: 'NON_CONFIRME', message: '' }));
+    faux.appel.mockResolvedValue(erreurHttp(403, { code: 'NON_CONFIRME', message: '' }));
     expect(await emettreSurServeur()).toBe(false);
     const message = store.get().ui.toast;
     expect(message?.text).toBe(`${t.compte.erreurs.nonConfirme} ${t.compte.emission.aucunNumero}`);
     expect(message?.action?.label).toBe(t.compte.emission.renvoyer);
-    faux.resend.mockResolvedValue({ data: {}, error: null });
+    faux.resend.mockResolvedValue(undefined);
     await message?.action?.run();
-    expect(faux.resend).toHaveBeenCalledWith({
-      type: 'signup',
-      email: COMPTE.email,
-      options: { emailRedirectTo: 'http://localhost:8080/studio/' },
-    });
+    expect(faux.resend).toHaveBeenCalledWith(COMPTE.email);
     expect(texteDuMessage()).toBe(t.compte.emission.confirmationRenvoyee(COMPTE.email));
   });
 
@@ -509,7 +502,7 @@ describe('emettreSurServeur', () => {
     demarrer(p);
     etat.preparationLeve = true;
     expect(await emettreSurServeur()).toBe(false);
-    expect(faux.invoke).not.toHaveBeenCalled();
+    expect(faux.appel).not.toHaveBeenCalled();
     expect(texteDuMessage()).toBe(
       `${t.compte.emission.erreurLocale} ${t.compte.emission.aucunNumero}`,
     );
@@ -519,7 +512,7 @@ describe('emettreSurServeur', () => {
   test('une erreur du Studio après l’envoi : l’issue est dite incertaine', async () => {
     const { p } = fausseConservation();
     demarrer(p);
-    faux.invoke.mockImplementation(async () => {
+    faux.appel.mockImplementation(async () => {
       throw new Error('après l’envoi');
     });
     expect(await emettreSurServeur()).toBe(false);
@@ -536,7 +529,7 @@ describe('emettreSurServeur', () => {
     utiliser(indexedDbPersistence);
     expect(await emettreSurServeur()).toBe(false);
     expect(texteDuMessage()).toBe(t.compte.emission.indisponible);
-    expect(faux.invoke).not.toHaveBeenCalled();
+    expect(faux.appel).not.toHaveBeenCalled();
   });
 
   test('ANOMALIES : l’onglet Contrôle s’ouvre sur le champ en cause (focusField), anomalies gardées', async () => {
@@ -546,7 +539,7 @@ describe('emettreSurServeur', () => {
       { code: 'ORIGINE', path: 'references.precedingInvoices[0].id', message: 'Inconnue.' },
       { code: 'GLYPH_MISSING', path: 'appearance.font', message: 'ŋ absent.' },
     ];
-    faux.invoke.mockResolvedValue(
+    faux.appel.mockResolvedValue(
       erreurHttp(422, { code: 'ANOMALIES', message: '', details: issues }),
     );
     const { form, appearance } = store.get();
@@ -561,7 +554,7 @@ describe('emettreSurServeur', () => {
   test('AVOIR_DEVISE : le champ de la devise, et la phrase qui dit pourquoi', async () => {
     const { p } = fausseConservation();
     demarrer(p);
-    faux.invoke.mockResolvedValue(
+    faux.appel.mockResolvedValue(
       erreurHttp(422, {
         code: 'ANOMALIES',
         message: '',
@@ -588,7 +581,7 @@ describe('emettreSurServeur', () => {
   test('DATE : les dates admises, et le champ de la date', async () => {
     const { p } = fausseConservation();
     demarrer(p);
-    faux.invoke.mockResolvedValue(
+    faux.appel.mockResolvedValue(
       erreurHttp(409, {
         code: 'DATE',
         message: '',
@@ -606,7 +599,7 @@ describe('emettreSurServeur', () => {
   test('401 : la connexion s’ouvre, la saisie reste', async () => {
     const { p } = fausseConservation();
     demarrer(p);
-    faux.invoke.mockResolvedValue(erreurHttp(401, { code: 'SESSION', message: '' }));
+    faux.appel.mockResolvedValue(erreurHttp(401, { code: 'SESSION', message: '' }));
     expect(await emettreSurServeur()).toBe(false);
     expect(store.get().ui.compte?.session).toBe('expiree');
     expect(store.get().ui.connexion).toBe('connexion');
@@ -615,14 +608,14 @@ describe('emettreSurServeur', () => {
   test('500 INTERNE : un message avec l’identifiant ; 5xx sans réponse lisible : issue incertaine', async () => {
     const { p } = fausseConservation();
     demarrer(p);
-    faux.invoke.mockResolvedValue(
+    faux.appel.mockResolvedValue(
       erreurHttp(500, { code: 'INTERNE', message: '', details: { requete: 'r-1' } }),
     );
     expect(await emettreSurServeur()).toBe(false);
     expect(texteDuMessage()).toBe(
       `${t.compte.erreurs.interne('r-1')} ${t.compte.emission.aucunNumero}`,
     );
-    faux.invoke.mockResolvedValue(erreurHttp(504, '<html>Gateway Timeout</html>'));
+    faux.appel.mockResolvedValue(erreurHttp(504, '<html>Gateway Timeout</html>'));
     expect(await emettreSurServeur()).toBe(false);
     expect(texteDuMessage()).toBe(t.compte.emission.incertain);
   });
@@ -644,7 +637,7 @@ describe('emettreSurServeur', () => {
       },
     ]);
     expect(await emettreSurServeur()).toBe(false);
-    expect(faux.invoke).not.toHaveBeenCalled();
+    expect(faux.appel).not.toHaveBeenCalled();
     expect(texteDuMessage()).toBe(`${t.compte.emission.tropGros} ${t.compte.emission.aucunNumero}`);
   });
 
@@ -654,7 +647,7 @@ describe('emettreSurServeur', () => {
     setForm('buyer.name', 'Saisie non envoyée');
     etat.refus = 'RESEAU';
     expect(await emettreSurServeur()).toBe(false);
-    expect(faux.invoke).not.toHaveBeenCalled();
+    expect(faux.appel).not.toHaveBeenCalled();
     expect(texteDuMessage()).toBe(
       `${t.compte.emission.nonEnregistre.reseau} ${t.compte.emission.aucunNumero}`,
     );
@@ -667,7 +660,7 @@ describe('emettreSurServeur', () => {
     // Rien de neuf à l'écran, mais l'enregistrement qui précède l'émission ne passe pas.
     etat.refus = 'SESSION';
     expect(await emettreSurServeur()).toBe(false);
-    expect(faux.invoke).not.toHaveBeenCalled();
+    expect(faux.appel).not.toHaveBeenCalled();
     expect(texteDuMessage()).toBe(
       `${t.compte.emission.nonEnregistre.session} ${t.compte.emission.aucunNumero}`,
     );
@@ -683,7 +676,7 @@ describe('emettreSurServeur', () => {
       const emission = emettreSurServeur();
       await vi.advanceTimersByTimeAsync(60_000);
       expect(await emission).toBe(false);
-      expect(faux.invoke).not.toHaveBeenCalled();
+      expect(faux.appel).not.toHaveBeenCalled();
       expect(texteDuMessage()).toBe(
         `${t.compte.emission.nonEnregistre.delai} ${t.compte.emission.aucunNumero}`,
       );
@@ -700,7 +693,7 @@ describe('emettreSurServeur', () => {
       const { p, etat } = fausseConservation();
       demarrer(p);
       etat.historiqueBloque = true;
-      faux.invoke.mockResolvedValue(succes({ id: 'f-5', numero: 'F-2026-0005' }));
+      faux.appel.mockResolvedValue(succes({ id: 'f-5', numero: 'F-2026-0005' }));
       const emission = emettreSurServeur();
       await vi.advanceTimersByTimeAsync(15_000);
       expect(await emission).toBe(true);
@@ -723,7 +716,7 @@ describe('emettreSurServeur', () => {
       etat.lenteurEcriture = 59_000;
       etat.lenteurFile = 59_000;
       let repondre: (v: unknown) => void = () => undefined;
-      faux.invoke.mockReturnValue(
+      faux.appel.mockReturnValue(
         new Promise((r) => {
           repondre = r;
         }),
@@ -757,7 +750,7 @@ describe('emettreSurServeur', () => {
       etat.lenteurEcriture = 59_000;
       etat.lenteurFile = 50_000;
       etat.historiqueBloque = true;
-      faux.invoke.mockResolvedValue(succes({ id: 'f-7', numero: 'F-2026-0007' }));
+      faux.appel.mockResolvedValue(succes({ id: 'f-7', numero: 'F-2026-0007' }));
       const emission = emettreSurServeur();
       await vi.advanceTimersByTimeAsync(120_500);
       // Le brouillon est quitté : on n'abandonne plus, l'éditeur reste figé, rien ne se tape.
@@ -788,7 +781,7 @@ describe('emettreSurServeur', () => {
       etat.lenteurEcriture = 59_000;
       etat.lenteurFile = 59_000;
       etat.lenteurEmis = 30_000;
-      faux.invoke.mockResolvedValue(succes({ id: 'f-8', numero: 'F-2026-0008' }));
+      faux.appel.mockResolvedValue(succes({ id: 'f-8', numero: 'F-2026-0008' }));
       const emission = emettreSurServeur();
       await vi.advanceTimersByTimeAsync(121_000);
       expect(store.get().ui.emissionEnCours).toBe(true);
@@ -808,7 +801,7 @@ describe('emettreSurServeur', () => {
       etat.lenteurEcriture = 59_000;
       etat.lenteurFile = 59_000;
       let repondre: (v: unknown) => void = () => undefined;
-      faux.invoke.mockReturnValue(
+      faux.appel.mockReturnValue(
         new Promise((r) => {
           repondre = r;
         }),
@@ -821,14 +814,14 @@ describe('emettreSurServeur', () => {
       etat.lenteurFile = 0;
       expect(await emettreSurServeur()).toBe(false);
       expect(texteDuMessage()).toBe(t.compte.emission.precedenteEnCours);
-      expect(faux.invoke).toHaveBeenCalledTimes(1);
+      expect(faux.appel).toHaveBeenCalledTimes(1);
       expect(store.get().ui.emissionEnCours).toBe(false);
       // Une fois l'appel revenu, on peut réessayer (le serveur rejouerait la même facture).
       repondre(coupure());
       await vi.advanceTimersByTimeAsync(60_000);
-      faux.invoke.mockResolvedValue(coupure());
+      faux.appel.mockResolvedValue(coupure());
       await emettreSurServeur();
-      expect(faux.invoke).toHaveBeenCalledTimes(2);
+      expect(faux.appel).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
@@ -856,7 +849,7 @@ describe('emettreSurServeur', () => {
     // rechargé, par exemple) fait recommencer l'enregistrement, et c'est lui qui part.
     etat.pendantEcriture = () =>
       store.set((s) => ({ form: { ...s.form, buyer: { ...s.form.buyer, name: 'Rechargé' } } }));
-    faux.invoke.mockResolvedValue(coupure());
+    faux.appel.mockResolvedValue(coupure());
     await emettreSurServeur();
     const corps = await corpsEnvoye();
     expect((corps.invoice as { buyer: { name: string } }).buyer.name).toBe('Rechargé');
@@ -871,7 +864,7 @@ describe('emettreSurServeur', () => {
     demarrer(p);
     store.set((s) => ({ ui: { ...s.ui, sample: true } }));
     expect(await emettreSurServeur()).toBe(false);
-    expect(faux.invoke).not.toHaveBeenCalled();
+    expect(faux.appel).not.toHaveBeenCalled();
     expect(texteDuMessage()).toBe(t.compte.emission.exemple);
   });
 
@@ -880,10 +873,10 @@ describe('emettreSurServeur', () => {
     demarrer(p);
     const { form, appearance } = store.get();
     etat.historique = [emise('f-1', 'F-2026-0007', form, appearance)];
-    faux.invoke.mockResolvedValue(succes({ id: 'f-1', numero: 'F-2026-0007' }));
+    faux.appel.mockResolvedValue(succes({ id: 'f-1', numero: 'F-2026-0007' }));
     const assets = { fonts: { regular: new Uint8Array(), bold: new Uint8Array() } };
     expect(await issueInvoice(assets, { record: true })).toBe(true);
-    expect(faux.invoke).toHaveBeenCalledTimes(1);
+    expect(faux.appel).toHaveBeenCalledTimes(1);
     expect(store.get().ui.issued).toBe('f-1');
   });
 });

@@ -416,7 +416,7 @@ async function exporterMesDonnees(): Promise<void> {
  * « Se connecter » et « Créer un compte gratuit », ou le menu du compte connecté (les brouillons
  * sont dans la navigation du compte) : importer les données de ce navigateur (pas pendant une
  * suppression demandée), exporter les siennes, se déconnecter. Rien de tout cela n'existe dans un
- * site construit sans projet Supabase.
+ * site construit sans compte (`FACTURX_COMPTE`).
  */
 function CompteBoutons() {
   const compte = useStudio((s) => s.ui.compte);
@@ -518,7 +518,7 @@ function NavigationALaDemande() {
   );
 }
 
-/** Charge le dialogue de connexion, et avec lui `supabase-js`, à la première ouverture. */
+/** Charge le dialogue de connexion, et avec lui le code du compte, à la première ouverture. */
 function ConnexionALaDemande() {
   const volet = useStudio((s) => s.ui.connexion);
   const [Dialogue, setDialogue] = useState<ComponentType>();
@@ -529,7 +529,7 @@ function ConnexionALaDemande() {
       () => {
         // Rouvrir la boîte réimporterait la même adresse, en vain : recharger la page.
         fragmentNonCharge(t.compte.errors.loadFailed);
-        ui({ connexion: undefined });
+        ui({ connexion: undefined, avisConnexion: undefined });
       },
     );
   }, [volet, Dialogue]);
