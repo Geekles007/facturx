@@ -126,7 +126,7 @@
             }
           },
           "402": {
-            "description": "Quota du mois atteint (`QUOTA`, `QUOTA_VALIDATIONS`) ou offre inactive (`ABONNEMENT`).",
+            "description": "Quota du mois atteint (`QUOTA`) ou offre inactive (`ABONNEMENT`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -539,16 +539,6 @@
           },
           "401": {
             "description": "Clé absente, inconnue ou révoquée (`CLE`).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "402": {
-            "description": "Quota du mois atteint (`QUOTA`, `QUOTA_VALIDATIONS`) ou offre inactive (`ABONNEMENT`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1255,8 +1245,12 @@
         ],
         "properties": {
           "quota": {
-            "type": "integer",
-            "minimum": 0
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Le plafond du mois ; `null` : sans plafond (les validations)."
           },
           "consommees": {
             "type": "integer",
@@ -1425,7 +1419,6 @@
               "CLE",
               "ABONNEMENT",
               "QUOTA",
-              "QUOTA_VALIDATIONS",
               "NON_CONFIRME",
               "SUPPRESSION",
               "PROFIL",

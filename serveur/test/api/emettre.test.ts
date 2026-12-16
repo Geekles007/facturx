@@ -251,18 +251,52 @@ describe('POST /v1/factures : idempotence', () => {
 });
 
 describe('POST /v1/factures : quota', () => {
-  it('quota : 10 émissions, la 11e 402 QUOTA', async () => {
-    const { cle } = await compteEtCle();
-    for (let i = 0; i < 10; i++) expect((await emettre(cle)).status).toBe(201);
+  /** Le quota de Découverte (`OFFRES.decouverte.factures`). */
+  const QUOTA = 1000;
+
+  /**
+   * Remplit le mois de `n` factures `api` de plus, copies de la dernière émise sous des numéros
+   * `REMPLI-…` : émettre 1 000 factures une à une rendrait le test trop long.
+   */
+  async function remplir(entrepriseId: string, n: number): Promise<void> {
+    await base(
+      (q) => q`
+        insert into factures
+        select (jsonb_populate_record(
+          null::factures,
+          to_jsonb(f) || jsonb_build_object(
+            'id', gen_random_uuid(),
+            'numero', 'REMPLI-' || g,
+            'brouillon_id', null,
+            'cle_idempotence', null
+          )
+        )).*
+          from (select * from factures where entreprise_id = ${entrepriseId}
+                 order by emise_le desc limit 1) f,
+               generate_series(1, ${n}) g`,
+    );
+  }
+
+  it('quota : la 1 000e émission passe, la 1 001e 402 QUOTA', async () => {
+    const { compte, cle } = await compteEtCle();
+    expect((await emettre(cle)).status).toBe(201);
+    await remplir(compte.entrepriseId, QUOTA - 2);
+    expect((await emettre(cle)).status).toBe(201);
     const { status, corps } = await emettre(cle);
     expect(status).toBe(402);
-    expect(corps).toMatchObject({ code: 'QUOTA', details: { quota: 10, consommees: 10 } });
-    const compte = (await (await appelerApi('GET', '/v1/compte', cle)).json()) as Corps;
-    expect(compte.factures).toEqual({ quota: 10, consommees: 10 });
+    expect(corps).toMatchObject({ code: 'QUOTA', details: { quota: QUOTA, consommees: QUOTA } });
+    const lu = (await (await appelerApi('GET', '/v1/compte', cle)).json()) as Corps;
+    expect(lu.factures).toEqual({ quota: QUOTA, consommees: QUOTA });
   });
 
-  it('quota sous concurrence : 11 appels, 10 factures, numéros sans trou', async () => {
+  it('quota sous concurrence : 11 appels pour 10 places, numéros sans trou', async () => {
     const { compte, cle } = await compteEtCle();
+    expect((await emettre(cle)).status).toBe(201);
+    await remplir(compte.entrepriseId, QUOTA - 11);
+    const [avant] = await base(
+      (q) => q<{ prochain: number }[]>`
+        select prochain from numerotation where entreprise_id = ${compte.entrepriseId}`,
+    );
     const reponses = await Promise.all(Array.from({ length: 11 }, () => emettre(cle)));
     const statuts = reponses.map((r) => r.status).sort();
     expect(statuts).toEqual([...Array(10).fill(201), 402]);
@@ -270,18 +304,21 @@ describe('POST /v1/factures : quota', () => {
       (q) => q<{ prochain: number }[]>`
         select prochain from numerotation where entreprise_id = ${compte.entrepriseId}`,
     );
-    const lignes = await factures(compte.entrepriseId);
-    expect(lignes).toHaveLength(10);
+    expect((n?.prochain as number) - (avant?.prochain as number)).toBe(10);
+    const emises = (await factures(compte.entrepriseId)).filter(
+      (l) => !String(l.numero).startsWith('REMPLI-'),
+    );
+    expect(emises).toHaveLength(11);
     // Les numéros de la numérotation, consécutifs : prochain a avancé de 10 exactement.
     const jour = aujourdhui();
     const [g] = await base(
       (q) => q<{ gabarit: string }[]>`
         select gabarit from numerotation where entreprise_id = ${compte.entrepriseId}`,
     );
-    const attendus = Array.from({ length: 10 }, (_, i) =>
-      formatNumber(g?.gabarit as string, (n?.prochain as number) - 10 + i, jour),
+    const attendus = Array.from({ length: 11 }, (_, i) =>
+      formatNumber(g?.gabarit as string, (n?.prochain as number) - 11 + i, jour),
     ).sort();
-    expect(lignes.map((l) => l.numero).sort()).toEqual(attendus);
+    expect(emises.map((l) => l.numero).sort()).toEqual(attendus);
   });
 });
 

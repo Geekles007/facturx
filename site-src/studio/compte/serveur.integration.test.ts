@@ -165,8 +165,8 @@ describe.skipIf(process.env.FACTURX_SERVEUR_TESTS !== '1')(
         const usage = await serveur.usageApi();
         expect(usage).toMatchObject({
           offre: 'decouverte',
-          factures: { quota: 10, consommees: 0 },
-          validations: { quota: 100, consommees: 0 },
+          factures: { quota: 1000, consommees: 0 },
+          validations: { quota: null, consommees: 0 },
           cles_live: { quota: 1, actives: 1 },
         });
         // Révoquer : la clé reste listée, datée ; une seconde fois ne change rien.

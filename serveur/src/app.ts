@@ -76,7 +76,6 @@ export type CodeErreur =
   | 'CLE'
   | 'ABONNEMENT'
   | 'QUOTA'
-  | 'QUOTA_VALIDATIONS'
   | 'IDEMPOTENCE'
   | 'PROFIL'
   | 'TAILLE'

@@ -3,8 +3,8 @@
  * officielles, sans rien émettre ni conserver.
  *
  * L'ordre : `Content-Type` (PDF ou XML, sinon 415 `TYPE`), corps lu en octets (PDF 10 Mio, XML
- * 2 Mio, 413 `TAILLE`), quota du mois décompté (402 `QUOTA_VALIDATIONS`) — un fichier illisible a
- * consommé le service et compte —, puis l'analyse (`ValidateurDeFichiers`, dans un travailleur). Un
+ * 2 Mio, 413 `TAILLE`), validation décomptée pour le mois — sans plafond (D82) ; un fichier illisible
+ * a consommé le service et compte —, puis l'analyse (`ValidateurDeFichiers`, dans un travailleur). Un
  * fichier qu'on ne lit pas comme une facture répond 422 : `AUCUN_XML`, `XML_ILLISIBLE`,
  * `FORMAT_INCONNU`.
  *
@@ -27,7 +27,7 @@ import type { RapportDeValidation } from '../validateur.js';
 import { AnalyseRefusee, PLAFOND_XML } from '../validateur-commun.js';
 import type { EnvApi } from './authentification.js';
 import { erreurApi } from './erreurs.js';
-import { OFFRES, type OffreActive, offreActive } from './offres.js';
+import { type OffreActive, offreActive } from './offres.js';
 
 type Format = 'facturx-pdf' | 'cii' | 'ubl';
 
@@ -67,23 +67,19 @@ function libelleHorsRegles(guideline: string): string | undefined {
 }
 
 /**
- * Décompte une validation de la période : `insert … on conflict` atomique, qui n'incrémente pas
- * au-delà du quota. Faux si le quota est déjà atteint.
+ * Décompte une validation de la période : `insert … on conflict` atomique. Aucune offre ne plafonne
+ * les validations (D82) : le compteur sert l'usage affiché, il ne refuse rien.
  */
 export async function compterValidation(
   q: Sql,
   entrepriseId: string,
   periode: OffreActive,
-  quota: number,
-): Promise<boolean> {
-  const lignes = await q<{ nombre: number }[]>`
+): Promise<void> {
+  await q`
     insert into public.compteurs_validations (entreprise_id, periode_debut, nombre)
-    select ${entrepriseId}, ${periode.periodeDebut}::date, 1 where ${quota} > 0
+    values (${entrepriseId}, ${periode.periodeDebut}::date, 1)
     on conflict (entreprise_id, periode_debut) do update
-      set nombre = public.compteurs_validations.nombre + 1
-      where public.compteurs_validations.nombre < ${quota}
-    returning nombre`;
-  return lignes.length > 0;
+      set nombre = public.compteurs_validations.nombre + 1`;
 }
 
 /**
@@ -238,19 +234,7 @@ export function validations(deps: Dependances): Hono<EnvApi> {
 
     const { entrepriseId } = c.get('appelant');
     const periode = await offreActive(deps.sql, entrepriseId, aujourdhui(c.req.raw, deps.config));
-    const quota = OFFRES[periode.offre].validations;
-    const decompte = await systeme(deps.sql, async (q) => {
-      if (await compterValidation(q, entrepriseId, periode, quota)) return undefined;
-      const [ligne] = await q<{ nombre: number }[]>`
-        select nombre from public.compteurs_validations
-         where entreprise_id = ${entrepriseId} and periode_debut = ${periode.periodeDebut}::date`;
-      return ligne?.nombre ?? 0;
-    });
-    if (decompte !== undefined) {
-      return erreurApi(402, 'QUOTA_VALIDATIONS', 'Le quota de validations du mois est atteint.', {
-        details: { quota, consommees: decompte },
-      });
-    }
+    await systeme(deps.sql, (q) => compterValidation(q, entrepriseId, periode));
 
     const journaliser = (format: Format | null, valide: boolean) =>
       console.log(

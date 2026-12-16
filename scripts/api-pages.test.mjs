@@ -106,14 +106,18 @@ describe.each([
     for (const [offre, q] of Object.entries(OFFRES)) {
       const carte = carteDe(tarifs, offre);
       expect(carte, offre).toContain(`>${nombre(q.factures, langue)}<`);
-      expect(carte, offre).toContain(`>${nombre(q.validations, langue)}<`);
+      // Les validations n'ont pas de plafond (D82) : aucune carte n'en affiche un nombre.
+      expect(carte, offre).toContain(
+        langue === 'fr' ? 'Validations <b>sans plafond</b>' : '<b>Unlimited</b> validations',
+      );
+      expect(carte, offre).not.toMatch(/validations (par mois|per month)/);
       expect(carte, offre).toContain(`>${q.clesLive}<`);
     }
     for (const [offre, prix] of [
       ['decouverte', 0],
-      ['starter', 29],
-      ['pro', 119],
-      ['business', 399],
+      ['starter', 9],
+      ['pro', 29],
+      ['business', 79],
     ]) {
       expect(carteDe(tarifs, offre), offre).toContain(`${euro(prix)}`);
     }

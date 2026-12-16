@@ -397,7 +397,7 @@ while True:
 
     <section id="compte">
     <h2>The account: <code>GET /v1/compte</code></h2>
-    <p>The company, the plan, the key’s mode, the current period (calendar month, Paris time) and what has been used. Handy to check a key or watch a quota.</p>
+    <p>The company, the plan, the key’s mode, the current period (calendar month, Paris time) and what has been used. Handy to check a key or watch a quota. Validations have no cap: their <code>quota</code> is <code>null</code>, and <code>consommees</code> counts them for information.</p>
     <pre><code>curl https://api.facturx.ibird.dev/v1/compte \
   -H "Authorization: Bearer $FACTURX_KEY"</code></pre>
     <pre><code>{
@@ -405,8 +405,8 @@ while True:
   "offre": "decouverte",
   "mode": "live",
   "periode": { "debut": "2026-12-01", "fin": "2027-01-01" },
-  "factures": { "quota": 10, "consommees": 3 },
-  "validations": { "quota": 100, "consommees": 12 }
+  "factures": { "quota": 1000, "consommees": 3 },
+  "validations": { "quota": null, "consommees": 12 }
 }</code></pre>
     </section>
 
@@ -474,8 +474,8 @@ for check in verdict["controles"]:
     <li>The verdict <code>valide</code> is true when no judge reports an <code>erreur</code>. The judges are <code>sdk</code>, <code>schematron-en16931</code>, <code>schematron-facturx</code>, <code>schematron-facturx-basicwl</code>, <code>schematron-facturx-extended</code>, <code>schematron-extended-ctc-fr</code> and <code>regles-francaises</code>; severities are <code>erreur</code> (error), <code>avertissement</code> (warning) and <code>toleree</code> (tolerated).</li>
     <li>Profiles checked: EN 16931, BASIC WL, EXTENDED and EXTENDED-CTC-FR in CII, EN 16931 in UBL. A profile without an official rule set (MINIMUM, BASIC, UBL outside EN 16931) returns 200 with <code>valide: false</code> and a <code>profil</code> check that says which profiles are checked.</li>
     <li><b>The PDF’s PDF/A-3 conformance is not checked</b>: only the embedded XML is judged.</li>
-    <li>A PDF is 10 MiB at most; the judged XML, sent alone or embedded, 2 MiB. A larger XML sent alone returns 413 <code>TAILLE</code>, a larger embedded XML 422 <code>AUCUN_XML</code>. An unreadable file (422) counts toward the quota.</li>
-    <li>Analysis takes 20 seconds at most: beyond that, 422 <code>DELAI</code>. Validations are analysed one at a time; at most three wait their turn, beyond that 429 <code>LIMITE</code> with <code>Retry-After: 15</code>. Neither counts toward the quota, nor does a server error.</li>
+    <li>A PDF is 10 MiB at most; the judged XML, sent alone or embedded, 2 MiB. A larger XML sent alone returns 413 <code>TAILLE</code>, a larger embedded XML 422 <code>AUCUN_XML</code>. An unreadable file (422) is counted in the month’s validations.</li>
+    <li>Analysis takes 20 seconds at most: beyond that, 422 <code>DELAI</code>. Validations are analysed one at a time; at most three wait their turn, beyond that 429 <code>LIMITE</code> with <code>Retry-After: 15</code>. Neither is counted, nor is a server error.</li>
     <li>Judges’ messages stay in their original language (official schematrons in English, SDK in French).</li>
     </ul>
     </section>
@@ -488,8 +488,8 @@ for check in verdict["controles"]:
     <tbody>
     <tr><td data-label="Limit">Requests</td><td data-label="Value">120 per minute and per key, all routes (429 <code>LIMITE</code>, with <code>Retry-After</code>)</td></tr>
     <tr><td data-label="Limit">Test issues</td><td data-label="Value">100 per day and per key</td></tr>
-    <tr><td data-label="Limit">Invoices issued through the API</td><td data-label="Value">Per plan, per calendar month (Paris time): 10 on Discovery (see <a href="../pricing/">pricing</a>)</td></tr>
-    <tr><td data-label="Limit">Validations</td><td data-label="Value">Per plan, per calendar month: 100 on Discovery</td></tr>
+    <tr><td data-label="Limit">Invoices issued through the API</td><td data-label="Value">Per plan, per calendar month (Paris time): 1,000 on Discovery (see <a href="../pricing/">pricing</a>)</td></tr>
+    <tr><td data-label="Limit">Validations</td><td data-label="Value">No cap, on every plan; bounded by the request rate limit and the analysis queue</td></tr>
     <tr><td data-label="Limit">Keys</td><td data-label="Value">10 active at most; live keys per plan (1 on Discovery)</td></tr>
     <tr><td data-label="Limit">Request body, PDF to validate</td><td data-label="Value">10 MiB</td></tr>
     <tr><td data-label="Limit">XML to validate</td><td data-label="Value">2 MiB</td></tr>
@@ -498,7 +498,7 @@ for check in verdict["controles"]:
     </tbody>
     </table>
     </div>
-    <p>A reached quota returns 402 <code>QUOTA</code> (invoices) or 402 <code>QUOTA_VALIDATIONS</code> until the next month; nothing is billed as overage. The invoice quota is exact even under simultaneous calls. All accounts are on the Discovery plan for now.</p>
+    <p>A reached invoice quota returns 402 <code>QUOTA</code> until the next month; nothing is billed as overage. The invoice quota is exact even under simultaneous calls. All accounts are on the Discovery plan for now.</p>
     </section>
 
     <section id="erreurs">
@@ -517,7 +517,6 @@ for check in verdict["controles"]:
     <tr><td data-label="Code"><code>CLE</code></td><td data-label="Status">401</td><td data-label="Cause">Missing, malformed, unknown or revoked key.</td><td data-label="What to do">Check the <code>Authorization: Bearer …</code> header and the key in the Studio.</td></tr>
     <tr><td data-label="Code"><code>ABONNEMENT</code></td><td data-label="Status">402</td><td data-label="Cause">Inactive plan (reserved: no paid plan is open yet).</td><td data-label="What to do">Choose a plan in the Studio.</td></tr>
     <tr><td data-label="Code"><code>QUOTA</code></td><td data-label="Status">402</td><td data-label="Cause">Monthly invoice quota reached (<code>details.quota</code>, <code>details.consommees</code>).</td><td data-label="What to do">Wait for next month or change plan.</td></tr>
-    <tr><td data-label="Code"><code>QUOTA_VALIDATIONS</code></td><td data-label="Status">402</td><td data-label="Cause">Monthly validation quota reached.</td><td data-label="What to do">Same.</td></tr>
     <tr><td data-label="Code"><code>NON_CONFIRME</code></td><td data-label="Status">403</td><td data-label="Cause">The account’s email address is not confirmed.</td><td data-label="What to do">Follow the confirmation link received by email.</td></tr>
     <tr><td data-label="Code"><code>SUPPRESSION</code></td><td data-label="Status">403</td><td data-label="Cause">Account deletion has been requested.</td><td data-label="What to do">Cancel it in the Studio to resume.</td></tr>
     <tr><td data-label="Code"><code>PROFIL</code></td><td data-label="Status">403</td><td data-label="Cause">The company profile has no SIREN.</td><td data-label="What to do">Fill it in the Studio profile.</td></tr>

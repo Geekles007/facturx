@@ -157,8 +157,8 @@ const USAGE: UsageApi = {
   periode_debut: '2026-12-01',
   // La fin de période est exclue : c'est le jour du renouvellement.
   periode_fin: '2027-01-01',
-  factures: { quota: 10, consommees: 3 },
-  validations: { quota: 100, consommees: 42 },
+  factures: { quota: 1000, consommees: 3 },
+  validations: { quota: null, consommees: 42 },
   cles_live: { quota: 1, actives: 1 },
 };
 
@@ -219,8 +219,8 @@ describe('la rubrique API du Studio', () => {
   test('l’usage du mois, les clés (révoquées comprises) et le lien vers la documentation', async () => {
     const arbre = await charger();
     const vu = texte(arbre);
-    expect(vu).toContain('3 / 10');
-    expect(vu).toContain('42 / 100');
+    expect(vu).toContain('3 / 1000');
+    expect(vu).toContain('42 · sans plafond');
     expect(vu).toContain(phrases.usage.renouvellement(formatDate('2027-01-01')));
     for (const cle of [ACTIVE, REVOQUEE]) {
       expect(vu).toContain(cle.nom);

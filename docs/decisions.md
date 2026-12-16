@@ -602,3 +602,19 @@ Le 9 novembre 2026, l'éditeur a demandé si la relecture des textes par un juri
 **Ce qui reste du § 12.** Le site pointé vers le serveur par la fusion de `sortie-de-supabase` dans `main`, avec `FACTURX_COMPTE=1` et `FACTURX_S3_PUBLIC` dans l'application du site, sans les variables `FACTURX_SUPABASE_*` ; l'application `serveur` passée sur `main` ; la réouverture (inscriptions ouvertes, tâche `purge` activée) ; puis le retrait de `supabase/` (12.7).
 
 **Ce que ça coûte.** Le guide de bascule n'est pas éprouvé de bout en bout : l'outil de migration n'a tourné que contre la pile locale et ses tests. Si un compte s'inscrivait sur l'ancien Studio avant la fusion, il ne serait pas repris : l'ancien Studio ferme ses inscriptions à la fusion, et un tel compte, s'il existe, se compte dans Supabase avant la suppression du projet.
+
+### D82. Une grille de l'API moins chère que le marché, et des validations sans plafond
+**Remplace la grille de la spec API (`docs/superpowers/specs/2026-12-14-api-et-abonnements-design.md`, § offres) et de la vitrine.** Le 16 décembre 2026, l'éditeur choisit d'être le moins cher du marché, après un relevé des prix publics des concurrents le même jour (API de génération Factur-X entre 0,01 et 0,05 € par facture ; Super PDP, plateforme agréée, à 0,01 € HT par facture transmise). La nouvelle grille, par mois civil :
+
+| Offre | Prix HT / mois | Factures émises par l'API | Clés live |
+|---|---|---|---|
+| Découverte | 0 € | 1 000 | 1 |
+| Starter | 9 € | 3 000 | 2 |
+| Pro | 29 € | 15 000 | 5 |
+| Business | 79 € | 60 000 | 10 |
+
+**Les validations n'ont plus de plafond**, dans aucune offre : le débit de l'API (120 requêtes par minute et par clé) et la file des analyses (une à la fois, trois en attente) les bornent. Elles restent comptées dans `compteurs_validations`, pour l'usage affiché ; `GET /v1/compte` et la rubrique API du Studio rendent `validations.quota` à `null`. Le code `QUOTA_VALIDATIONS` disparaît de `/v1` et de son schéma OpenAPI.
+
+**Ce qui ne change pas.** Les offres payantes restent « Bientôt » tant que l'encaissement (Dodo Payments) n'est pas branché : tous les comptes sont en Découverte. Le Studio reste gratuit et sans quota. Le mode test reste hors quota (100 émissions par jour et par clé).
+
+**Ce que ça coûte.** La marge par facture est faible : à 9 €, la commission du prestataire de paiement en prend une part notable, et le stockage des PDF conservés s'accumule. La comparaison avec Super PDP n'est pas à armes égales : son prix comprend la transmission par une plateforme agréée, que facturx ne fait pas. Si cette transmission est ajoutée un jour, chaque facture transmise coûtera au moins le prix de la plateforme partenaire : elle aura son propre tarif. Au-delà de 60 000 factures par mois, le volume se fixe sur devis.
