@@ -246,7 +246,7 @@ jobs:
             echo "GoAccess n'a rien analysé : rapport de repli servi"
             exit 1
           fi
-          grep -q 'facturx.ibird.dev' /tmp/rapport.html
+          grep -q 'facturxsdk.com' /tmp/rapport.html
           echo "— journal analysé par GoAccess —"
           docker exec site head -3 /var/log/nginx/access.log
           # Toutes les adresses du journal doivent finir par .0 (ou ::) : anonymisées à l'écriture.

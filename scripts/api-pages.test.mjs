@@ -220,12 +220,12 @@ describe('français et anglais', () => {
   });
 
   it.each([
-    ['site/api/index.html', 'https://facturx.ibird.dev/en/api/'],
-    ['site/api/tarifs/index.html', 'https://facturx.ibird.dev/en/api/pricing/'],
-    ['site/api/docs/index.html', 'https://facturx.ibird.dev/en/api/docs/'],
-    ['site/en/api/index.html', 'https://facturx.ibird.dev/api/'],
-    ['site/en/api/pricing/index.html', 'https://facturx.ibird.dev/api/tarifs/'],
-    ['site/en/api/docs/index.html', 'https://facturx.ibird.dev/api/docs/'],
+    ['site/api/index.html', 'https://facturxsdk.com/en/api/'],
+    ['site/api/tarifs/index.html', 'https://facturxsdk.com/en/api/pricing/'],
+    ['site/api/docs/index.html', 'https://facturxsdk.com/en/api/docs/'],
+    ['site/en/api/index.html', 'https://facturxsdk.com/api/'],
+    ['site/en/api/pricing/index.html', 'https://facturxsdk.com/api/tarifs/'],
+    ['site/en/api/docs/index.html', 'https://facturxsdk.com/api/docs/'],
   ])('%s désigne sa jumelle (%s)', (fichier, jumelle) => {
     expect(lire(fichier)).toContain(`href="${jumelle}"`);
   });

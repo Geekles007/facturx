@@ -10,7 +10,7 @@ le tout avec nginx ([`docker/nginx.conf`](../docker/nginx.conf)).
 
 Dans Coolify : **+ New → Resource → Public Repository**, dépôt `https://github.com/Geekles007/facturx`,
 branche `main`, **Build Pack : Dockerfile**, **Port Exposes : 80**, puis le domaine
-`https://facturx.ibird.dev` et *Deploy*. Rien d'autre à régler pour un site sans compte : ni commande
+`https://facturxsdk.com` et *Deploy*. Rien d'autre à régler pour un site sans compte : ni commande
 de build, ni dossier de publication, ni variable d'environnement. Le compte du Studio demande deux
 variables de construction, `FACTURX_COMPTE=1` et `FACTURX_S3_PUBLIC` : voir
 [`docs/compte.md`](../docs/compte.md), § 7. Sans `FACTURX_COMPTE`, les pages publiées ne parlent pas
@@ -89,7 +89,7 @@ donc aucune visite ne peut être comptée deux fois.
 
 ### Consulter
 
-`https://facturx.ibird.dev/stats/`, utilisateur `stats` et le mot de passe choisi. Consulter la page
+`https://facturxsdk.com/stats/`, utilisateur `stats` et le mot de passe choisi. Consulter la page
 n'alimente pas les compteurs. Un lien, à côté du titre du rapport, mène aux compteurs jour par jour.
 
 ### Les compteurs, jour par jour
@@ -187,7 +187,7 @@ le JavaScript : le décompte ne voit que des contrôles humains.
 
 **Le décompte.** Comme le validateur (voir plus bas), le Studio demande `GET /studio/compteur/facture` à chaque PDF Factur-X produit — émission ou téléchargement —, et nginx répond **204, sans corps**. Ni contenu, ni montant, ni nom, ni cookie, ni identifiant : le chemin, et rien d'autre. Le pied de l'éditeur le dit en clair, dans les deux modes ; avec un compte, la requête part aussi quand le serveur a émis la facture. La page anglaise compte au même chemin. Dans GoAccess, panneau **Requested Files**, ligne `/studio/compteur/facture` ; `/studio/` compte les ouvertures. Le détail jour par jour est sur `/stats/compteurs.html`.
 
-**Vérifier.** Après déploiement, `/studio` doit rediriger vers `/studio/`, `curl -sI https://facturx.ibird.dev/studio/polices/geist-regular.ttf` répondre 200, et `/studio/compteur/facture` 204. Puis, dans un navigateur : l'exemple de la première visite doit afficher « Conforme », et l'onglet Contrôle le verdict des trois schematrons.
+**Vérifier.** Après déploiement, `/studio` doit rediriger vers `/studio/`, `curl -sI https://facturxsdk.com/studio/polices/geist-regular.ttf` répondre 200, et `/studio/compteur/facture` 204. Puis, dans un navigateur : l'exemple de la première visite doit afficher « Conforme », et l'onglet Contrôle le verdict des trois schematrons.
 
 ## Pages avec ou sans compte
 
@@ -254,16 +254,16 @@ Une session du Studio vit dans un cookie `HttpOnly`, qu'aucun script ne lit ; un
 - **Aucun script en ligne dans les pages.** L'ancien `<script>` de l'en-tête, qui posait la classe `js` sur `<html>`, est dans `classe-js.js`, chargé sans `defer` à la même place pour que la classe soit posée avant le premier rendu. Un nouveau script va dans un fichier ; pas de `on…=` ni de `javascript:` non plus. La CI le vérifie dans le HTML servi.
 - **Les pages sont revalidées à chaque visite** (`Cache-Control: no-cache` au niveau `server`, réponses 304 par `ETag`) : sans cela, un navigateur garderait des heures une page et sa CSP, et après un changement du bucket des PDF, un visiteur qui revient verrait son Studio refuser d'appeler le compte. Les `location` qui ont leur propre `Cache-Control` (polices, schémas, compteurs) gardent le leur. Hors de l'image (`rsync` vers un autre serveur), il faut le même en-tête sur les pages.
 
-**Vérifier.** `curl -sI https://facturx.ibird.dev/studio/ | grep -i content-security-policy` doit montrer le bucket des PDF dans `connect-src` ; dans un navigateur, la console de l'accueil, du validateur et du Studio ne signale aucune violation. En dehors de l'image (rsync, voir plus haut), rien ne l'ajoute : reprendre la ligne de `docker/csp.conf` dans le serveur, l'URL substituée.
+**Vérifier.** `curl -sI https://facturxsdk.com/studio/ | grep -i content-security-policy` doit montrer le bucket des PDF dans `connect-src` ; dans un navigateur, la console de l'accueil, du validateur et du Studio ne signale aucune violation. En dehors de l'image (rsync, voir plus haut), rien ne l'ajoute : reprendre la ligne de `docker/csp.conf` dans le serveur, l'URL substituée.
 
 ## Vérifier après déploiement
 
 ```bash
-curl -sI https://facturx.ibird.dev/validateur | sed -n '1p;/[Ll]ocation/p'
-curl -s -o /dev/null -w '%{http_code} %{size_download}\n' https://facturx.ibird.dev/validateur/vendor/SaxonJS2.rt.js
-curl -s -o /dev/null -w '%{http_code} %{size_download}\n' https://facturx.ibird.dev/validateur/schemas/v1.4.0.04/EN16931-CII-validation.sef.json.gz
-curl -s https://facturx.ibird.dev/npm-downloads.json
-curl -s -o /dev/null -w '%{http_code}\n' https://facturx.ibird.dev/validateur/compteur/controle
+curl -sI https://facturxsdk.com/validateur | sed -n '1p;/[Ll]ocation/p'
+curl -s -o /dev/null -w '%{http_code} %{size_download}\n' https://facturxsdk.com/validateur/vendor/SaxonJS2.rt.js
+curl -s -o /dev/null -w '%{http_code} %{size_download}\n' https://facturxsdk.com/validateur/schemas/v1.4.0.04/EN16931-CII-validation.sef.json.gz
+curl -s https://facturxsdk.com/npm-downloads.json
+curl -s -o /dev/null -w '%{http_code}\n' https://facturxsdk.com/validateur/compteur/controle
 ```
 
 La première commande doit renvoyer une redirection 301 vers `/validateur/`, la dernière un `204`

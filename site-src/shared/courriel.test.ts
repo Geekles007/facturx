@@ -48,7 +48,7 @@ const complet = (lang: 'fr' | 'en' = 'fr') =>
       code('123456'),
       mention('Vous n’avez rien demandé ? Ignorez cet e-mail.'),
     ].join(''),
-    pied: 'facturx · facturx.ibird.dev',
+    pied: 'facturx · facturxsdk.com',
   });
 
 describe('echapper', () => {

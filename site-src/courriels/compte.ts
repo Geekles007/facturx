@@ -151,7 +151,7 @@ const INTRO_LIEN: Record<Langue, string> = {
 };
 
 const ENTETE = 'facturx';
-const PIED = 'facturx · facturx.ibird.dev';
+const PIED = 'facturx · facturxsdk.com';
 
 const LIEN = '{{ .ConfirmationURL }}';
 const CODE = '{{ .Token }}';

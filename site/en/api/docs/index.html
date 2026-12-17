@@ -10,11 +10,11 @@
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <meta property="og:title" content="facturx API documentation">
 <meta property="og:description" content="Issue and validate Factur-X invoices through an API: full reference, curl, Node and Python examples.">
-<meta property="og:url" content="https://facturx.ibird.dev/en/api/docs/">
-<link rel="canonical" href="https://facturx.ibird.dev/en/api/docs/">
-<link rel="alternate" hreflang="fr" href="https://facturx.ibird.dev/api/docs/">
-<link rel="alternate" hreflang="en" href="https://facturx.ibird.dev/en/api/docs/">
-<link rel="alternate" hreflang="x-default" href="https://facturx.ibird.dev/api/docs/">
+<meta property="og:url" content="https://facturxsdk.com/en/api/docs/">
+<link rel="canonical" href="https://facturxsdk.com/en/api/docs/">
+<link rel="alternate" hreflang="fr" href="https://facturxsdk.com/api/docs/">
+<link rel="alternate" hreflang="en" href="https://facturxsdk.com/en/api/docs/">
+<link rel="alternate" hreflang="x-default" href="https://facturxsdk.com/api/docs/">
 <link rel="icon" href="../../../favicon.svg" type="image/svg+xml">
 <link rel="preload" href="../../../fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../../../style.css">
@@ -80,7 +80,7 @@
     <div class="table-scroll">
     <table>
     <tbody>
-    <tr><td>Base URL</td><td><code>https://api.facturx.ibird.dev/v1</code></td></tr>
+    <tr><td>Base URL</td><td><code>https://api.facturxsdk.com/v1</code></td></tr>
     <tr><td>Format</td><td>UTF-8 JSON; amounts as decimal strings (<code>"1656.00"</code>)</td></tr>
     <tr><td>Authentication</td><td><code>Authorization: Bearer fx_live_…</code> or <code>fx_test_…</code></td></tr>
     <tr><td>Schema</td><td><a href="../../../api/openapi.json">openapi.json</a> (OpenAPI 3.1)</td></tr>
@@ -96,7 +96,7 @@
     <li><b>Issue a trial invoice.</b> Nothing is written in test mode: try as often as you need.
     <pre><code>export FACTURX_KEY=fx_test_your_key
 
-curl -X POST https://api.facturx.ibird.dev/v1/factures \
+curl -X POST https://api.facturxsdk.com/v1/factures \
   -H "Authorization: Bearer $FACTURX_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -138,7 +138,7 @@ curl -X POST https://api.facturx.ibird.dev/v1/factures \
     <p>The API issues what the Studio would issue for the same input: a numbered invoice, a Factur-X PDF (EN 16931 profile) checked against EN 16931 and French rules, and its storage. The <b>seller</b>, payment methods and terms come from the company profile in the Studio; the request describes the client and the lines.</p>
     <details open>
     <summary>curl</summary>
-    <pre><code>curl -X POST https://api.facturx.ibird.dev/v1/factures \
+    <pre><code>curl -X POST https://api.facturxsdk.com/v1/factures \
   -H "Authorization: Bearer $FACTURX_KEY" \
   -H "Idempotency-Key: order-2026-118" \
   -H "Content-Type: application/json" \
@@ -149,7 +149,7 @@ curl -X POST https://api.facturx.ibird.dev/v1/factures \
     <pre><code>// Node 18 or later: fetch is built in.
 import { readFile, writeFile } from 'node:fs/promises';
 
-const response = await fetch('https://api.facturx.ibird.dev/v1/factures', {
+const response = await fetch('https://api.facturxsdk.com/v1/factures', {
   method: 'POST',
   headers: {
     Authorization: `Bearer ${process.env.FACTURX_KEY}`,
@@ -174,7 +174,7 @@ with open("invoice.json", encoding="utf-8") as f:
     request_body = json.load(f)
 
 response = requests.post(
-    "https://api.facturx.ibird.dev/v1/factures",
+    "https://api.facturxsdk.com/v1/factures",
     headers={
         "Authorization": f"Bearer {os.environ['FACTURX_KEY']}",
         "Idempotency-Key": "order-2026-118",
@@ -337,7 +337,7 @@ if "base64" in invoice["pdf"]:  # test mode
     <p>The company’s invoices, most recent first, <b>100 per page</b>. Optional filters <code>depuis</code> (from) and <code>jusqu_a</code> (to), as <code>YYYY-MM-DD</code>. The response gives <code>suivant</code>, to pass as <code>?curseur=</code> for the next page, and <code>null</code> on the last one. Lists carry no PDF URL.</p>
     <details open>
     <summary>curl</summary>
-    <pre><code>curl "https://api.facturx.ibird.dev/v1/factures?depuis=2026-12-01" \
+    <pre><code>curl "https://api.facturxsdk.com/v1/factures?depuis=2026-12-01" \
   -H "Authorization: Bearer $FACTURX_KEY"</code></pre>
     </details>
     <details>
@@ -345,7 +345,7 @@ if "base64" in invoice["pdf"]:  # test mode
     <pre><code>// Every invoice since December 1, page after page.
 let cursor = null;
 do {
-  const url = new URL('https://api.facturx.ibird.dev/v1/factures');
+  const url = new URL('https://api.facturxsdk.com/v1/factures');
   url.searchParams.set('depuis', '2026-12-01');
   if (cursor) url.searchParams.set('curseur', cursor);
   const response = await fetch(url, { headers: { Authorization: `Bearer ${process.env.FACTURX_KEY}` } });
@@ -361,7 +361,7 @@ do {
 params = {"depuis": "2026-12-01"}
 while True:
     page = requests.get(
-        "https://api.facturx.ibird.dev/v1/factures",
+        "https://api.facturxsdk.com/v1/factures",
         headers={"Authorization": f"Bearer {os.environ['FACTURX_KEY']}"},
         params=params,
         timeout=30,
@@ -383,14 +383,14 @@ while True:
 }</code></pre>
     <h3>One invoice: <code>GET /v1/factures/{id}</code></h3>
     <p>The invoice, with its <code>paiement</code> (<code>statut</code>, <code>reste_du</code>) and a signed URL for its PDF. Another company’s invoice is “not found” (404 <code>INTROUVABLE</code>), revealing nothing more.</p>
-    <pre><code>curl https://api.facturx.ibird.dev/v1/factures/6f1c2f3e-1c0b-4c55-9d0e-2a9f4f7a1b10 \
+    <pre><code>curl https://api.facturxsdk.com/v1/factures/6f1c2f3e-1c0b-4c55-9d0e-2a9f4f7a1b10 \
   -H "Authorization: Bearer $FACTURX_KEY"</code></pre>
     </section>
 
     <section id="pdf">
     <h2>An invoice’s PDF: <code>GET /v1/factures/{id}/pdf</code></h2>
     <p>The Factur-X PDF itself (<code>application/pdf</code>), as stored. Prefer it to the signed URL when you archive or forward the file from your server.</p>
-    <pre><code>curl https://api.facturx.ibird.dev/v1/factures/6f1c2f3e-1c0b-4c55-9d0e-2a9f4f7a1b10/pdf \
+    <pre><code>curl https://api.facturxsdk.com/v1/factures/6f1c2f3e-1c0b-4c55-9d0e-2a9f4f7a1b10/pdf \
   -H "Authorization: Bearer $FACTURX_KEY" \
   -o FA-2026-0001.pdf</code></pre>
     </section>
@@ -398,7 +398,7 @@ while True:
     <section id="compte">
     <h2>The account: <code>GET /v1/compte</code></h2>
     <p>The company, the plan, the key’s mode, the current period (calendar month, Paris time) and what has been used. Handy to check a key or watch a quota. Validations have no cap: their <code>quota</code> is <code>null</code>, and <code>consommees</code> counts them for information.</p>
-    <pre><code>curl https://api.facturx.ibird.dev/v1/compte \
+    <pre><code>curl https://api.facturxsdk.com/v1/compte \
   -H "Authorization: Bearer $FACTURX_KEY"</code></pre>
     <pre><code>{
   "entreprise": { "nom": "Atelier Exemple SAS", "siren": "443061841" },
@@ -415,7 +415,7 @@ while True:
     <p>Send a Factur-X PDF (<code>Content-Type: application/pdf</code>) or a CII or UBL XML (<code>application/xml</code>), issued by you or received from a supplier: the official rules judge it, and nothing is stored or issued.</p>
     <details open>
     <summary>curl</summary>
-    <pre><code>curl -X POST https://api.facturx.ibird.dev/v1/validations \
+    <pre><code>curl -X POST https://api.facturxsdk.com/v1/validations \
   -H "Authorization: Bearer $FACTURX_KEY" \
   -H "Content-Type: application/pdf" \
   --data-binary @invoice.pdf</code></pre>
@@ -424,7 +424,7 @@ while True:
     <summary>Node</summary>
     <pre><code>import { readFile } from 'node:fs/promises';
 
-const response = await fetch('https://api.facturx.ibird.dev/v1/validations', {
+const response = await fetch('https://api.facturxsdk.com/v1/validations', {
   method: 'POST',
   headers: { Authorization: `Bearer ${process.env.FACTURX_KEY}`, 'Content-Type': 'application/pdf' },
   body: await readFile('invoice.pdf'),
@@ -440,7 +440,7 @@ for (const c of verdict.controles) for (const a of c.anomalies) console.log(c.ju
 
 with open("invoice.pdf", "rb") as f:
     response = requests.post(
-        "https://api.facturx.ibird.dev/v1/validations",
+        "https://api.facturxsdk.com/v1/validations",
         headers={
             "Authorization": f"Bearer {os.environ['FACTURX_KEY']}",
             "Content-Type": "application/pdf",

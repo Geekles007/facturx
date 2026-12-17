@@ -371,7 +371,7 @@ describe('inscription', () => {
     expect(c?.objet).toBe('Confirmez votre adresse e-mail');
     expect(c?.html).toContain('<html lang="fr">');
     expect(c?.html).toContain('Confirmer mon adresse');
-    expect(c?.html).toContain('facturx · facturx.ibird.dev');
+    expect(c?.html).toContain('facturx · facturxsdk.com');
     // Le lien sous le bouton et en clair, échappé dans le HTML ; brut dans le texte.
     const url = lien(c?.texte ?? '');
     expect(url.chemin).toBe('/studio/');
