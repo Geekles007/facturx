@@ -186,7 +186,7 @@ AWK
 <!-- Ni police, ni icône, ni feuille de style à charger : consulter les statistiques ne doit pas
      les alimenter, et la moindre ressource externe laisserait sa ligne dans le journal. -->
 <link rel="icon" href="data:,">
-<title>Compteurs · facturx.ibird.dev</title>
+<title>Compteurs · facturxsdk.com</title>
 <style>
 :root {
   --bg: #fafafa;

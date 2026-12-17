@@ -618,3 +618,12 @@ Le 9 novembre 2026, l'éditeur a demandé si la relecture des textes par un juri
 **Ce qui ne change pas.** Les offres payantes restent « Bientôt » tant que l'encaissement (Dodo Payments) n'est pas branché : tous les comptes sont en Découverte. Le Studio reste gratuit et sans quota. Le mode test reste hors quota (100 émissions par jour et par clé).
 
 **Ce que ça coûte.** La marge par facture est faible : à 9 €, la commission du prestataire de paiement en prend une part notable, et le stockage des PDF conservés s'accumule. La comparaison avec Super PDP n'est pas à armes égales : son prix comprend la transmission par une plateforme agréée, que facturx ne fait pas. Si cette transmission est ajoutée un jour, chaque facture transmise coûtera au moins le prix de la plateforme partenaire : elle aura son propre tarif. Au-delà de 60 000 factures par mois, le volume se fixe sur devis.
+
+### D83. Le domaine `facturxsdk.com`
+Le 17 décembre 2026, l'éditeur prend un domaine à lui pour facturx, `facturxsdk.com` (GoDaddy), à la place de `facturx.ibird.dev`, sous-domaine de son site personnel. Il vise d'abord les développeurs (le SDK, l'API) : le nom dit « SDK », et le Studio reste « le Studio facturx ». C'est fait **avant** d'encaisser (Dodo Payments) et avant que des intégrateurs n'inscrivent l'adresse de l'API dans leur code : changer plus tard casserait leurs intégrations, les adresses de retour du paiement et celle de ses notifications.
+
+**Ce qui change.** Le site, le Studio et `/serveur/` sont à `https://facturxsdk.com` ; l'API à `https://api.facturxsdk.com/v1`. `facturx.ibird.dev` et `www.facturxsdk.com` redirigent en 301 vers la même page (nginx du site). L'ancien nom de l'API reste servi tel quel, sans redirection, le temps que les appels cessent. Mise en service : `docs/compte.md`, 8ter.
+
+**Ce qui ne change pas.** Les e-mails partent toujours de `ibird.dev`, déjà authentifié chez Brevo (`docs/compte.md`, 2) ; leur passage sur `facturxsdk.com` est un chantier à part. Les textes légaux ne changent que d'adresse, sans nouvelle version. Le paquet npm garde son nom, `facturx-sdk`.
+
+**Ce que ça coûte.** Les sessions ouvertes du Studio sont perdues une fois (le cookie était lié à l'ancien nom). Le nom reste proche de celui de la norme Factur-X : aucune recherche de marque n'a été faite. Les liens déjà publiés passent par une redirection, et le référencement de l'ancien nom met quelques semaines à se reporter.

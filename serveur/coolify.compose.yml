@@ -60,15 +60,17 @@ services:
     # attend le chemin entier) ; la priorité passe devant le routeur du site (`Host(…)` seul).
     labels:
       - traefik.enable=true
-      - traefik.http.routers.facturx-serveur.rule=Host(`facturx.ibird.dev`) && PathPrefix(`/serveur/`)
+      - traefik.http.routers.facturx-serveur.rule=Host(`facturxsdk.com`) && PathPrefix(`/serveur/`)
       - traefik.http.routers.facturx-serveur.entrypoints=https
       - traefik.http.routers.facturx-serveur.tls=true
       - traefik.http.routers.facturx-serveur.tls.certresolver=letsencrypt
       - traefik.http.routers.facturx-serveur.priority=100
       - traefik.http.services.facturx-serveur.loadbalancer.server.port=3000
-      # L'API publique : `/v1/*` de `api.facturx.ibird.dev`, vers le même conteneur et le même port,
+      # L'API publique : `/v1/*` d'`api.facturxsdk.com`, vers le même conteneur et le même port,
       # toujours sans `stripprefix`. Hors du préfixe `/serveur`, donc hors du contrôle d'`Origin`.
-      - traefik.http.routers.facturx-api.rule=Host(`api.facturx.ibird.dev`) && PathPrefix(`/v1/`)
+      # L'ancien nom, `api.facturx.ibird.dev`, est encore servi tel quel, sans redirection : un client
+      # HTTP suit mal un `POST` redirigé. À retirer quand plus aucun appel n'y arrive (D83).
+      - traefik.http.routers.facturx-api.rule=(Host(`api.facturxsdk.com`) || Host(`api.facturx.ibird.dev`)) && PathPrefix(`/v1/`)
       - traefik.http.routers.facturx-api.entrypoints=https
       - traefik.http.routers.facturx-api.tls=true
       - traefik.http.routers.facturx-api.tls.certresolver=letsencrypt

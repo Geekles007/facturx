@@ -165,10 +165,10 @@ function construireOpenApi(): Record<string, unknown> {
         'L’API ne sert pas à antidater : la date d’une facture n’est ni postérieure à aujourd’hui (Europe/Paris) ni antérieure à celle de la dernière facture émise. ' +
         'Les montants sont des chaînes décimales (`"1656.00"`), en entrée comme en sortie. ' +
         'Les messages sont en français ; `Accept-Language` n’est pas pris en compte (prévu en v1.1). ' +
-        'Documentation : https://facturx.ibird.dev/api/',
+        'Documentation : https://facturxsdk.com/api/',
       license: { name: 'AGPL-3.0-or-later', identifier: 'AGPL-3.0-or-later' },
     },
-    servers: [{ url: 'https://api.facturx.ibird.dev/v1', description: 'Production' }],
+    servers: [{ url: 'https://api.facturxsdk.com/v1', description: 'Production' }],
     security: securite,
     tags: [
       { name: 'Factures', description: 'Émission et lecture des factures.' },

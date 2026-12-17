@@ -2,7 +2,7 @@
 
 ***Français** · [English](https://github.com/Geekles007/facturx/blob/main/README.en.md)*
 
-[![npm](https://img.shields.io/npm/v/facturx-sdk)](https://www.npmjs.com/package/facturx-sdk) [![site](https://img.shields.io/badge/site-facturx.ibird.dev-b0413e)](https://facturx.ibird.dev/) [![CI](https://github.com/Geekles007/facturx/actions/workflows/ci.yml/badge.svg)](https://github.com/Geekles007/facturx/actions/workflows/ci.yml) ![licence MIT](https://img.shields.io/npm/l/facturx-sdk)
+[![npm](https://img.shields.io/npm/v/facturx-sdk)](https://www.npmjs.com/package/facturx-sdk) [![site](https://img.shields.io/badge/site-facturxsdk.com-b0413e)](https://facturxsdk.com/) [![CI](https://github.com/Geekles007/facturx/actions/workflows/ci.yml/badge.svg)](https://github.com/Geekles007/facturx/actions/workflows/ci.yml) ![licence MIT](https://img.shields.io/npm/l/facturx-sdk)
 
 SDK **TypeScript pur** — zéro dépendance native, compatible edge/serverless — pour **générer, embarquer et extraire** des factures **Factur-X** au profil **EN 16931**, avec les règles françaises intégrées.
 
@@ -26,13 +26,13 @@ Réception obligatoire pour **toutes** les entreprises au 1er septembre 2026, é
 
 ## Validateur en ligne
 
-**[facturx.ibird.dev/validateur](https://facturx.ibird.dev/validateur/)** — déposez un PDF Factur-X ou un XML CII : les schematrons officiels **de son profil** rendent leur verdict, avec le code de règle et l'emplacement exact de chaque anomalie. Le profil déclaré (BT-24) choisit les règles : EN 16931 (CEN, Factur-X, et le SDK qui relit la facture en objet typé), Basic WL, Extended ou EXTENDED-CTC-FR, toujours avec les règles françaises BR-FR de la norme XP Z12-012. Un profil sans jeu de règles officiel n'est pas jugé, plutôt que mal jugé.
+**[facturxsdk.com/validateur](https://facturxsdk.com/validateur/)** — déposez un PDF Factur-X ou un XML CII : les schematrons officiels **de son profil** rendent leur verdict, avec le code de règle et l'emplacement exact de chaque anomalie. Le profil déclaré (BT-24) choisit les règles : EN 16931 (CEN, Factur-X, et le SDK qui relit la facture en objet typé), Basic WL, Extended ou EXTENDED-CTC-FR, toujours avec les règles françaises BR-FR de la norme XP Z12-012. Un profil sans jeu de règles officiel n'est pas jugé, plutôt que mal jugé.
 
 Tout s'exécute **dans le navigateur** : aucun fichier n'est transmis. Les jeux de règles sont ceux de la CI de ce dépôt : France_RFE v1.4.0.04, publiés par le FNFE-MPE. Le contrôle PDF/A-3 par veraPDF n'y figure pas — il exige Java, donc un serveur ; il reste exécuté ici à chaque commit.
 
 ## Studio
 
-**[facturx.ibird.dev/studio](https://facturx.ibird.dev/studio/)** — composez une facture Factur-X, gratuitement, avec ou sans compte : tous les types de documents (facture, avoir, acompte, rectificative…), lignes, remises et frais répartis par taux de TVA, exonérations, livraison, paiement, références, pièces jointes. Six modèles, votre couleur, votre police, votre logo, un QR code de paiement SEPA — et toutes les mentions obligatoires, qu'aucun réglage ne retire.
+**[facturxsdk.com/studio](https://facturxsdk.com/studio/)** — composez une facture Factur-X, gratuitement, avec ou sans compte : tous les types de documents (facture, avoir, acompte, rectificative…), lignes, remises et frais répartis par taux de TVA, exonérations, livraison, paiement, références, pièces jointes. Six modèles, votre couleur, votre police, votre logo, un QR code de paiement SEPA — et toutes les mentions obligatoires, qu'aucun réglage ne retire.
 
 Le Studio est une vitrine honnête du SDK : il n'emploie que son API publique (`computeTotals`, `validateInvoice`, `layoutInvoice`, `renderInvoicePdf`, `embedFacturX`, `withDeposits`…) et montre, dans son onglet « Code », le programme TypeScript exact qui produit la facture affichée. Il contrôle en direct avec le SDK puis avec les trois schematrons officiels, et son aperçu est peint depuis la mise en page même du PDF — un clic sur un bloc mène au champ qui l'a produit.
 
@@ -41,7 +41,7 @@ Le Studio est une vitrine honnête du SDK : il n'emploie que son API publique (`
 - **Sans compte**, rien de ce que vous saisissez n'est transmis. Entreprise, clients, catalogue, historique et numérotation restent **dans le navigateur** (IndexedDB), et le Studio n'envoie rien à un serveur. Un seul signal part, sans contenu, quand un PDF Factur-X est produit : un décompte, sans cookie ni identifiant (voir [site/README.md](site/README.md)).
 - **Avec un compte gratuit** (adresse e-mail et mot de passe, CGU acceptées), les données sont **sur un serveur**, dans l'UE : notre serveur et sa base Postgres, chez Hetzner, en Allemagne, et les PDF et fichiers chez Cloudflare R2, en juridiction UE (Cloudflare, Inc. est une société américaine : elle peut être tenue de communiquer des données aux autorités américaines). Le **service les lit** : il lit une facture pour l'émettre, la numéroter, calculer ce qu'il reste dû et envoyer une relance. Ce n'est pas un chiffrement de bout en bout. Le compte ajoute ce que le mode sans compte ne fait pas : brouillons multiples, factures émises numérotées et contrôlées côté serveur avec le SDK, avec leur PDF Factur-X figé, paiements et statut de chaque facture, tableau de bord, relances envoyées après relecture, import des données du navigateur, export complet, suppression du compte (30 jours de délai). Le brouillon ouvert est aussi recopié dans le navigateur : une session expirée ou un réseau coupé ne fait pas perdre la saisie.
 
-Un compte est un choix, jamais un préalable : le validateur ci-dessus reste entièrement local, et sans session le Studio ne télécharge pas le code du compte. Les textes qui encadrent le service : [CGU](https://facturx.ibird.dev/cgu/), [politique de confidentialité](https://facturx.ibird.dev/confidentialite/) et [accord de sous-traitance](https://facturx.ibird.dev/sous-traitance/).
+Un compte est un choix, jamais un préalable : le validateur ci-dessus reste entièrement local, et sans session le Studio ne télécharge pas le code du compte. Les textes qui encadrent le service : [CGU](https://facturxsdk.com/cgu/), [politique de confidentialité](https://facturxsdk.com/confidentialite/) et [accord de sous-traitance](https://facturxsdk.com/sous-traitance/).
 
 **Licence.** Le dossier [`serveur/`](serveur) (le serveur du compte : schéma, règles d'accès, émission, relances, import, suppression et purge) est sous **AGPL-3.0-or-later**, avec son propre [`LICENSE`](serveur/LICENSE), comme l'était `supabase/`, l'ancien service, retiré après la bascule : qui modifie ce service et l'offre à des tiers par le réseau doit en publier les modifications. Le reste du dépôt — le SDK, le Studio, le validateur — reste sous **MIT**. L'exploitation du compte (Coolify, Postgres, Cloudflare R2, e-mails, sauvegardes, déploiement) est décrite dans [docs/compte.md](docs/compte.md).
 
@@ -93,7 +93,7 @@ npx facturx-sdk info facture.xml         # profil, cadre, parties, totaux
 npx facturx-sdk extract facture.pdf -o facture.xml
 ```
 
-La syntaxe est reconnue seule — Factur-X, CII ou UBL. Codes de sortie : `0` conforme, `1` anomalies, `2` illisible, `64` usage. `--json` pour une chaîne d'intégration. Les schematrons ne sont pas exécutés là (ils réclament Saxon-JS) : pour un verdict complet, le [validateur en ligne](https://facturx.ibird.dev/validateur/).
+La syntaxe est reconnue seule — Factur-X, CII ou UBL. Codes de sortie : `0` conforme, `1` anomalies, `2` illisible, `64` usage. `--json` pour une chaîne d'intégration. Les schematrons ne sont pas exécutés là (ils réclament Saxon-JS) : pour un verdict complet, le [validateur en ligne](https://facturxsdk.com/validateur/).
 
 ## Rendre la facture
 
@@ -123,7 +123,7 @@ La page porte **toutes les mentions obligatoires** que la facture contient — i
 
 **QR code de paiement SEPA** (`display.paymentQrCode`) : le format EPC069-12, que lisent les applications bancaires, imprimé à côté de l'IBAN — bénéficiaire, compte, montant à payer et référence, sans rien saisir. Il redit ce que porte la facture et ne s'imprime que si elle s'y prête : en euros, réglée par virement sur un IBAN valide, avec un montant à payer. `sepaQrPayload(invoice)` en donne le contenu, pour l'imprimer ailleurs, ou la raison de son absence. Tracé en vectoriel par un encodeur intégré : ni dépendance, ni image.
 
-`layoutInvoice(invoice, options)` donne la même mise en page **sans produire de PDF** : des instructions de dessin par page, chacune reliée au champ de la facture qu'elle représente, les mentions écrites et les caractères absents de la police. C'est de quoi peindre un aperçu (SVG, canvas) qui ne peut pas diverger du document final — celui du [Studio](https://facturx.ibird.dev/studio/) est fait ainsi. Un caractère que la police ne sait pas dessiner fait lever `GLYPH_MISSING` au rendu, plutôt que d'écrire un glyphe vide refusé par PDF/A.
+`layoutInvoice(invoice, options)` donne la même mise en page **sans produire de PDF** : des instructions de dessin par page, chacune reliée au champ de la facture qu'elle représente, les mentions écrites et les caractères absents de la police. C'est de quoi peindre un aperçu (SVG, canvas) qui ne peut pas diverger du document final — celui du [Studio](https://facturxsdk.com/studio/) est fait ainsi. Un caractère que la police ne sait pas dessiner fait lever `GLYPH_MISSING` au rendu, plutôt que d'écrire un glyphe vide refusé par PDF/A.
 
 ## Installation
 

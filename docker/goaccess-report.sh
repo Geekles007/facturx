@@ -36,7 +36,7 @@ fi
 goaccess "$LOG" \
     --log-format=COMBINED \
     --ignore-crawlers \
-    --html-report-title="facturx.ibird.dev" \
+    --html-report-title="facturxsdk.com" \
     --html-custom-js=rapport.js \
     -o "$OUT_EN_COURS"
 

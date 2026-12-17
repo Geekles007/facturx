@@ -61,7 +61,7 @@ ${bold('Codes de sortie')}
   2  fichier illisible   64 usage incorrect
 
 ${dim(`Les schematrons officiels ne sont pas exécutés ici : ils réclament Saxon-JS.
-Pour un verdict complet : https://facturx.ibird.dev/validateur/`)}`;
+Pour un verdict complet : https://facturxsdk.com/validateur/`)}`;
 
 // ---------- lecture ----------
 

@@ -231,7 +231,7 @@ describe('les modèles d’e-mail du compte', () => {
       expect(partie).toContain(`>${t.texte}</p>`);
       expect(partie).toContain(`>${t.mention}</p>`);
       expect(partie).toContain('>facturx</td>');
-      expect(partie).toContain('>facturx · facturx.ibird.dev</td>');
+      expect(partie).toContain('>facturx · facturxsdk.com</td>');
       if (t.bouton === undefined) {
         // Pas de lien : un code à recopier.
         expect(partie).toContain('>{{ .Token }}</p>');
@@ -374,7 +374,7 @@ describe('courrielDuCompte : les mêmes e-mails, remplis par le serveur du compt
         'You just created a facturx account with the address a@x.fr. Confirm it to keep your invoices and send payment reminders.',
         LIEN,
         'Didn’t ask for this? Ignore this email: the account won’t be activated.',
-        '-- \nfacturx · facturx.ibird.dev',
+        '-- \nfacturx · facturxsdk.com',
       ].join('\n\n'),
     );
   });

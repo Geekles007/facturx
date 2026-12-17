@@ -8,7 +8,7 @@
  *
  * Variables (les secrets se lisent par `read -rs`, jamais en argument) :
  *   ESSAI_ORIGINE  l'origine du site et du serveur, obligatoire et sans valeur par défaut :
- *                  https://facturx.ibird.dev (la production, dite explicitement), ou
+ *                  https://facturxsdk.com (la production, dite explicitement), ou
  *                  http://localhost:<port> ou http://127.0.0.1:<port> (la pile locale). Toute autre
  *                  origine est refusée : le mot de passe ne part que vers l'une d'elles.
  *   ESSAI_EMAIL    l'adresse du compte d'essai, une boîte que l'éditeur lit
@@ -45,19 +45,19 @@ function variable(nom) {
 }
 
 /** Les origines admises : la production, ou la pile locale (un port explicite). */
-const ORIGINES = [/^https:\/\/facturx\.ibird\.dev$/, /^http:\/\/(localhost|127\.0\.0\.1):\d{1,5}$/];
+const ORIGINES = [/^https:\/\/facturxsdk\.com$/, /^http:\/\/(localhost|127\.0\.0\.1):\d{1,5}$/];
 
 /** L'origine demandée, refusée si elle n'est pas admise. */
 function origineAdmise() {
   const brute = process.env.ESSAI_ORIGINE;
   exiger(
     brute,
-    'ESSAI_ORIGINE manque : https://facturx.ibird.dev, ou http://localhost:<port> (pas de valeur par défaut)',
+    'ESSAI_ORIGINE manque : https://facturxsdk.com, ou http://localhost:<port> (pas de valeur par défaut)',
   );
   const origine = brute.trim().replace(/\/+$/, '');
   exiger(
     ORIGINES.some((motif) => motif.test(origine)),
-    `ESSAI_ORIGINE refusée (${origine}) : https://facturx.ibird.dev, http://localhost:<port> ou http://127.0.0.1:<port> seulement`,
+    `ESSAI_ORIGINE refusée (${origine}) : https://facturxsdk.com, http://localhost:<port> ou http://127.0.0.1:<port> seulement`,
   );
   return origine;
 }
