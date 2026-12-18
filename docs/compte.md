@@ -269,6 +269,34 @@ Coolify construit et déploie l'application `serveur` et le site à chaque push 
 
 **Retour arrière** : `FACTURX_ORIGINE` = `https://facturx.ibird.dev` et l'ancienne règle du routeur `facturx-serveur` (commit précédent sur `main`), puis redéployer le serveur et le site ; les redirections du nginx se défont avec la version précédente du site.
 
+## 8quinquies. Le back-office
+
+Une page en lecture seule, faite pour un téléphone, montre à l’éditeur seul l’activité de facturx : `https://facturxsdk.com/serveur/operateur`. Décision : D85 ; design : `docs/superpowers/specs/2026-12-18-back-office-design.md`.
+
+### La mise en service
+
+1. **Trouver son identifiant de compte** (`utilisateurs.id`), dans le terminal de la base sur Coolify : `psql -U postgres -d facturx -Atc "select id from utilisateurs where email = '<adresse>'"`.
+2. **Le poser dans `FACTURX_OPERATEURS`**, variable du service `serveur` de Coolify : un identifiant (`<identifiant>`), ou plusieurs séparés par des virgules (les espaces sont retirés, les entrées vides ignorées). Puis **redéployer**. Absente ou vide, la variable fait que la page n’existe pour personne.
+3. **Se connecter d’abord au Studio** sur le téléphone : la page lit la session du Studio, dans le même navigateur. Sans session, elle ne s’ouvre pas.
+
+### Ce que montre la page
+
+- Les chiffres d’aujourd’hui, des 7 derniers jours et du mois, à l’heure de Paris : comptes créés, factures émises, dont par l’API, validations (**au mois seulement**, « — » ailleurs), clés d’API.
+- Les abonnements par offre, et ceux en retard.
+- Les alertes : paiement en retard ou suspendu, suppression de compte demandée.
+- Les 50 dernières activités des 30 derniers jours, plus récente d’abord. Une entreprise se nomme par le nom du vendeur de son profil (« Entreprise sans nom » à défaut).
+- En bas, les liens vers `/stats/`, `/stats/compteurs.html` et la page npm du paquet.
+
+**Ce qu’elle ne montre jamais** : ni adresse électronique, ni contenu de facture (client, montants, lignes), ni clé, ni identifiant de Dodo. Elle ne modifie rien, ne porte aucun script, et répond avec `Cache-Control: no-store`, `X-Robots-Tag: noindex` et une politique de contenu stricte.
+
+### Vérifier
+
+- Avec la session d’un compte de la liste : la page s’affiche.
+- Avec la session d’un **autre** compte, et **sans session** : `404` `INTROUVABLE`, le même corps qu’une adresse inconnue (`curl -i https://facturxsdk.com/serveur/operateur`).
+- Variable absente ou vide : `404` pour tout le monde, y compris l’éditeur.
+
+**Retour arrière** : vider `FACTURX_OPERATEURS` et redéployer ferme la page ; rien d’autre n’est touché (aucune migration).
+
 ## 9. La sauvegarde de nuit
 
 **Prête, non planifiée (D77, D79).** Les textes en vigueur disent que le Service ne fait pas de copie de sauvegarde. Tant que c'est le cas, l'application de sauvegarde peut être installée et essayée sur des données d'essai, mais la tâche planifiée `sauvegarde` **n'est pas posée** sur la production. La reprendre, c'est d'abord reprendre les textes : Cloudflare reçoit alors un traitement de plus (les sauvegardes, dans un bucket R2 à part), à annoncer par e-mail à chaque compte au moins 30 jours avant le premier dépôt, sous un nouveau numéro de version ; la politique de confidentialité retrouve une ligne « Sauvegardes » avec sa durée (§ 5) et l'engagement de son § 7. Les textes d'avant D77, qui la décrivaient, sont ceux du commit `830dfef`.

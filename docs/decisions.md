@@ -627,3 +627,13 @@ Le 17 décembre 2026, l'éditeur prend un domaine à lui pour facturx, `facturxs
 **Ce qui ne change pas.** Les e-mails partent toujours de `ibird.dev`, déjà authentifié chez Brevo (`docs/compte.md`, 2) ; leur passage sur `facturxsdk.com` est un chantier à part. Les textes légaux ne changent que d'adresse, sans nouvelle version. Le paquet npm garde son nom, `facturx-sdk`.
 
 **Ce que ça coûte.** Les sessions ouvertes du Studio sont perdues une fois (le cookie était lié à l'ancien nom). Le nom reste proche de celui de la norme Factur-X : aucune recherche de marque n'a été faite. Les liens déjà publiés passent par une redirection, et le référencement de l'ancien nom met quelques semaines à se reporter.
+### D85. Un back-office en lecture seule, réservé aux comptes de `FACTURX_OPERATEURS`
+Le 18 décembre 2026, l’éditeur se donne une page d’activité pour suivre facturx depuis son téléphone, `GET /serveur/operateur` (design : `docs/superpowers/specs/2026-12-18-back-office-design.md`, mise en service : `docs/compte.md`, 8quinquies). Règles :
+
+- **Lecture seule** : la page ne modifie rien et n’offre aucun bouton d’action. Elle ne porte aucun script, `Cache-Control: no-store`, `X-Robots-Tag: noindex` et une politique de contenu stricte.
+- **Un 404 pour tous les autres**, identique à celui d’une adresse inconnue (même statut, même corps) : sans session, hors liste, ou liste vide, rien ne trahit l’existence de la page.
+- **Une liste d’identifiants de comptes** (`FACTURX_OPERATEURS`, `utilisateurs.id` séparés par des virgules), et non d’adresses : un identifiant ne change pas, et aucune adresse n’est écrite dans la configuration. Absente ou vide : la page n’existe pour personne.
+- **Ni adresse, ni contenu de facture, ni clé, ni identifiant de Dodo** dans la page : des nombres, des noms d’entreprise (le nom du vendeur du profil) et des types d’événements.
+- **Les validations ne se comptent qu’au mois** (« — » pour le jour et la semaine), comme le compteur de D82 et D84.
+
+**Ce que ça coûte.** Une requête agrégée sur la base à chaque affichage de la page, rôle système, sans cache : négligeable à l’échelle d’un seul lecteur, mais à surveiller si la liste s’allonge. Ajouter un opérateur demande un redéploiement de `serveur`. Les adresses restent hors de la page : retrouver un compte à partir d’un nom d’entreprise passe par la base. Les jours, la semaine et le mois sont ceux de Paris ; la page n’est qu’en français.
