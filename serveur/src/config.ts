@@ -26,6 +26,11 @@ export interface Config {
    * avant la bascule (docs/compte.md, 12.4). La connexion des comptes existants n'en dépend pas.
    */
   facturxInscriptions: boolean;
+  /**
+   * `FACTURX_OPERATEURS` : les identifiants de comptes (`utilisateurs.id`) qui peuvent ouvrir la page
+   * d'activité de l'éditeur, séparés par des virgules. Absente ou vide : la page n'existe pour personne.
+   */
+  operateurs: readonly string[];
 }
 
 /** Les variables obligatoires, dans l'ordre où l'absence est signalée. */
@@ -43,6 +48,14 @@ const OBLIGATOIRES = [
   'COMPTE_EXPEDITEUR',
   'RELANCES_EXPEDITEUR',
 ] as const;
+
+/** Les identifiants séparés par des virgules : espaces retirés, entrées vides ignorées. */
+function lireOperateurs(brut: string | undefined): readonly string[] {
+  return (brut ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter((id) => id !== '');
+}
 
 export function lireConfig(env: Record<string, string | undefined> = process.env): Config {
   const manquante = OBLIGATOIRES.find((nom) => !env[nom]);
@@ -69,5 +82,6 @@ export function lireConfig(env: Record<string, string | undefined> = process.env
     relancesExpediteur: v('RELANCES_EXPEDITEUR'),
     facturxTests: env.FACTURX_TESTS === '1',
     facturxInscriptions: env.FACTURX_INSCRIPTIONS === '1',
+    operateurs: lireOperateurs(env.FACTURX_OPERATEURS),
   };
 }

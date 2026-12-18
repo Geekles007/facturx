@@ -54,6 +54,9 @@ services:
       # Les inscriptions : fermées (`0`) par défaut, jusqu'à la réouverture de la bascule
       # (docs/compte.md, 12.4) ; `1` les ouvre. La connexion des comptes existants n'en dépend pas.
       FACTURX_INSCRIPTIONS: ${FACTURX_INSCRIPTIONS:-0}
+      # Les comptes (identifiants `utilisateurs.id`, séparés par des virgules) qui ouvrent la page
+      # d'activité de l'éditeur ; vide, elle n'existe pour personne.
+      FACTURX_OPERATEURS: ${FACTURX_OPERATEURS:-}
     expose:
       - '3000'
     # `/serveur/*` de l'origine du site, directement vers ce conteneur, sans `stripprefix` (le serveur
