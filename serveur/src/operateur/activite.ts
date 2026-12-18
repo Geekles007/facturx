@@ -70,7 +70,7 @@ function texteFactures(n: number, origine: string, entreprise: string): string {
   const accord = n > 1 ? 's' : '';
   const par =
     origine === 'api'
-      ? "par l'API"
+      ? 'par l’API'
       : origine === 'importee'
         ? `importée${accord}`
         : 'par le Studio';

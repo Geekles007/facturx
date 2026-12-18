@@ -154,7 +154,7 @@ describe('lireActivite', () => {
     const textes = miens.filter((e) => e.texte !== 'compte créé (en)').map((e) => e.texte);
     expect(textes).toEqual(
       expect.arrayContaining([
-        "3 factures par l'API — Atelier Test",
+        '3 factures par l’API — Atelier Test',
         '1 facture importée — Atelier Test',
         '1 facture par le Studio — Atelier Test',
         'abonnement Pro actif — Atelier Test',
@@ -162,7 +162,7 @@ describe('lireActivite', () => {
         'clé d’API créée (test) — Atelier Test',
       ]),
     );
-    expect(textes.filter((t) => t.includes("par l'API"))).toHaveLength(1);
+    expect(textes.filter((t) => t.includes('par l’API'))).toHaveLength(1);
     const instants = fil.map((e) => e.le);
     expect(instants).toEqual([...instants].sort().reverse());
     expect(fil.length).toBeLessThanOrEqual(50);
@@ -185,7 +185,7 @@ describe('lireActivite', () => {
     const c = await creerCompte('');
     await facture(c, '2027-01-01T09:55:00Z', 'api');
     const { fil } = await lire();
-    expect(fil.map((e) => e.texte)).toContain("1 facture par l'API — Entreprise sans nom");
+    expect(fil.map((e) => e.texte)).toContain('1 facture par l’API — Entreprise sans nom');
   });
 
   it('le fil compte 50 éléments au plus', async () => {
