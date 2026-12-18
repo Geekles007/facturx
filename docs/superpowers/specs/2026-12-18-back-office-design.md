@@ -109,6 +109,9 @@ Approches considérées :
   qu'une requête du serveur (les migrations 0001 à 0005 restent intactes).
 - La page dépend de la table `abonnements` de la branche `encaissement-dodo` : elle part de cette
   branche.
+- **Révision du 18 décembre 2026** : l'éditeur déploie le back-office avant l'encaissement. La page
+  part de `main`, sans la table `abonnements` : ni ligne « Abonnements », ni alerte d'impayé, ni
+  événement d'abonnement dans le fil. Ils reviendront avec l'encaissement.
 
 ## Laissé au constructeur
 

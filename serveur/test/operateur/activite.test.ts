@@ -53,19 +53,6 @@ async function facture(c: Compte, emiseLe: string, origine = 'emise'): Promise<v
             ${origine}, ${emiseLe}::timestamptz, ${c.userId})`;
 }
 
-async function abonnement(
-  c: Compte,
-  offre: string,
-  statut: string,
-  modifie: string,
-): Promise<void> {
-  await direct`
-    insert into abonnements (entreprise_id, offre, statut, periode_debut, periode_fin,
-                             fournisseur_abonnement_id, modifie_le)
-    values (${c.entrepriseId}, ${offre}, ${statut}, '2026-12-01', '2027-01-01',
-            ${randomUUID()}, ${modifie}::timestamptz)`;
-}
-
 const lire = (maintenant = MAINTENANT) => lireActivite(sql, maintenant);
 
 describe('lireActivite', () => {
@@ -111,27 +98,14 @@ describe('lireActivite', () => {
     expect((apres.periodes.mois.validations ?? 0) - (avant.periodes.mois.validations ?? 0)).toBe(7);
   });
 
-  it('abonnements et alertes', async () => {
-    const avant = await lire();
-    const a = await creerCompte('Alerte Pro');
-    const b = await creerCompte('Alerte Starter');
-    const c = await creerCompte('Alerte Business');
+  it('alertes : suppressions demandées', async () => {
     const d = await creerCompte('Alerte Suppression');
-    await abonnement(a, 'pro', 'actif', '2027-01-01T06:00:00Z');
-    await abonnement(b, 'starter', 'en_retard', '2027-01-01T07:00:00Z');
-    await abonnement(c, 'business', 'suspendu', '2027-01-01T08:00:00Z');
     await direct`
       update entreprises set suppression_demandee_le = '2027-01-01T09:00:00Z' where id = ${d.entrepriseId}`;
     const apres = await lire();
-    expect(apres.abonnements.pro - avant.abonnements.pro).toBe(1);
-    expect(apres.abonnements.starter - avant.abonnements.starter).toBe(1);
-    expect(apres.abonnements.business - avant.abonnements.business).toBe(0);
-    expect(apres.abonnements.enRetard - avant.abonnements.enRetard).toBe(2);
     const mes = apres.alertes.filter((x) => x.entreprise.startsWith('Alerte '));
     expect(mes).toEqual([
       { type: 'suppression', entreprise: 'Alerte Suppression', depuis: '2027-01-01T09:00:00.000Z' },
-      { type: 'suspendu', entreprise: 'Alerte Business', depuis: '2027-01-01T08:00:00.000Z' },
-      { type: 'en_retard', entreprise: 'Alerte Starter', depuis: '2027-01-01T07:00:00.000Z' },
     ]);
   });
 
@@ -142,7 +116,6 @@ describe('lireActivite', () => {
     await facture(c, '2027-01-01T09:40:00Z', 'api');
     await facture(c, '2027-01-01T09:41:00Z', 'importee');
     await facture(c, '2027-01-01T08:10:00Z', 'emise');
-    await abonnement(c, 'pro', 'actif', '2027-01-01T07:00:00Z');
     await direct`
       insert into cles_api (entreprise_id, nom, mode, prefixe, empreinte, cree_par, cree_le, revoquee_le)
       values (${c.entrepriseId}, 'k', 'test', 'fx_test_abcd', ${Buffer.from(randomUUID())},
@@ -157,7 +130,6 @@ describe('lireActivite', () => {
         '3 factures par l’API — Atelier Test',
         '1 facture importée — Atelier Test',
         '1 facture par le Studio — Atelier Test',
-        'abonnement Pro actif — Atelier Test',
         'clé d’API révoquée — Atelier Test',
         'clé d’API créée (test) — Atelier Test',
       ]),

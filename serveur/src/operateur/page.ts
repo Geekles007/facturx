@@ -53,8 +53,6 @@ const LIGNES: { libelle: string; valeur: (c: Chiffres) => number | null }[] = [
 ];
 
 const TEXTE_ALERTE: Record<Alerte['type'], (date: string) => string> = {
-  en_retard: (d) => `Paiement en retard — %s (depuis le ${d})`,
-  suspendu: (d) => `Paiement suspendu — %s (depuis le ${d})`,
   suppression: (d) => `Suppression demandée — %s (le ${d})`,
 };
 
@@ -92,7 +90,6 @@ const STYLE = `
 
 export function pageActivite(a: Activite): string {
   const { jour, semaine, mois } = a.periodes;
-  const { starter, pro, business, enRetard } = a.abonnements;
   const alertes =
     a.alertes.length === 0
       ? ''
@@ -122,7 +119,6 @@ export function pageActivite(a: Activite): string {
       html`<tr><th scope="row">${l.libelle}</th><td>${nombre(l.valeur(jour))}</td><td>${nombre(l.valeur(semaine))}</td><td>${nombre(l.valeur(mois))}</td></tr>`,
   )}</tbody>
 </table>
-<p>Abonnements : Starter ${starter} · Pro ${pro} · Business ${business} · en retard ou suspendus ${enRetard}</p>
 ${alertes}
 <h2>Dernières activités</h2>
 ${fil}

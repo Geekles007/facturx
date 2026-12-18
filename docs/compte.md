@@ -283,19 +283,19 @@ Une page en lecture seule, faite pour un téléphone, montre à l’éditeur seu
 ### Ce que montre la page
 
 - Les chiffres d’aujourd’hui, des 7 derniers jours et du mois, à l’heure de Paris : comptes créés, factures émises, dont par l’API, validations (**au mois seulement**, « — » ailleurs), clés d’API.
-- Les abonnements par offre, et ceux en retard ou suspendus (comptés ensemble).
-- Les alertes : paiement en retard ou suspendu, suppression de compte demandée.
+- Les alertes : suppression de compte demandée.
 - Les 50 dernières activités des 30 derniers jours, plus récente d’abord. Une entreprise se nomme par le nom du vendeur de son profil (« Entreprise sans nom » à défaut).
 - En bas, les liens vers `/stats/`, `/stats/compteurs.html` et la page npm du paquet.
 
-**Ce qu’elle ne montre jamais** : ni adresse électronique, ni contenu de facture (client, montants, lignes), ni clé, ni identifiant de Dodo. Elle ne modifie rien, ne porte aucun script, et répond avec `Cache-Control: no-store`, `X-Robots-Tag: noindex` et une politique de contenu stricte.
+**Ce qu’elle ne montre jamais** : ni adresse électronique, ni contenu de facture (client, montants, lignes), ni clé. Elle ne modifie rien, ne porte aucun script, et répond avec `Cache-Control: no-store`, `X-Robots-Tag: noindex` et une politique de contenu stricte.
 
 ### Vérifier
 
-- Avec la session d’un compte de la liste : la page s’affiche.
-- Avec la session d’un compte de la liste, la page ouverte par un favori ou en tapant l’adresse ; un lien suivi depuis un autre site ou une application répond `404`.
+- Avec la session d’un compte de la liste : la page s’affiche, ouverte par un favori ou en tapant l’adresse ; un lien suivi depuis un autre site ou une application répond `404`.
 - **Sans session** : `404` `INTROUVABLE`, le même corps qu’une adresse inconnue (`curl -i https://facturxsdk.com/serveur/operateur`). Pour un **autre** compte : le connecter dans une fenêtre privée, sur un ordinateur, et ouvrir l’adresse.
 - Variable absente ou vide : `404` pour tout le monde, y compris l’éditeur.
+
+Les abonnements (offres payantes, impayés) s’ajouteront à la page avec l’encaissement, qui n’est pas encore en service.
 
 **Retour arrière** : vider `FACTURX_OPERATEURS` et redéployer ferme la page ; rien d’autre n’est touché (aucune migration).
 

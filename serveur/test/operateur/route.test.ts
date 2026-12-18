@@ -120,7 +120,6 @@ const chiffres = (validations: number | null): Chiffres => ({
 const activite = (surcharge: Partial<Activite> = {}): Activite => ({
   genereLe: '2026-12-18T13:05:00Z',
   periodes: { jour: chiffres(null), semaine: chiffres(null), mois: chiffres(12) },
-  abonnements: { starter: 1, pro: 2, business: 3, enRetard: 4 },
   alertes: [],
   fil: [],
   ...surcharge,
@@ -131,9 +130,7 @@ describe('pageActivite', () => {
     const page = pageActivite(activite());
     expect(page).toContain('<td>—</td><td>—</td><td>12</td>');
     expect(page).toContain('18 déc. 14:05');
-    expect(page).toContain(
-      'Abonnements : Starter 1 · Pro 2 · Business 3 · en retard ou suspendus 4',
-    );
+    expect(page).not.toContain('Abonnements');
   });
 
   it('fil vide : Rien pour l’instant.', () => {
@@ -147,7 +144,7 @@ describe('pageActivite', () => {
   it('alertes et fil : dates courtes, heure, hier', () => {
     const page = pageActivite(
       activite({
-        alertes: [{ type: 'en_retard', entreprise: 'Atelier', depuis: '2026-12-12T09:00:00Z' }],
+        alertes: [{ type: 'suppression', entreprise: 'Atelier', depuis: '2026-12-12T09:00:00Z' }],
         fil: [
           { le: '2026-12-18T12:30:00Z', type: 'compte', texte: 'compte créé' },
           { le: '2026-12-17T12:30:00Z', type: 'compte', texte: 'hier-texte' },
@@ -155,7 +152,7 @@ describe('pageActivite', () => {
         ],
       }),
     );
-    expect(page).toContain('Paiement en retard — Atelier (depuis le 12 déc.)');
+    expect(page).toContain('Suppression demandée — Atelier (le 12 déc.)');
     expect(page).toContain('13:30');
     expect(page).toContain('hier</span> hier-texte');
     expect(page).toContain('12 déc.</span> ancien-texte');

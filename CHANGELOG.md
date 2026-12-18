@@ -7,7 +7,7 @@ Toutes les évolutions notables de `facturx-sdk`. Format inspiré de [Keep a Cha
 ### Ajouté (serveur et documentation)
 - **L'API publique `/v1`**, par clé, sur `api.facturxsdk.com` : `POST /v1/factures` (modes live et test), lecture des factures, `GET /v1/compte`, `POST /v1/validations`, schéma OpenAPI et documentation. Les clés se créent et se révoquent dans la rubrique « API » du Studio. Le routage Traefik et la mise en service sont décrits dans `docs/compte.md` (8bis) ; les décisions, dans la note du 15 décembre 2026 de la spec.
 
-- **Un back-office en lecture seule** (D85) : `GET /serveur/operateur`, une page pour téléphone réservée aux comptes listés dans `FACTURX_OPERATEURS` (comptes, factures, validations, abonnements, alertes et dernières activités ; ni adresses, ni contenu de facture), et 404 pour tous les autres. Inactive tant que la variable est vide. Mise en service : `docs/compte.md` (8quinquies).
+- **Un back-office en lecture seule** (D85) : `GET /serveur/operateur`, une page pour téléphone réservée aux comptes listés dans `FACTURX_OPERATEURS` (comptes, factures, validations, alertes de suppression et dernières activités ; ni adresses, ni contenu de facture), et 404 pour tous les autres. Inactive tant que la variable est vide. Mise en service : `docs/compte.md` (8quinquies).
 
 ### Sécurité
 - **Plus de bombe de décompression à la lecture d'un PDF.** pdf-lib décompresse un flux en entier avant qu'on en voie la taille, et un seul bloc deflate peut gonfler plus de mille fois : une pièce `factur-x.xml`, un XMP ou un flux d'objets de quelques Ko pouvaient épuiser la mémoire avant tout contrôle. La décompression s'arrête désormais à la limite, avec l'erreur `TOO_LARGE` :

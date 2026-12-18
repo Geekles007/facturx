@@ -1,6 +1,6 @@
 /**
  * La lecture de l'activité de facturx pour la page de l'éditeur (`GET /serveur/operateur`) : des chiffres
- * par période, l'état des abonnements, les alertes et le fil des dernières activités. Tout se lit en rôle
+ * par période, les alertes et le fil des dernières activités. Tout se lit en rôle
  * système dans une seule transaction, à l'instant `maintenant` passé en paramètre (jamais `now()`).
  *
  * Jours, semaine et mois sont ceux de Paris ; la semaine compte sept jours, aujourd'hui compris. Rien ne
@@ -23,21 +23,20 @@ export interface Chiffres {
 }
 
 export interface Alerte {
-  type: 'en_retard' | 'suspendu' | 'suppression';
+  type: 'suppression';
   entreprise: string;
   depuis: string;
 }
 
 export interface Evenement {
   le: string;
-  type: 'compte' | 'factures' | 'cle_creee' | 'cle_revoquee' | 'abonnement' | 'suppression';
+  type: 'compte' | 'factures' | 'cle_creee' | 'cle_revoquee' | 'suppression';
   texte: string;
 }
 
 export interface Activite {
   genereLe: string;
   periodes: { jour: Chiffres; semaine: Chiffres; mois: Chiffres };
-  abonnements: { starter: number; pro: number; business: number; enRetard: number };
   alertes: Alerte[];
   fil: Evenement[];
 }
@@ -56,14 +55,6 @@ interface LigneChiffres {
   factures_api: string;
   cles: string;
 }
-
-const OFFRES = { starter: 'Starter', pro: 'Pro', business: 'Business' } as const;
-const STATUTS = {
-  actif: 'actif',
-  en_retard: 'en retard',
-  suspendu: 'suspendu',
-  resilie: 'résilié',
-} as const;
 
 /** `n facture(s) <origine> — <entreprise>`, au singulier pour une seule. */
 function texteFactures(n: number, origine: string, entreprise: string): string {
@@ -113,19 +104,8 @@ export function lireActivite(sql: Sql, maintenant: Date): Promise<Activite> {
       select coalesce(sum(nombre), 0) as n from compteurs_validations
        where periode_debut = ${bornes.periode}::date`;
 
-    const [abos] = await q<{ starter: string; pro: string; business: string; en_retard: string }[]>`
-      select count(*) filter (where offre = 'starter' and statut in ('actif', 'en_retard')) as starter,
-             count(*) filter (where offre = 'pro' and statut in ('actif', 'en_retard')) as pro,
-             count(*) filter (where offre = 'business' and statut in ('actif', 'en_retard')) as business,
-             count(*) filter (where statut in ('en_retard', 'suspendu')) as en_retard
-        from abonnements`;
-
     const alertes = await q<{ type: Alerte['type']; entreprise: string; depuis: Date }[]>`
-      select a.statut as type, ${q.unsafe(NOM)} as entreprise, a.modifie_le as depuis
-        from abonnements a join entreprises e on e.id = a.entreprise_id
-       where a.statut in ('en_retard', 'suspendu')
-      union all
-      select 'suppression', ${q.unsafe(NOM)}, e.suppression_demandee_le
+      select 'suppression' as type, ${q.unsafe(NOM)} as entreprise, e.suppression_demandee_le as depuis
         from entreprises e where e.suppression_demandee_le is not null
        order by depuis desc`;
 
@@ -158,10 +138,6 @@ export function lireActivite(sql: Sql, maintenant: Date): Promise<Activite> {
           from cles_api k join entreprises e on e.id = k.entreprise_id
          where k.revoquee_le >= ${fenetre} and k.revoquee_le <= ${maintenant}
         union all
-        select 'abonnement', a.modifie_le, ${q.unsafe(NOM)}, a.offre || ' ' || a.statut, 1
-          from abonnements a join entreprises e on e.id = a.entreprise_id
-         where a.modifie_le >= ${fenetre} and a.modifie_le <= ${maintenant}
-        union all
         select 'suppression', e.suppression_demandee_le, ${q.unsafe(NOM)}, null, 1
           from entreprises e
          where e.suppression_demandee_le >= ${fenetre} and e.suppression_demandee_le <= ${maintenant}
@@ -180,13 +156,6 @@ export function lireActivite(sql: Sql, maintenant: Date): Promise<Activite> {
           return `clé d’API créée (${l.detail}) — ${entreprise}`;
         case 'cle_revoquee':
           return `clé d’API révoquée — ${entreprise}`;
-        case 'abonnement': {
-          const [offre, statut] = (l.detail ?? '').split(' ') as [
-            keyof typeof OFFRES,
-            keyof typeof STATUTS,
-          ];
-          return `abonnement ${OFFRES[offre]} ${STATUTS[statut]} — ${entreprise}`;
-        }
         case 'suppression':
           return `suppression demandée — ${entreprise}`;
       }
@@ -198,12 +167,6 @@ export function lireActivite(sql: Sql, maintenant: Date): Promise<Activite> {
         jour: { ...jour, validations: null },
         semaine: { ...semaine, validations: null },
         mois: { ...mois, validations: Number(validations?.n ?? 0) },
-      },
-      abonnements: {
-        starter: Number(abos?.starter ?? 0),
-        pro: Number(abos?.pro ?? 0),
-        business: Number(abos?.business ?? 0),
-        enRetard: Number(abos?.en_retard ?? 0),
       },
       alertes: alertes.map((a) => ({
         type: a.type,
