@@ -122,7 +122,7 @@ export function pageActivite(a: Activite): string {
       html`<tr><th scope="row">${l.libelle}</th><td>${nombre(l.valeur(jour))}</td><td>${nombre(l.valeur(semaine))}</td><td>${nombre(l.valeur(mois))}</td></tr>`,
   )}</tbody>
 </table>
-<p>Abonnements : Starter ${starter} · Pro ${pro} · Business ${business} · en retard ${enRetard}</p>
+<p>Abonnements : Starter ${starter} · Pro ${pro} · Business ${business} · en retard ou suspendus ${enRetard}</p>
 ${alertes}
 <h2>Dernières activités</h2>
 ${fil}

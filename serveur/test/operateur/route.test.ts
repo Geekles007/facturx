@@ -131,7 +131,9 @@ describe('pageActivite', () => {
     const page = pageActivite(activite());
     expect(page).toContain('<td>—</td><td>—</td><td>12</td>');
     expect(page).toContain('18 déc. 14:05');
-    expect(page).toContain('Abonnements : Starter 1 · Pro 2 · Business 3 · en retard 4');
+    expect(page).toContain(
+      'Abonnements : Starter 1 · Pro 2 · Business 3 · en retard ou suspendus 4',
+    );
   });
 
   it('fil vide : Rien pour l’instant.', () => {

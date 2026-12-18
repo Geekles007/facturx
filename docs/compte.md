@@ -20,7 +20,7 @@ Conventions : le site est `https://facturxsdk.com` ; le domaine d'envoi des e-ma
 |---|---|---|
 | Base Postgres (terminal de Coolify) | les rôles `facturx_proprietaire` et `facturx_serveur`, leurs mots de passe posés par `\password` | 3 |
 | Application `serveur`, service `migrer` | `DATABASE_URL_PROPRIETAIRE` | 5 |
-| Application `serveur`, service `serveur` | `DATABASE_URL`, `FACTURX_ORIGINE`, `FACTURX_SECRET_AUTH`, `S3_*`, `BREVO_API_KEY`, `COMPTE_EXPEDITEUR`, `RELANCES_EXPEDITEUR` ; `FACTURX_INSCRIPTIONS` (`0` jusqu'à la réouverture, 12.4, 7) ; jamais `FACTURX_TESTS` | 5 |
+| Application `serveur`, service `serveur` | `DATABASE_URL`, `FACTURX_ORIGINE`, `FACTURX_SECRET_AUTH`, `S3_*`, `BREVO_API_KEY`, `COMPTE_EXPEDITEUR`, `RELANCES_EXPEDITEUR` ; `FACTURX_INSCRIPTIONS` (`0` jusqu'à la réouverture, 12.4, 7) ; `FACTURX_OPERATEURS` (facultatif, le back-office) ; jamais `FACTURX_TESTS` | 5, 8quinquies |
 | Application `serveur`, tâche planifiée | `purge`, `node dist/purger-cli.js`, `17 3 * * *` | 5 |
 | Application de sauvegarde | `SAUVEGARDE_DB_URL`, `S3_*`, `SAUVEGARDE_S3_*`, `AGE_RECIPIENT` ; tâche `sauvegarde`, non planifiée tant que D77 tient | 9 |
 | Application du site (variables de construction) | `FACTURX_COMPTE=1`, `FACTURX_S3_PUBLIC` | 7 |
@@ -168,6 +168,7 @@ Pas de *Pre-deployment command* : Coolify la lance par `docker exec` dans le con
    | `COMPTE_EXPEDITEUR` | `serveur` | `compte@ibird.dev` |
    | `RELANCES_EXPEDITEUR` | `serveur` | `relances@ibird.dev` |
    | `FACTURX_INSCRIPTIONS` | `serveur` | `0` (ou absente : le fichier la met à `0`) jusqu'à la réouverture (12.4, 7), puis `1`. Ouverte un moment pour les vérifications de 6 et le compte de test du jour J (12.4, 4 et 5) |
+   | `FACTURX_OPERATEURS` | `serveur` | facultatif : les identifiants de compte (`utilisateurs.id`) des opérateurs du back-office, séparés par des virgules ; absente ou vide, la page n’existe pour personne (8quinquies) |
 
    `FACTURX_TESTS` n'existe pas dans le fichier : rien ne peut l'activer en production. **Les inscriptions sont fermées par défaut** : le serveur est joignable publiquement dès son premier déploiement, des semaines avant la bascule, et un compte créé alors serait dans la cible du transfert (qui la refuserait) ou perdu au vidage du jour J. Tant que `FACTURX_INSCRIPTIONS` ne vaut pas `1`, `POST /serveur/auth/sign-up/email` répond `403` `{"code":"INSCRIPTIONS_FERMEES",…}` et le Studio dit « Les inscriptions sont fermées pour le moment. » ; la connexion des comptes existants n'en dépend pas. Changer la valeur demande de redéployer l'application `serveur` (*Redeploy*).
 7. Ce qu'on doit voir à chaque déploiement : dans les journaux de `migrer`, `migration appliquée : 0001_socle.sql`, `… 0002_…` (au premier ; ensuite `aucune migration à appliquer`, ou les seules nouvelles), puis, dans ceux de `serveur`, `{"serveur":"demarre","port":3000}`. Une migration déjà appliquée et modifiée depuis arrête le déploiement (`MIGRATION_MODIFIEE`) : une migration publiée ne se corrige que par une nouvelle. `.github/workflows/serveur.yml` vérifie le fichier Compose à chaque push : l'URL du propriétaire dans `migrer` seul, aucun port publié, l'ordre `migrer` puis `serveur`.
@@ -277,12 +278,12 @@ Une page en lecture seule, faite pour un téléphone, montre à l’éditeur seu
 
 1. **Trouver son identifiant de compte** (`utilisateurs.id`), dans le terminal de la base sur Coolify : `psql -U postgres -d facturx -Atc "select id from utilisateurs where email = '<adresse>'"`.
 2. **Le poser dans `FACTURX_OPERATEURS`**, variable du service `serveur` de Coolify : un identifiant (`<identifiant>`), ou plusieurs séparés par des virgules (les espaces sont retirés, les entrées vides ignorées). Puis **redéployer**. Absente ou vide, la variable fait que la page n’existe pour personne.
-3. **Se connecter d’abord au Studio** sur le téléphone : la page lit la session du Studio, dans le même navigateur. Sans session, elle ne s’ouvre pas.
+3. **Se connecter d’abord au Studio** sur le téléphone, sur `facturxsdk.com`, avec le compte dont l’identifiant est listé : la page lit la session du Studio, dans le même navigateur. Sans session, elle ne s’ouvre pas. Le cookie de session est `SameSite=Strict` : **ouvrir la page depuis un favori, ou en tapant l’adresse**, dans le navigateur où le Studio est connecté. Un lien suivi depuis un autre site (GitHub, un webmail) ou une application (le navigateur intégré de Telegram, de LinkedIn ou de Mail, qui n’a pas de session du Studio) ne porte pas la session : la page répond alors `404`, comme une mauvaise configuration.
 
 ### Ce que montre la page
 
 - Les chiffres d’aujourd’hui, des 7 derniers jours et du mois, à l’heure de Paris : comptes créés, factures émises, dont par l’API, validations (**au mois seulement**, « — » ailleurs), clés d’API.
-- Les abonnements par offre, et ceux en retard.
+- Les abonnements par offre, et ceux en retard ou suspendus (comptés ensemble).
 - Les alertes : paiement en retard ou suspendu, suppression de compte demandée.
 - Les 50 dernières activités des 30 derniers jours, plus récente d’abord. Une entreprise se nomme par le nom du vendeur de son profil (« Entreprise sans nom » à défaut).
 - En bas, les liens vers `/stats/`, `/stats/compteurs.html` et la page npm du paquet.
@@ -292,7 +293,8 @@ Une page en lecture seule, faite pour un téléphone, montre à l’éditeur seu
 ### Vérifier
 
 - Avec la session d’un compte de la liste : la page s’affiche.
-- Avec la session d’un **autre** compte, et **sans session** : `404` `INTROUVABLE`, le même corps qu’une adresse inconnue (`curl -i https://facturxsdk.com/serveur/operateur`).
+- Avec la session d’un compte de la liste, la page ouverte par un favori ou en tapant l’adresse ; un lien suivi depuis un autre site ou une application répond `404`.
+- **Sans session** : `404` `INTROUVABLE`, le même corps qu’une adresse inconnue (`curl -i https://facturxsdk.com/serveur/operateur`). Pour un **autre** compte : le connecter dans une fenêtre privée, sur un ordinateur, et ouvrir l’adresse.
 - Variable absente ou vide : `404` pour tout le monde, y compris l’éditeur.
 
 **Retour arrière** : vider `FACTURX_OPERATEURS` et redéployer ferme la page ; rien d’autre n’est touché (aucune migration).
