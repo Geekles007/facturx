@@ -13,6 +13,7 @@ import {
   type Utilisateur,
 } from './auth/index.js';
 import type { Config } from './config.js';
+import { operateur } from './operateur/route.js';
 import { exigerOrigine } from './origine.js';
 import { api } from './routes/donnees/api.js';
 import { brouillons } from './routes/donnees/brouillons.js';
@@ -224,6 +225,9 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
   ]) {
     app.route('/serveur/donnees', routes(deps));
   }
+
+  // La page d'activité de l'éditeur : 404 pour tout autre visiteur, donc sans `exigerSession`.
+  app.get('/serveur/operateur', operateur(deps));
 
   app.get('/serveur/sante', async (c) => {
     try {
