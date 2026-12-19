@@ -15,16 +15,17 @@ export type Solidite = 0 | 1 | 2 | 3 | 4;
 const FAMILLES = [/\p{Ll}/u, /\p{Lu}/u, /\p{Nd}/u, /[^\p{Ll}\p{Lu}\p{Nd}]/u];
 
 export function solidite(motDePasse: string): Solidite {
-  const caracteres = [...motDePasse];
-  if (caracteres.length < MOT_DE_PASSE_MIN) return 0;
+  // `length`, comme le serveur (Better Auth) : des unités UTF-16, et non des caractères.
+  const longueur = motDePasse.length;
+  if (longueur < MOT_DE_PASSE_MIN) return 0;
   const occurrences = new Map<string, number>();
-  for (const c of caracteres) occurrences.set(c, (occurrences.get(c) ?? 0) + 1);
-  if (Math.max(...occurrences.values()) * 2 > caracteres.length) return 1;
+  for (const c of motDePasse) occurrences.set(c, (occurrences.get(c) ?? 0) + 1);
+  if (Math.max(...occurrences.values()) * 2 > longueur) return 1;
   const familles = FAMILLES.filter((famille) => famille.test(motDePasse)).length;
   const points =
     1 +
-    Number(caracteres.length >= 12) +
-    Number(caracteres.length >= 16) +
+    Number(longueur >= 12) +
+    Number(longueur >= 16) +
     Number(familles >= 2) +
     Number(familles >= 3);
   return Math.min(points, 4) as Solidite;

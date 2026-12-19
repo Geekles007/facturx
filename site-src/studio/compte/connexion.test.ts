@@ -14,7 +14,7 @@ let ids = 0;
 /** Les états du dialogue, dans l'ordre de ses `useState`, et le prochain à servir. */
 let etats: unknown[] = [];
 let curseur = 0;
-/** Vrai pendant l'appel de `Connexion` lui-même (et non des composants qu'il rend). */
+/** Vrai pendant l'appel du composant rendu lui-même (et non des composants qu'il rend). */
 let dansConnexion = false;
 let effets: (() => unknown)[] = [];
 let nettoyages: (() => void)[] = [];
@@ -55,6 +55,7 @@ vi.mock('./index.js', async (original) => ({
 }));
 
 const { Connexion } = await import('./connexion.js');
+const { ChampMotDePasse } = await import('../ui.js');
 const { store, ui } = await import('../store.js');
 const { t } = await import('../i18n.js');
 
@@ -85,8 +86,8 @@ function texte(n: unknown): string {
   return texte((n as VNode).props.children);
 }
 
-/** Rend le dialogue, joue ses effets, et renvoie tous les nœuds de l'arbre. */
-function rendre(): VNode[] {
+/** Rend le dialogue (ou `racine`), joue ses effets, et renvoie tous les nœuds de l'arbre. */
+function rendre(racine: () => unknown = Connexion): VNode[] {
   for (const n of nettoyages) n();
   nettoyages = [];
   curseur = 0;
@@ -94,7 +95,7 @@ function rendre(): VNode[] {
   dansConnexion = true;
   let arbre: unknown;
   try {
-    arbre = Connexion();
+    arbre = racine();
   } finally {
     dansConnexion = false;
   }
@@ -232,6 +233,20 @@ describe('le formulaire complété', () => {
       expect(champs.length).toBe(volet === 'connexion' ? 1 : 2);
       expect(yeux.length).toBe(champs.length);
     }
+  });
+
+  test('le bouton œil bascule : même nom, aria-pressed vrai, saisie en clair', () => {
+    const champSeul = () => ChampMotDePasse({ id: 'mdp', value: 'secret', onValue: () => {} });
+    const oeil = (noeuds: VNode[]) => noeuds.find((v) => v.type === 'button');
+    const saisie = (noeuds: VNode[]) => noeuds.find((v) => v.type === 'input');
+    let noeuds = rendre(champSeul);
+    expect(saisie(noeuds)?.props.type).toBe('password');
+    declencher(oeil(noeuds), 'onClick');
+    noeuds = rendre(champSeul);
+    expect(oeil(noeuds)?.props['aria-label']).toBe(t.compte.motDePasse.afficher);
+    expect(oeil(noeuds)?.props.title).toBe(t.compte.motDePasse.afficher);
+    expect(oeil(noeuds)?.props['aria-pressed']).toBe(true);
+    expect(saisie(noeuds)?.props.type).toBe('text');
   });
 
   test('inscription et nouveau : jauge présente ; connexion : absente', () => {

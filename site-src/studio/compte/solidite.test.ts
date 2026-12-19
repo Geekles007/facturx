@@ -11,6 +11,11 @@ describe('solidite', () => {
     expect(solidite('Ab1!Ab1!')).toBeLessThanOrEqual(1);
   });
 
+  test('la longueur en unités UTF-16, comme le serveur', () => {
+    // Cinq émojis : cinq caractères, mais dix unités, ce que compte `password.length`.
+    expect(solidite('🔑🌍🚀🎉🧩')).toBeGreaterThan(0);
+  });
+
   test('un caractère répété sur plus de la moitié : plafonné à 1', () => {
     expect(solidite('aaaaaaaaaaaa')).toBe(1);
     expect(solidite('aaaaaaaaaaaaaaaaaaB7!')).toBe(1);

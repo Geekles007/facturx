@@ -246,11 +246,12 @@ export function Input({
 
 /**
  * Un champ mot de passe et, à sa droite, le bouton œil qui montre ou cache la saisie. Le bouton ne
- * soumet pas le formulaire (`type="button"`) ; son nom dit ce qu'il fera, `aria-pressed` s'il montre.
+ * soumet pas le formulaire (`type="button"`) ; c'est un bouton bascule : son nom ne change pas,
+ * `aria-pressed` dit si la saisie est montrée.
  */
 export function ChampMotDePasse(props: InputProps) {
   const [visible, setVisible] = useState(false);
-  const nom = visible ? t.compte.motDePasse.masquer : t.compte.motDePasse.afficher;
+  const nom = t.compte.motDePasse.afficher;
   return (
     <div class="input-affix champ-mot-de-passe">
       <Input {...props} type={visible ? 'text' : 'password'} spellcheck={false} />

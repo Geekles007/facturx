@@ -1357,7 +1357,6 @@ const fr = {
       /** À l'inscription, le second champ, sous le mot de passe. */
       confirmer: 'Confirmer le mot de passe',
       afficher: 'Afficher le mot de passe',
-      masquer: 'Masquer le mot de passe',
       regle: '10 caractères au moins',
       /** La jauge, de 0 à 4 (`solidite.ts`). */
       niveaux: ['Trop court', 'Faible', 'Moyen', 'Correct', 'Solide'] as [
@@ -2735,7 +2734,6 @@ const en: Strings = {
       confirmation: 'Type it again',
       confirmer: 'Confirm password',
       afficher: 'Show password',
-      masquer: 'Hide password',
       regle: 'At least 10 characters',
       niveaux: ['Too short', 'Weak', 'Fair', 'Good', 'Strong'],
       changer: 'Change the password',
