@@ -643,7 +643,7 @@ Le 18 décembre 2026, l’éditeur se donne une page d’activité pour suivre f
 Le 19 décembre 2026, l'éditeur renforce l'inscription du Studio et ajoute « Continuer avec Google » (design : `docs/superpowers/specs/2026-12-19-inscription-et-google-design.md`, mise en service : `docs/compte.md`, 8sexies). Règles :
 
 - **Google par redirection OAuth**, et non par le bouton « Sign in with Google » : celui-ci charge un script et un cadre de Google, que la politique de contenu du Studio interdit. La redirection n'en demande aucun (`docker/csp.conf` ne change pas). Portées `openid email` ; sans `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`, rien de Google n'est actif.
-- **Pas de création depuis « Se connecter ».** Google ne crée un compte que depuis « Créer un compte », case des conditions cochée ; ailleurs, une adresse inconnue renvoie à « Créer un compte ». `FACTURX_INSCRIPTIONS` ferme aussi la création par Google.
+- **Pas de création depuis « Se connecter ».** Google ne crée un compte que depuis « Créer un compte » (acceptation des conditions : voir D87) ; ailleurs, une adresse inconnue renvoie à « Créer un compte ». `FACTURX_INSCRIPTIONS` ferme aussi la création par Google.
 - **Rattachement automatique** d'un compte à mot de passe *confirmé* de même adresse. Un compte *jamais confirmé* n'est repris que depuis « Créer un compte », son mot de passe et ses sessions supprimés : sans cela, quelqu'un qui aurait inscrit l'adresse d'un autre garderait un accès après le passage de ce dernier par Google.
 - **Rien de Google n'est gardé que l'adresse et l'identifiant** (`compte_id`) : ni nom, ni photo, ni jetons.
 - **Have I Been Pwned, tolérant aux pannes.** À l'inscription, à la réinitialisation et au changement, le mot de passe est refusé s'il figure dans une fuite connue. Seul un préfixe de 5 caractères de son empreinte SHA-1 part (interface par plages, avec `Add-Padding`), jamais le mot de passe ni l'adresse. L'attente est bornée à 3 secondes ; si le service est injoignable ou lent, l'inscription aboutit. Aucune vérification à la connexion.
@@ -651,3 +651,12 @@ Le 19 décembre 2026, l'éditeur renforce l'inscription du Studio et ajoute « C
 - **10 caractères au moins** à l'inscription, à la réinitialisation et au changement (8 auparavant) ; aucun minimum à la connexion, pour que les comptes repris de Supabase, dont certains ont 6 caractères, se connectent encore.
 
 **Ce que ça coûte.** Une dépendance de plus à une entreprise tierce pour ceux qui choisissent Google (la page de confidentialité le dit) ; un compte Google perdu ou fermé coupe l'accès tant que l'utilisateur n'a pas créé de mot de passe, d'où la création depuis la fiche du compte. Le champ leurre n'arrête pas un robot qui le sait : la limite de débit est la vraie protection. La vérification des fuites repose sur un service public sans engagement de disponibilité ; en cas de panne, un mot de passe fuité peut passer. Les mots de passe de 8 et 9 caractères déjà en place restent valables.
+
+### D87. Avec Google, le clic vaut acceptation des CGU
+Le 19 décembre 2026, après le premier essai réel de Google, l'éditeur retire la case des CGU du chemin Google : cocher une case avant de cliquer sur « Continuer avec Google » était une étape de trop.
+
+- **Sous le bouton Google, sur « Créer un compte »**, la phrase « En continuant avec Google, vous acceptez les CGU » (lien vers les CGU) ; le clic vaut acceptation. La version des CGU part avec la demande et s'enregistre sur le compte, comme avant (`cgu_version`, et la trace de `membres`).
+- **La case reste** pour l'inscription par mot de passe.
+- **Inchangé** : Google ne crée toujours aucun compte depuis « Se connecter » (D86), qui renvoie à « Créer un compte » ; un seul endroit crée un compte.
+
+**Ce que ça coûte.** Une phrase sous un bouton est une preuve d'acceptation plus faible qu'une case cochée : la relecture des textes par l'avocat (en attente) doit la couvrir.

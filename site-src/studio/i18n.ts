@@ -647,6 +647,8 @@ const fr = {
     /** « Continuer avec Google », et l'avis d'un retour de Google en échec (`#action=google-erreur`). */
     google: {
       bouton: 'Continuer avec Google',
+      accepteAvant: 'En continuant avec Google, vous acceptez les ',
+      accepteApres: '.',
       ou: 'ou',
       aucunCompte: 'Aucun compte avec cette adresse : créez-en un.',
       annule: 'Connexion avec Google annulée.',
@@ -2068,6 +2070,8 @@ const en: Strings = {
     missingPassword: 'Enter the password.',
     google: {
       bouton: 'Continue with Google',
+      accepteAvant: 'By continuing with Google, you accept the ',
+      accepteApres: '.',
       ou: 'or',
       aucunCompte: 'No account with this address: create one.',
       annule: 'Google sign-in cancelled.',

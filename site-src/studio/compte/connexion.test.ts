@@ -305,19 +305,32 @@ describe('le formulaire complété', () => {
     expect(separateur(noeuds)).toBeUndefined();
   });
 
-  test('inscription : clic Google sans la case CGU → t.compte.acceptRequired, aucun appel', async () => {
+  test('inscription : le clic Google vaut acceptation des CGU, dites sous le bouton, sans la case', async () => {
     compte.googleDisponible.mockResolvedValue(true);
     ui({ connexion: 'inscription' });
     rendre();
     await attendre();
-    let noeuds = rendre();
+    const noeuds = rendre();
+    const phrase = noeuds.find((v) => v.props.class === 'field-hint compte-google-cgu');
+    expect(texte(phrase)).toBe(
+      `${t.compte.google.accepteAvant}${t.compte.acceptLink}${t.compte.google.accepteApres}`,
+    );
+    const lien = noeuds.find((v) => v.type === 'a' && texte(v) === t.compte.acceptLink);
+    expect(lien?.props.href).toBe('/cgu/');
     declencher(boutonGoogle(noeuds), 'onClick');
     await attendre();
-    noeuds = rendre();
-    expect(compte.continuerAvecGoogle).not.toHaveBeenCalled();
-    const cgu = noeuds.find((v) => v.type === 'input' && v.props.type === 'checkbox');
-    const erreur = noeuds.find((v) => v.props.id === cgu?.props['aria-describedby']);
-    expect(texte(erreur)).toBe(t.compte.acceptRequired);
+    expect(compte.continuerAvecGoogle).toHaveBeenCalledWith('inscription');
+    const cgu = rendre().find((v) => v.type === 'input' && v.props.type === 'checkbox');
+    expect(cgu?.props['aria-invalid']).toBeUndefined();
+  });
+
+  test('connexion : pas de phrase des CGU sous le bouton Google', async () => {
+    compte.googleDisponible.mockResolvedValue(true);
+    ui({ connexion: 'connexion' });
+    rendre();
+    await attendre();
+    const phrase = rendre().find((v) => v.props.class === 'field-hint compte-google-cgu');
+    expect(phrase).toBeUndefined();
   });
 
   test('connexion : clic Google part chez Google, sans CGU', async () => {

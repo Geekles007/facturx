@@ -231,13 +231,12 @@ export function Connexion() {
     }
   };
 
-  /** Part chez Google. À l'inscription, les CGU d'abord, comme pour le formulaire. */
+  /**
+   * Part chez Google. À l'inscription, le clic vaut acceptation des CGU, comme le dit la phrase sous le
+   * bouton : la case ne vaut que pour l'inscription par mot de passe.
+   */
   const passerParGoogle = async (): Promise<void> => {
     if ((volet !== 'connexion' && volet !== 'inscription') || occupe) return;
-    if (volet === 'inscription' && !cgu) {
-      setErreurs({ cgu: t.compte.acceptRequired });
-      return;
-    }
     setErreurs({});
     setOccupe(true);
     try {
@@ -308,6 +307,15 @@ export function Connexion() {
                 <LogoGoogle />
                 <span>{t.compte.google.bouton}</span>
               </button>
+              {volet === 'inscription' && (
+                <p class="field-hint compte-google-cgu">
+                  {t.compte.google.accepteAvant}
+                  <a href={cguHref} target="_blank" rel="noopener">
+                    {t.compte.acceptLink}
+                  </a>
+                  {t.compte.google.accepteApres}
+                </p>
+              )}
               <div class="compte-ou">
                 <span>{t.compte.google.ou}</span>
               </div>
