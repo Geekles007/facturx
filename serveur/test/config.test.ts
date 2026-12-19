@@ -43,6 +43,18 @@ describe('lireConfig : Google', () => {
     );
   });
 
+  it('espaces seuls : google absent ; valeurs rognées', () => {
+    expect(
+      lireConfig({ ...ENV, GOOGLE_CLIENT_ID: '  ', GOOGLE_CLIENT_SECRET: '\n' }).google,
+    ).toBeUndefined();
+    expect(
+      lireConfig({ ...ENV, GOOGLE_CLIENT_ID: ' id\n', GOOGLE_CLIENT_SECRET: ' secret ' }).google,
+    ).toEqual({ clientId: 'id', clientSecret: 'secret' });
+    expect(() => lireConfig({ ...ENV, GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: ' ' })).toThrow(
+      'vont ensemble',
+    );
+  });
+
   it('une seule des deux : erreur au démarrage', () => {
     expect(() => lireConfig({ ...ENV, GOOGLE_CLIENT_ID: 'id' })).toThrow(
       'GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET vont ensemble',

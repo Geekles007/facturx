@@ -537,6 +537,13 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur, 
                   message: 'Aucun compte confirmé à cette adresse.',
                 });
               }
+              // Comme pour une création : fermées, la reprise est refusée et le compte reste tel quel.
+              if (!config.facturxInscriptions) {
+                throw new APIError('FORBIDDEN', {
+                  code: 'INSCRIPTIONS_FERMEES',
+                  message: 'Les inscriptions sont fermées pour le moment.',
+                });
+              }
               for (const autre of await adaptateur.findAccounts(compte.userId)) {
                 if (autre.providerId === 'credential') await adaptateur.deleteAccount(autre.id);
               }
@@ -545,6 +552,13 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur, 
                 cgu_version: depart.cgu_version,
                 ...(depart.langue ? { langue: depart.langue } : {}),
               });
+              // La trace de l'acceptation des CGU, que le déclencheur d'inscription a écrite pour le tiers.
+              await systeme(
+                sql,
+                (q) => q`update membres set cgu_version = ${depart.cgu_version as string},
+                                            cgu_acceptees_le = now()
+                         where user_id = ${compte.userId}`,
+              );
             }
             return { data: { ...compte, ...SANS_JETONS } };
           },

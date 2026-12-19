@@ -72,8 +72,8 @@ export function lireConfig(env: Record<string, string | undefined> = process.env
     throw new Error('FACTURX_SECRET_AUTH doit faire 32 octets au moins');
   }
 
-  const clientId = env.GOOGLE_CLIENT_ID ?? '';
-  const clientSecret = env.GOOGLE_CLIENT_SECRET ?? '';
+  const clientId = (env.GOOGLE_CLIENT_ID ?? '').trim();
+  const clientSecret = (env.GOOGLE_CLIENT_SECRET ?? '').trim();
   if ((clientId === '') !== (clientSecret === '')) {
     throw new Error('GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET vont ensemble');
   }

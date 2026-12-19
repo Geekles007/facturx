@@ -1370,6 +1370,11 @@ describe('google', () => {
                values (${avant?.id}, ${randomUUID()}, now() + interval '1 day')`,
     );
     expect(avant?.cgu_version).toBe('2026-11');
+    const [membreAvant] = await systeme(
+      sql,
+      (q) => q`select cgu_version, cgu_acceptees_le from membres where user_id = ${avant?.id}`,
+    );
+    expect(membreAvant?.cgu_version).toBe('2026-11');
     await avecGoogle(profil, async ({ parcours }) => {
       const retour = await parcours(departGoogle(CREATION));
       expect(retour.status).toBe(302);
@@ -1383,6 +1388,15 @@ describe('google', () => {
     // Les CGU et la langue sont celles de la personne de Google, pas celles du tiers.
     expect(apres?.cgu_version).toBe('2026-12');
     expect(apres?.langue).toBe('en');
+    // La trace d'acceptation des CGU des membres suit : version de Google, date postérieure au tiers.
+    const [membreApres] = await systeme(
+      sql,
+      (q) => q`select cgu_version, cgu_acceptees_le from membres where user_id = ${avant?.id}`,
+    );
+    expect(membreApres?.cgu_version).toBe('2026-12');
+    expect(new Date(membreApres?.cgu_acceptees_le).getTime()).toBeGreaterThan(
+      new Date(membreAvant?.cgu_acceptees_le).getTime(),
+    );
     // Seule reste la session ouverte par Google.
     const sessions = await systeme(
       sql,
@@ -1390,6 +1404,25 @@ describe('google', () => {
     );
     expect(sessions[0]?.n).toBe(1);
     expect((await connecter(profil.email, 'motdepasse-pirate', ip)).status).toBe(401);
+  });
+
+  it('google : inscriptions fermées → la reprise d’un compte non confirmé est refusée, compte intact', async () => {
+    const profil = profilGoogle('anticipe-ferme');
+    const ip = nouvelleIp();
+    expect((await inscrire(profil.email, ip, 'motdepasse-pirate', 'fr')).status).toBe(200);
+    const avant = await utilisateur(profil.email);
+    const comptesAvant = await comptesAuth(profil.email);
+    await avecGoogle(
+      profil,
+      async ({ parcours }) => {
+        const retour = await parcours(departGoogle(CREATION));
+        expect(erreurDuRetour(retour)).toBe('INSCRIPTIONS_FERMEES');
+        expect(setCookies(retour).has(COOKIE_SESSION)).toBe(false);
+      },
+      { inscriptions: false },
+    );
+    expect(await utilisateur(profil.email)).toEqual(avant);
+    expect(await comptesAuth(profil.email)).toEqual(comptesAvant);
   });
 
   it('google : CGU absentes ou mal formées → CGU_ABSENTES au départ', async () => {
