@@ -667,7 +667,8 @@ const fr = {
       rateLimit: "Trop de tentatives ou d'e-mails envoyés : réessayez dans quelques minutes.",
       signupClosed: 'Les inscriptions sont fermées pour le moment.',
       network: 'Le serveur est injoignable : vérifiez votre connexion, puis réessayez.',
-      tooShort: 'Le mot de passe doit compter au moins 8 caractères.',
+      tooShort: 'Le mot de passe doit compter au moins 10 caractères.',
+      fuite: 'Ce mot de passe figure dans une fuite de données connue : choisissez-en un autre.',
       currentWrong: 'Le mot de passe actuel est incorrect.',
       samePassword: "Choisissez un mot de passe différent de l'actuel.",
       reauth:
@@ -1349,7 +1350,7 @@ const fr = {
       differents: 'Les deux saisies diffèrent : retapez le nouveau mot de passe.',
       change: 'Mot de passe changé.',
       recuperationIntro:
-        'Choisissez le mot de passe que vous utiliserez désormais (8 caractères au moins) : vous pourrez ensuite vous connecter.',
+        'Choisissez le mot de passe que vous utiliserez désormais (10 caractères au moins) : vous pourrez ensuite vous connecter.',
     },
     /** Supprimer le compte en deux temps, et l'écran d'un compte dont la suppression est demandée (spec § 12). */
     suppression: {
@@ -2062,7 +2063,8 @@ const en: Strings = {
       rateLimit: 'Too many attempts or emails sent: try again in a few minutes.',
       signupClosed: 'Sign-ups are closed for the moment.',
       network: 'The server cannot be reached: check your connection, then try again.',
-      tooShort: 'The password must be at least 8 characters long.',
+      tooShort: 'The password must be at least 10 characters long.',
+      fuite: 'This password appears in a known data breach: choose another one.',
       currentWrong: 'The current password is incorrect.',
       samePassword: 'Choose a password different from the current one.',
       reauth:
@@ -2706,7 +2708,7 @@ const en: Strings = {
       differents: 'The two entries differ: type the new password again.',
       change: 'Password changed.',
       recuperationIntro:
-        'Choose the password you will use from now on (at least 8 characters): you can then sign in.',
+        'Choose the password you will use from now on (at least 10 characters): you can then sign in.',
     },
     suppression: {
       titre: 'Delete the account',

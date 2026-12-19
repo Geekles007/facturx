@@ -14,7 +14,7 @@ import { changerMotDePasse } from './index.js';
 
 /**
  * Le mot de passe actuel, deux saisies du nouveau, puis `changerMotDePasse` (le serveur demande l'actuel,
- * et ferme les autres sessions). Les 8 caractères au moins sont contrôlés par `changerMotDePasse` : rien
+ * et ferme les autres sessions). Les 10 caractères au moins sont contrôlés par `changerMotDePasse` : rien
  * ne part en dessous. Les erreurs sont dites sous le
  * formulaire ; une fois changé, le message le dit, les champs se vident, et `apres` est appelé.
  */

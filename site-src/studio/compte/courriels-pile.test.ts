@@ -43,7 +43,7 @@ describe.skipIf(sansServeur)('Les e-mails du compte, contre le serveur (Mailpit)
     const email = adresseNeuve();
     const { serveur } = site.navigateur();
     await serveur.inscrire(
-      { email, motDePasse: `mdp-${crypto.randomUUID()}`, cguVersion: '2026-11' },
+      { email, motDePasse: `mdp-${crypto.randomUUID()}`, cguVersion: '2026-11', siteWeb: '' },
       langue as 'fr' | 'en',
     );
     const [courriel] = await site.courriels(email);
@@ -77,7 +77,10 @@ describe.skipIf(sansServeur)('Les e-mails du compte, contre le serveur (Mailpit)
       const { serveur } = site.navigateur();
       const email = adresseNeuve();
       const refus = await serveur
-        .inscrire({ email, motDePasse: 'motdepasse-1', cguVersion: '2026-11' }, 'de' as 'fr')
+        .inscrire(
+          { email, motDePasse: 'motdepasse-1', cguVersion: '2026-11', siteWeb: '' },
+          'de' as 'fr',
+        )
         .then(
           () => undefined,
           (e: unknown) => e,

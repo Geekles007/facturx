@@ -39,7 +39,7 @@ import {
 export const CGU_VERSION = '2026-12' as const;
 
 /** Longueur minimale d'un mot de passe, à l'inscription et au changement (pas à la connexion). */
-export const MOT_DE_PASSE_MIN = 8;
+export const MOT_DE_PASSE_MIN = 10;
 
 /** Au-delà, le démarrage renonce au compte plutôt que de retenir l'affichage du Studio. */
 const DELAI_DEMARRAGE_MS = 10_000;
@@ -117,6 +117,7 @@ async function lire(etat: Etat): Promise<CompteUi | undefined> {
     email: compte.email,
     confirme: compte.confirme,
     entrepriseId: compte.entrepriseId,
+    motDePasse: compte.motDePasse,
     suppressionDemandeeLe: compte.suppressionDemandeeLe ?? undefined,
     session: 'active',
   };
@@ -143,6 +144,14 @@ function direLienEnEchec(e: unknown): void {
  */
 async function suivreLien(retour: RetourDeLien): Promise<void> {
   const phrases = t.compte.link;
+  if (retour.action === 'google-erreur') {
+    // Aucun compte : la porte d'entrée est le volet Créer un compte ; sinon on reprend la connexion.
+    ui({
+      connexion: retour.code === 'AUCUN_COMPTE' ? 'inscription' : 'connexion',
+      avisConnexion: { google: retour.code },
+    });
+    return;
+  }
   if (retour.action === 'reinitialiser') {
     jetonDeReinitialisation = retour.jeton;
     ui({ connexion: 'nouveau' });
@@ -234,6 +243,8 @@ const ERREURS: Record<string, keyof Strings['compte']['errors']> = {
   INVALID_EMAIL: 'invalidEmail',
   // Le serveur ferme les inscriptions jusqu'à la réouverture de la bascule (`FACTURX_INSCRIPTIONS`).
   INSCRIPTIONS_FERMEES: 'signupClosed',
+  // Le mot de passe figure dans une fuite connue (Have I Been Pwned, côté serveur).
+  MOT_DE_PASSE_FUITE: 'fuite',
   // Le mot de passe actuel, au changement de mot de passe.
   INVALID_PASSWORD: 'currentWrong',
   // La session manque ou a expiré : seul ce code (jamais un mot de passe refusé) le dit.
@@ -261,7 +272,7 @@ function erreur(cause: unknown): Error {
   return new Error(phrases.other);
 }
 
-/** Refuse un mot de passe de moins de 8 caractères, avant que rien ne parte au serveur. */
+/** Refuse un mot de passe de moins de 10 caractères, avant que rien ne parte au serveur. */
 function exigerLongueur(motDePasse: string): void {
   if (motDePasse.length < MOT_DE_PASSE_MIN) throw new Error(t.compte.errors.tooShort);
 }
@@ -269,20 +280,59 @@ function exigerLongueur(motDePasse: string): void {
 /**
  * Crée le compte. Le serveur refuse l'inscription sans la version des CGU. Renvoie `confirmation` :
  * un courriel est parti (y compris pour une adresse déjà connue, afin de ne pas révéler qui a un
- * compte) et la session ne s'ouvre qu'après la confirmation. 8 caractères au moins pour le mot de passe.
+ * compte) et la session ne s'ouvre qu'après la confirmation. 10 caractères au moins pour le mot de
+ * passe. `siteWeb` est le champ piège à robots : vide pour une personne, envoyé tel quel.
  */
 export async function inscrire(
   email: string,
   motDePasse: string,
   cguVersion: typeof CGU_VERSION,
+  siteWeb: string,
 ): Promise<'confirmation' | 'connecte'> {
   exigerLongueur(motDePasse);
   try {
-    await serveur().inscrire({ email, motDePasse, cguVersion }, langue());
+    await serveur().inscrire({ email, motDePasse, cguVersion, siteWeb }, langue());
   } catch (e) {
     throw erreur(e);
   }
   return 'confirmation';
+}
+
+/** Le seul site où « Continuer avec Google » envoie le navigateur, quoi que réponde le serveur. */
+const ORIGINE_GOOGLE = 'https://accounts.google.com/';
+
+/** Google est-il actif sur ce serveur ? Faux si le serveur ne répond pas : le bouton reste absent. */
+export async function googleDisponible(): Promise<boolean> {
+  try {
+    return (await serveur().fournisseurs()).google === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Envoie le navigateur chez Google. `inscription` porte les CGU (et `requestSignUp`) : Google ne crée
+ * un compte que depuis Créer un compte. Au retour, Google ramène à l'adresse du Studio dans la langue
+ * courante ; un échec passe par le relais du serveur, qui le rend en `#action=google-erreur`. L'adresse
+ * rendue par le serveur n'est suivie que si elle est chez Google. Lève avec une phrase de l'interface.
+ */
+export async function continuerAvecGoogle(mode: 'connexion' | 'inscription'): Promise<void> {
+  const studio = `${globalThis.location.origin}${t.lang === 'en' ? '/en/studio/' : '/studio/'}`;
+  let url: string;
+  try {
+    ({ url } = await serveur().connexionGoogle({
+      callbackURL: studio,
+      errorCallbackURL: `/serveur/connexion/retour?langue=${langue()}`,
+      ...(mode === 'inscription' ? { cguVersion: CGU_VERSION } : {}),
+      langue: langue(),
+    }));
+  } catch (e) {
+    throw erreur(e);
+  }
+  if (typeof url !== 'string' || !url.startsWith(ORIGINE_GOOGLE)) {
+    throw new Error(t.compte.errors.other);
+  }
+  globalThis.location.assign(url);
 }
 
 /**
@@ -377,7 +427,7 @@ export async function changerAdresse(email: string): Promise<void> {
 
 /**
  * Change le mot de passe du compte connecté (il faut donner l'actuel) ; les autres sessions du compte
- * sont fermées. 8 caractères au moins : en dessous, rien n'est envoyé. Lève avec une phrase de l'interface.
+ * sont fermées. 10 caractères au moins : en dessous, rien n'est envoyé. Lève avec une phrase de l'interface.
  */
 export async function changerMotDePasse(motDePasse: string, actuel: string): Promise<void> {
   exigerLongueur(motDePasse);

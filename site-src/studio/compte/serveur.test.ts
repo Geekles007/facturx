@@ -181,7 +181,7 @@ describe('serveurHttp : requêtes', () => {
   it('l’inscription porte la langue du compte et la version des CGU, dans le corps', async () => {
     const { f, requetes } = simuler(reponseJson({}));
     await serveurHttp('/serveur', { fetch: f }).inscrire(
-      { email: 'a@b.fr', motDePasse: 'motdepasse', cguVersion: '2026-11' },
+      { email: 'a@b.fr', motDePasse: 'motdepasse', cguVersion: '2026-11', siteWeb: '' },
       'en',
     );
     expect(requetes[0]?.url).toBe('/serveur/auth/sign-up/email');
@@ -191,7 +191,60 @@ describe('serveurHttp : requêtes', () => {
       name: '',
       cgu_version: '2026-11',
       langue: 'en',
+      site_web: '',
     });
+  });
+
+  it('inscription envoie site_web tel quel (le piège à robots)', async () => {
+    const { f, requetes } = simuler(reponseJson({}));
+    await serveurHttp('/serveur', { fetch: f }).inscrire(
+      {
+        email: 'a@b.fr',
+        motDePasse: 'motdepasse',
+        cguVersion: '2026-12',
+        siteWeb: 'http://x.test',
+      },
+      'fr',
+    );
+    expect(JSON.parse(String(requetes[0]?.init.body)).site_web).toBe('http://x.test');
+  });
+
+  it('continuerAvecGoogle en inscription envoie requestSignUp et les CGU, jamais en connexion', async () => {
+    const { f, requetes } = simuler(
+      reponseJson({ url: 'https://accounts.google.com/o/oauth2/v2/auth?x=1', redirect: true }),
+      reponseJson({ url: 'https://accounts.google.com/o/oauth2/v2/auth?x=2', redirect: true }),
+    );
+    const serveur = serveurHttp('/serveur', { fetch: f });
+    const base = {
+      callbackURL: 'https://exemple.test/studio/',
+      errorCallbackURL: '/serveur/connexion/retour?langue=fr',
+      langue: 'fr' as const,
+    };
+    expect((await serveur.connexionGoogle({ ...base, cguVersion: '2026-12' })).url).toContain(
+      'accounts.google.com',
+    );
+    await serveur.connexionGoogle(base);
+    expect(requetes[0]?.url).toBe('/serveur/auth/sign-in/social');
+    expect(requetes[0]?.init.method).toBe('POST');
+    expect(JSON.parse(String(requetes[0]?.init.body))).toEqual({
+      provider: 'google',
+      callbackURL: 'https://exemple.test/studio/',
+      errorCallbackURL: '/serveur/connexion/retour?langue=fr',
+      requestSignUp: true,
+      additionalData: { cgu_version: '2026-12', langue: 'fr' },
+    });
+    const connexion = JSON.parse(String(requetes[1]?.init.body));
+    expect(connexion).not.toHaveProperty('requestSignUp');
+    expect(connexion.additionalData).toEqual({ langue: 'fr' });
+    expect(connexion).not.toHaveProperty('idToken');
+    expect(connexion).not.toHaveProperty('scopes');
+  });
+
+  it('fournisseurs : GET /connexion/fournisseurs', async () => {
+    const { f, requetes } = simuler(reponseJson({ google: true }));
+    expect(await serveurHttp('/serveur', { fetch: f }).fournisseurs()).toEqual({ google: true });
+    expect(requetes[0]?.url).toBe('/serveur/connexion/fournisseurs');
+    expect(requetes[0]?.init.method).toBe('GET');
   });
 
   it('la langue du compte se change par update-user', async () => {

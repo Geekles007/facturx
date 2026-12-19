@@ -82,12 +82,24 @@ export function oublierSession(): void {
 /** Les actions que portent les liens des courriels du serveur (`serveur/src/auth/index.ts`). */
 export type ActionDeLien = 'confirmer' | 'reinitialiser' | 'changer-adresse' | 'confirmer-adresse';
 
-/** Ce qu'un lien reçu par courriel apporte : l'action, son jeton, et la langue du courriel. */
-export interface RetourDeLien {
-  action: ActionDeLien;
-  jeton: string;
-  langue: 'fr' | 'en';
-}
+/** Les raisons pour lesquelles le relais de Google ramène au Studio (`/serveur/connexion/retour`). */
+export const CODES_GOOGLE = [
+  'ANNULE',
+  'AUCUN_COMPTE',
+  'INSCRIPTIONS_FERMEES',
+  'ADRESSE_NON_VERIFIEE',
+  'ETAT',
+  'AUTRE',
+] as const;
+export type CodeGoogle = (typeof CODES_GOOGLE)[number];
+
+/**
+ * Ce qu'un retour apporte : un lien de courriel (l'action, son jeton, et la langue du courriel), ou
+ * l'échec d'une connexion Google (son code, sans jeton).
+ */
+export type RetourDeLien =
+  | { action: ActionDeLien; jeton: string; langue: 'fr' | 'en' }
+  | { action: 'google-erreur'; code: CodeGoogle; langue: 'fr' | 'en' };
 
 const ACTIONS: readonly string[] = [
   'confirmer',
@@ -96,13 +108,13 @@ const ACTIONS: readonly string[] = [
   'confirmer-adresse',
 ];
 
-/** Les noms que les liens des courriels mettent dans le fragment de l'adresse. */
-const PARAMETRES_DE_RETOUR = ['action', 'jeton', 'langue'];
+/** Les noms que les retours mettent dans le fragment de l'adresse. */
+const PARAMETRES_DE_RETOUR = ['action', 'jeton', 'langue', 'code'];
 
 /**
  * Le retour d'un lien reçu par courriel : `#action=…&jeton=…&langue=…`. Le jeton est dans le
  * fragment, que le navigateur n'envoie pas : il ne figure dans aucun journal d'accès du site. Rien
- * pour une adresse ordinaire, ni pour une action inconnue ou sans jeton. Ne retire rien de l'adresse :
+ * pour une adresse ordinaire, ni pour une action inconnue ou sans jeton (hors `google-erreur`, qui n'en a pas : sans code connu, il vaut `AUTRE`). Ne retire rien de l'adresse :
  * `effacerRetourDeLien` le fait une fois le lien traité.
  */
 export function retourDeLien(): RetourDeLien | undefined {
@@ -110,12 +122,13 @@ export function retourDeLien(): RetourDeLien | undefined {
     const fragment = new URLSearchParams(globalThis.location.hash.slice(1));
     const action = fragment.get('action');
     const jeton = fragment.get('jeton');
+    const langue = fragment.get('langue') === 'en' ? 'en' : 'fr';
+    if (action === 'google-erreur') {
+      const code = fragment.get('code') as CodeGoogle;
+      return { action, code: CODES_GOOGLE.includes(code) ? code : 'AUTRE', langue };
+    }
     if (!action || !ACTIONS.includes(action) || !jeton) return undefined;
-    return {
-      action: action as ActionDeLien,
-      jeton,
-      langue: fragment.get('langue') === 'en' ? 'en' : 'fr',
-    };
+    return { action: action as ActionDeLien, jeton, langue };
   } catch {
     // Hors d'un navigateur : aucun lien n'a ramené ici.
   }
@@ -142,7 +155,7 @@ export function creationDemandee(): boolean {
 }
 
 /**
- * Retire de l'adresse l'action, le jeton et la langue du lien, une fois traités : un rechargement, un
+ * Retire de l'adresse l'action, le jeton, la langue et le code du lien, une fois traités : un rechargement, un
  * favori ou l'historique ne les rejouent pas, et le jeton ne reste pas affiché. Une ancre ordinaire du
  * fragment reste.
  */

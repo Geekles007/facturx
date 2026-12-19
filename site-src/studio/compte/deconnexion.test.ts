@@ -75,6 +75,7 @@ beforeEach(() => {
         confirme: true,
         entrepriseId: E,
         suppressionDemandeeLe: undefined,
+        motDePasse: true,
         session: 'active',
       },
     },

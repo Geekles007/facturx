@@ -96,7 +96,7 @@ export function Connexion() {
       if (volet === 'connexion') {
         await connecter(adresse, motDePasse);
       } else if (volet === 'inscription') {
-        if ((await inscrire(adresse, motDePasse, CGU_VERSION)) === 'confirmation')
+        if ((await inscrire(adresse, motDePasse, CGU_VERSION, '')) === 'confirmation')
           setMessage(t.compte.confirmationSent(adresse));
       } else {
         await reinitialiser(adresse);

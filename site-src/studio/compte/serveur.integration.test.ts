@@ -66,7 +66,7 @@ describe.skipIf(process.env.FACTURX_SERVEUR_TESTS !== '1')(
         const nav = site.navigateur();
         const email = `nonconf-${crypto.randomUUID().slice(0, 8)}@facturx.test`;
         await nav.serveur.inscrire(
-          { email, motDePasse: 'motdepasse-1', cguVersion: '2026-11' },
+          { email, motDePasse: 'motdepasse-1', cguVersion: '2026-11', siteWeb: '' },
           'fr',
         );
         const e = await refus(nav.serveur.connecter({ email, motDePasse: 'motdepasse-1' }));

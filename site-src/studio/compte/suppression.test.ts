@@ -59,6 +59,7 @@ const compteUi = (entrepriseId: string) => ({
   confirme: true,
   entrepriseId,
   suppressionDemandeeLe: undefined as string | undefined,
+  motDePasse: true,
   session: 'active' as const,
 });
 

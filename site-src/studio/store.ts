@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { PLAFOND_LOGO } from '../shared/image.js';
+import type { CodeGoogle } from './compte/session.js';
 import { t } from './i18n.js';
 import {
   type Appearance,
@@ -44,6 +45,8 @@ export interface CompteUi {
   /** Adresse confirmée ; le serveur refuse d'émettre tant qu'elle ne l'est pas. */
   confirme: boolean;
   entrepriseId: string;
+  /** Le compte a un mot de passe ; faux s'il n'est entré que par Google. */
+  motDePasse: boolean;
   /** Date de la demande de suppression du compte (délai de grâce en cours), sinon rien. */
   suppressionDemandeeLe: string | undefined;
   /** `expiree` : le serveur a refusé le jeton ; la saisie reste en local jusqu'à la reconnexion. */
@@ -97,9 +100,10 @@ export interface UiState {
   /**
    * Ce que le volet de connexion dit en tête : `session-expiree` quand le démarrage a trouvé une
    * session d'avant (le témoin, ou la clé de supabase-js) que le serveur ne reconnaît plus. Effacé à
-   * la fermeture du dialogue ; le Studio reste alors en mode local.
+   * la fermeture du dialogue ; le Studio reste alors en mode local. `{ google }` : le retour de
+   * Google a échoué (annulation, aucun compte…), avec son code.
    */
-  avisConnexion: 'session-expiree' | undefined;
+  avisConnexion: 'session-expiree' | { google: CodeGoogle } | undefined;
   /**
    * Les anomalies que le serveur a relevées à l'émission (422), avec le formulaire et l'apparence
    * envoyés : l'onglet Contrôle les montre tant que l'écran montre ces objets-là, pas au-delà.

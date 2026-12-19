@@ -78,6 +78,7 @@ describe.skipIf(sansServeur)('le plafond du gel, contre le serveur', () => {
           confirme: true,
           entrepriseId,
           suppressionDemandeeLe: undefined,
+          motDePasse: true,
           session: 'active',
         },
         conflit: false,
