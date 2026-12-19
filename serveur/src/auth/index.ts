@@ -113,6 +113,9 @@ const ROUTES_COUPEES = [
   '/error',
 ];
 
+/** Le chemin de la route relais des erreurs OAuth (`app.ts`), cible de `onAPIError.errorURL`. */
+export const CHEMIN_RELAIS = '/serveur/connexion/retour';
+
 /** Les routes coupées : celles de `ROUTES_COUPEES`, plus `/sign-in/social` tant que Google n'est pas configuré. */
 function routesCoupees(config: Config): string[] {
   return config.google ? ROUTES_COUPEES : [...ROUTES_COUPEES, '/sign-in/social'];
@@ -287,6 +290,9 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur, 
     database: pool,
     telemetry: { enabled: false },
     disabledPaths: routesCoupees(config),
+    // Une erreur levée avant que l'état OAuth soit lu (état absent, périmé ou illisible) ne connaît pas
+    // le `errorCallbackURL` du Studio : elle atterrit sur la relais, pas sur `/serveur/auth/error`.
+    onAPIError: { errorURL: `${config.facturxOrigine}${CHEMIN_RELAIS}` },
     // Google : le seul fournisseur social, présent seulement si configuré. De Google, on ne garde que
     // l'adresse et l'identifiant : la portée est `openid email` (sans `profile`), et aucun jeton n'est
     // gardé (`databaseHooks.account`).

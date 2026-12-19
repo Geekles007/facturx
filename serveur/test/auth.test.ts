@@ -1048,6 +1048,121 @@ describe('Google : configuration', () => {
   });
 });
 
+describe('relais des erreurs de Google', () => {
+  const RELAIS = '/serveur/connexion/retour';
+  const studio = (code: string, chemin = '/studio/') =>
+    `${ORIGINE}${chemin}#action=google-erreur&code=${code}`;
+  const relais = (requete: string) => app.request(`${RELAIS}?${requete}`);
+
+  it('relais : access_denied devient google-erreur', async () => {
+    const rep = await relais('error=access_denied');
+    expect(rep.status).toBe(302);
+    expect(rep.headers.get('location')).toBe(studio('ANNULE'));
+  });
+
+  it('relais : chaque code de Better Auth a son code du Studio', async () => {
+    const attendus: Record<string, string> = {
+      signup_disabled: 'AUCUN_COMPTE',
+      INSCRIPTIONS_FERMEES: 'INSCRIPTIONS_FERMEES',
+      ADRESSE_NON_VERIFIEE: 'ADRESSE_NON_VERIFIEE',
+      state_not_found: 'ETAT',
+      state_mismatch: 'ETAT',
+      state_invalid: 'ETAT',
+      please_restart_the_process: 'ETAT',
+    };
+    for (const [recu, code] of Object.entries(attendus)) {
+      const rep = await relais(`error=${recu}`);
+      expect([recu, rep.headers.get('location')]).toEqual([recu, studio(code)]);
+    }
+  });
+
+  it('relais : code inconnu → AUTRE, description absente de Location', async () => {
+    for (const requete of [
+      'error=quelque_chose&error_description=Texte%20libre%20de%20Google',
+      'error=access_denied&error_description=Texte%20libre%20de%20Google',
+      'error=%3Cscript%3E',
+      'error_description=seule',
+      '',
+    ]) {
+      const rep = await relais(requete);
+      const ou = rep.headers.get('location') ?? '';
+      expect(rep.status, requete).toBe(302);
+      expect(ou, requete).not.toMatch(/libre|seule|script/i);
+      expect(ou, requete).toBe(
+        studio(requete.startsWith('error=access_denied') ? 'ANNULE' : 'AUTRE'),
+      );
+    }
+  });
+
+  it('relais : langue=en mène à /en/studio/, toute autre langue au Studio français', async () => {
+    expect((await relais('error=access_denied&langue=en')).headers.get('location')).toBe(
+      studio('ANNULE', '/en/studio/'),
+    );
+    for (const langue of ['fr', 'de', '', 'EN', '//evil.example']) {
+      const rep = await relais(`error=access_denied&langue=${encodeURIComponent(langue)}`);
+      expect(rep.headers.get('location'), langue).toBe(studio('ANNULE'));
+    }
+  });
+
+  it('relais : sans cookie d’état, le retour finit sur le Studio', async () => {
+    await avecGoogle(profilGoogle('sans-etat'), async ({ app: appG }) => {
+      for (const chemin of [
+        '/serveur/auth/callback/google?code=x&state=inconnu',
+        '/serveur/auth/callback/google?code=x',
+      ]) {
+        let rep = await appG.request(chemin);
+        const etapes: string[] = [];
+        for (let i = 0; i < 5 && rep.status >= 300 && rep.status < 400; i++) {
+          const ou = rep.headers.get('location') ?? '';
+          etapes.push(ou);
+          if (!ou.startsWith('/') && !ou.startsWith(ORIGINE)) break;
+          const url = new URL(ou, ORIGINE);
+          if (url.hash || url.pathname.startsWith('/studio')) break;
+          rep = await appG.request(url.pathname + url.search);
+        }
+        expect(etapes.join(' > '), chemin).not.toContain('/serveur/auth/error');
+        expect(etapes.at(-1), chemin).toBe(studio('ETAT'));
+      }
+    });
+  });
+});
+
+describe('fournisseurs et compte', () => {
+  const FOURNISSEURS = '/serveur/connexion/fournisseurs';
+
+  it('fournisseurs : google vrai avec config, faux sans', async () => {
+    const { google: _, ...configSans } = { ...configDeTest, databaseUrl: urlDe(sql) };
+    const appSans = creerApp({
+      config: configSans,
+      sql,
+      stockage: {} as Stockage,
+      auth,
+      validateur: validateurDeTest,
+    });
+    const sans = await appSans.request(FOURNISSEURS);
+    expect(sans.status).toBe(200);
+    expect(await sans.json()).toEqual({ google: false });
+    await avecGoogle(profilGoogle('fournisseurs'), async ({ app: appG }) => {
+      const avec = await appG.request(FOURNISSEURS);
+      expect(avec.status).toBe(200);
+      expect(await avec.json()).toEqual({ google: true });
+    });
+  });
+
+  it('compte : motDePasse faux pour un compte créé par Google', async () => {
+    const profil = profilGoogle('sans-mot-de-passe');
+    await avecGoogle(profil, async ({ app: appG, parcours }) => {
+      const retour = await parcours(departGoogle(CREATION));
+      expect(erreurDuRetour(retour)).toBeNull();
+      const rep = await appG.request('/serveur/compte', {
+        headers: { cookie: enTeteCookie(retour) },
+      });
+      expect(rep.status).toBe(200);
+      expect(((await rep.json()) as { motDePasse: boolean }).motDePasse).toBe(false);
+    });
+  });
+});
+
 /** Les appels réseau vers Google (échange du code, clés publiques). */
 function appelsGoogle(espion: { mock: { calls: unknown[][] } }): string[] {
   return espion.mock.calls.map((a) => String(a[0])).filter((u) => /google/.test(u));
@@ -1073,6 +1188,7 @@ const CREATION = { requestSignUp: true, additionalData: { cgu_version: '2026-12'
 async function avecGoogle(
   profil: FauxGoogle,
   fn: (g: {
+    app: Hono<EnvServeur>;
     depart: (corps: Record<string, unknown>) => Promise<Response>;
     parcours: (corps: Record<string, unknown>) => Promise<Response>;
   }) => Promise<void>,
@@ -1105,7 +1221,7 @@ async function avecGoogle(
     });
   };
   try {
-    await fn({ depart: (corps) => depart(corps), parcours });
+    await fn({ app: appG, depart: (corps) => depart(corps), parcours });
   } finally {
     await fermerAuth(authG);
   }

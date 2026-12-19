@@ -1,8 +1,8 @@
 /**
  * L'entreprise du compte et sa numérotation, sous la RLS :
  *
- *   GET   /serveur/compte                     { userId, email, confirme, langue, entrepriseId,
- *                                               suppressionDemandeeLe }
+ *   GET   /serveur/compte                     { userId, email, confirme, langue, motDePasse,
+ *                                               entrepriseId, suppressionDemandeeLe }
  *   GET   /serveur/donnees/entreprise         { profil, apparence_defaut }
  *   PATCH /serveur/donnees/entreprise         { profil?, apparence_defaut? } → la ligne à jour
  *   GET   /serveur/donnees/numerotation       { gabarit, prochain, annuelle, annee }
@@ -15,6 +15,7 @@
  */
 import { Hono } from 'hono';
 import type { Dependances, EnvServeur } from '../../app.js';
+import { systeme } from '../../db.js';
 import {
   type Ctx,
   cles,
@@ -31,7 +32,8 @@ import {
 
 /**
  * `GET /serveur/compte` : qui est connecté, la langue du compte (`fr`, `en`, ou `null` pour un compte
- * qui n'en a pas : le Studio la pose alors) et l'état de sa suppression.
+ * qui n'en a pas : le Studio la pose alors), si le compte a un mot de passe (`motDePasse` : faux pour un
+ * compte créé par Google) et l'état de sa suppression.
  */
 export const compte = (deps: Dependances) =>
   gerer(async (c: Ctx) => {
@@ -47,11 +49,18 @@ export const compte = (deps: Dependances) =>
          limit 1`,
     );
     if (!membre) throw new Refus(403, 'DROITS', 'Ce compte n’est membre d’aucune entreprise.');
+    const [credential] = await systeme(
+      deps.sql,
+      (q) => q<{ present: boolean }[]>`
+        select exists (select 1 from comptes_auth
+                        where utilisateur_id = ${userId} and fournisseur = 'credential') as present`,
+    );
     return c.json({
       userId,
       email,
       confirme,
       langue,
+      motDePasse: credential?.present ?? false,
       entrepriseId: membre.entreprise_id,
       suppressionDemandeeLe: membre.suppression?.toISOString() ?? null,
     });

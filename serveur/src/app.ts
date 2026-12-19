@@ -6,6 +6,7 @@ import type { Sql } from 'postgres';
 import { routesApi } from './api/index.js';
 import {
   type Auth,
+  CHEMIN_RELAIS,
   effacerTemoin,
   exigerSession,
   lireSession,
@@ -32,6 +33,22 @@ import type { ValidateurDeFichiers } from './validateur.js';
 
 /** Les routes GET de Better Auth qui lisent un jeton dans l'adresse, fermées (voir `creerApp`). */
 const ROUTES_A_JETON = /^\/serveur\/auth\/(verify-email|reset-password)(\/|$)/i;
+
+/**
+ * Le code d'erreur de Better Auth au retour de Google, et le code du Studio qu'il devient
+ * (`#action=google-erreur&code=…`). Tout ce qui n'y figure pas est `AUTRE`.
+ */
+const CODES_RELAIS: Readonly<Record<string, string>> = {
+  access_denied: 'ANNULE',
+  signup_disabled: 'AUCUN_COMPTE',
+  INSCRIPTIONS_FERMEES: 'INSCRIPTIONS_FERMEES',
+  ADRESSE_NON_VERIFIEE: 'ADRESSE_NON_VERIFIEE',
+  // L'état OAuth absent, périmé, illisible ou qui ne correspond pas (Better Auth 1.7.30).
+  state_not_found: 'ETAT',
+  state_mismatch: 'ETAT',
+  state_invalid: 'ETAT',
+  please_restart_the_process: 'ETAT',
+};
 
 /** Ce que les routes reçoivent ; les champs s'ajoutent tâche après tâche. */
 export interface Dependances {
@@ -170,6 +187,23 @@ export function creerApp(deps: Dependances): Hono<EnvServeur> {
     c.set('auth', deps.auth);
     await next();
   });
+
+  // Le retour d'une erreur OAuth : Better Auth y redirige (`errorCallbackURL` du Studio, ou
+  // `onAPIError.errorURL`) avec `?error=…`. Elle rend le Studio, jamais une page d'erreur ; seuls un code
+  // de la table et la langue (`en` ou, sinon, le français) en sortent, pas la description de Google.
+  app.get(CHEMIN_RELAIS, (c) => {
+    const code =
+      (Object.hasOwn(CODES_RELAIS, c.req.query('error') ?? '') &&
+        CODES_RELAIS[c.req.query('error') as string]) ||
+      'AUTRE';
+    const chemin = c.req.query('langue') === 'en' ? '/en/studio/' : '/studio/';
+    return c.redirect(`${deps.config.facturxOrigine}${chemin}#action=google-erreur&code=${code}`);
+  });
+
+  // Les fournisseurs de connexion disponibles : le Studio n'affiche le bouton Google que s'il l'est.
+  app.get('/serveur/connexion/fournisseurs', (c) =>
+    c.json({ google: Boolean(deps.config.google) }),
+  );
 
   // Les liens des courriels portent leur jeton dans le fragment du Studio : il ne doit pas non plus
   // figurer dans l'adresse d'une requête (journaux d'accès du site). Le Studio le poste ici ; la
