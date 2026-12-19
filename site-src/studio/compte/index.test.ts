@@ -527,6 +527,15 @@ describe('Google', () => {
       expect(store.get().ui.avisConnexion).toEqual({ google: 'ANNULE' });
     });
 
+    it('une session perdue au même démarrage n’efface pas l’avis Google', async () => {
+      poserCookie(true);
+      serveur.lireCompte.mockRejectedValue(refus(401, 'SESSION'));
+      poserAdresse('/studio/#action=google-erreur&code=AUCUN_COMPTE');
+      await demarrer();
+      expect(store.get().ui.connexion).toBe('inscription');
+      expect(store.get().ui.avisConnexion).toEqual({ google: 'AUCUN_COMPTE' });
+    });
+
     it('un code inconnu devient AUTRE', async () => {
       poserCookie(false);
       poserAdresse('/studio/#action=google-erreur&code=PIRATE');

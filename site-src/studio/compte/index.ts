@@ -205,7 +205,8 @@ export async function demarrer(): Promise<CompteUi | undefined> {
         }),
       );
       ui({ compte });
-    } else if (etat.perdue) {
+    } else if (etat.perdue && retour?.action !== 'google-erreur') {
+      // L'avis d'un retour de Google passe avant : il dit ce que la personne vient de tenter.
       ui({ connexion: 'connexion', avisConnexion: 'session-expiree' });
     }
     return compte;

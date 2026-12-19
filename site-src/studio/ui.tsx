@@ -49,6 +49,8 @@ const PATHS = {
   sparkle:
     'M8 2.5l1.3 3.2 3.2 1.3-3.2 1.3L8 11.5 6.7 8.3 3.5 7l3.2-1.3zM12.5 11l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z',
   eye: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  eyeOff:
+    'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM2.5 2.5l11 11',
   receipt: 'M4 2.5h8v11l-2-1-2 1-2-1-2 1zM6 5.5h4M6 8h4',
   building: 'M3.5 13.5v-10h6v10M9.5 6.5h3v7M2.5 13.5h11M5.5 5.5h1M5.5 8h1M5.5 10.5h1',
   user: 'M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 13.5c.5-2.5 2.5-4 5-4s4.5 1.5 5 4',
@@ -195,6 +197,8 @@ interface InputProps {
   maxLength?: number;
   'aria-label'?: string;
   'aria-invalid'?: boolean | undefined;
+  /** Les identifiants de l'aide et de l'erreur affichées sous le champ. */
+  'aria-describedby'?: string | undefined;
   onBlur?: () => void;
 }
 
@@ -221,6 +225,7 @@ export function Input({
       maxLength={rest.maxLength}
       aria-label={rest['aria-label']}
       aria-invalid={rest['aria-invalid']}
+      aria-describedby={rest['aria-describedby']}
       inputMode={decimal ? 'decimal' : rest.inputMode}
       autoComplete={rest.autoComplete ?? 'off'}
       spellcheck={decimal ? false : rest.spellcheck}
@@ -235,6 +240,30 @@ export function Input({
       <span class="affix" aria-hidden="true">
         {suffix}
       </span>
+    </div>
+  );
+}
+
+/**
+ * Un champ mot de passe et, à sa droite, le bouton œil qui montre ou cache la saisie. Le bouton ne
+ * soumet pas le formulaire (`type="button"`) ; son nom dit ce qu'il fera, `aria-pressed` s'il montre.
+ */
+export function ChampMotDePasse(props: InputProps) {
+  const [visible, setVisible] = useState(false);
+  const nom = visible ? t.compte.motDePasse.masquer : t.compte.motDePasse.afficher;
+  return (
+    <div class="input-affix champ-mot-de-passe">
+      <Input {...props} type={visible ? 'text' : 'password'} spellcheck={false} />
+      <button
+        type="button"
+        class="icon-btn oeil"
+        aria-label={nom}
+        title={nom}
+        aria-pressed={visible}
+        onClick={() => setVisible((v) => !v)}
+      >
+        <Icon name={visible ? 'eyeOff' : 'eye'} />
+      </button>
     </div>
   );
 }
