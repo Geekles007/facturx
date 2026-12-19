@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import type { Hono } from 'hono';
 import type { Sql } from 'postgres';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { creerApp, type EnvServeur } from '../src/app.ts';
 import { brevoEnvoyeur, mailpitEnvoyeur } from '../src/auth/courriels.ts';
 import { type Auth, creerAuth, exigerSession, fermerAuth } from '../src/auth/index.ts';
@@ -34,6 +34,30 @@ beforeAll(async () => {
   // Une route de données type : la session exigée, l'utilisateur rendu.
   app.get('/serveur/essai/moi', exigerSession, (c) => c.json(c.get('utilisateur')));
 });
+
+const fetchReel = globalThis.fetch;
+
+/** Les appels à Have I Been Pwned (`range` de pwnedpasswords.com). */
+function appelsHibp(espion: { mock: { calls: unknown[][] } }): string[] {
+  return espion.mock.calls.map((a) => String(a[0])).filter((u) => u.includes('pwnedpasswords'));
+}
+
+/** Un `fetch` qui répond à HIBP avec `reponse` et laisse passer le reste (Mailpit). */
+function simulerHibp(reponse: () => Promise<Response>) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation((entree, init) => {
+    if (String(entree).includes('pwnedpasswords')) return reponse();
+    return fetchReel(entree, init);
+  });
+}
+
+/** La ligne `SUFFIXE:n` que HIBP rendrait pour `motDePasse`. */
+function ligneHibp(motDePasse: string): string {
+  const empreinte = createHash('sha1').update(motDePasse).digest('hex').toUpperCase();
+  return `${empreinte.slice(5)}:12345\r\n`;
+}
+
+// Par défaut (`sans-hibp.ts`), aucun mot de passe n'est fuité : les tests ne dépendent pas du réseau.
+afterEach(() => vi.restoreAllMocks());
 
 afterAll(async () => {
   await fermerAuth(auth);
@@ -485,6 +509,128 @@ describe('comptes migrés', () => {
   });
 });
 
+describe('mots de passe', () => {
+  it('inscription : 9 caractères refusés, 10 acceptés', async () => {
+    const court = adresse('court');
+    const refus = await inscrire(court, nouvelleIp(), 'abcdefghi');
+    expect(refus.status).toBe(400);
+    expect(await utilisateur(court)).toBeUndefined();
+    const dix = adresse('dix');
+    expect((await inscrire(dix, nouvelleIp(), 'abcdefghij')).status).toBe(200);
+    expect((await utilisateur(dix))?.email).toBe(dix);
+  });
+
+  it('inscription : mot de passe fuité refusé (400 MOT_DE_PASSE_FUITE)', async () => {
+    simulerHibp(async () => new Response(ligneHibp('motdepasse-fuite')));
+    const email = adresse('fuite');
+    const rep = await inscrire(email, nouvelleIp(), 'motdepasse-fuite');
+    expect(rep.status).toBe(400);
+    const corps = (await rep.json()) as { code: string; message: string };
+    expect(corps.code).toBe('MOT_DE_PASSE_FUITE');
+    expect(corps.message).toBe(
+      'Ce mot de passe figure dans une fuite de données connue : choisissez-en un autre.',
+    );
+    expect(await utilisateur(email)).toBeUndefined();
+    expect(await nombreDeCourriels(email)).toBe(0);
+  });
+
+  it('inscription : HIBP injoignable ne bloque pas', async () => {
+    simulerHibp(async () => {
+      throw new TypeError('réseau coupé');
+    });
+    const email = adresse('hibp-coupe');
+    expect((await inscrire(email, nouvelleIp(), 'motdepasse-fuite')).status).toBe(200);
+    expect((await utilisateur(email))?.email).toBe(email);
+  });
+
+  it('inscription : HIBP en erreur 503 ne bloque pas', async () => {
+    simulerHibp(async () => new Response('indisponible', { status: 503 }));
+    const email = adresse('hibp-503');
+    expect((await inscrire(email, nouvelleIp(), 'motdepasse-fuite')).status).toBe(200);
+  });
+
+  it('réinitialisation et changement : mot de passe fuité refusé', async () => {
+    const ip = nouvelleIp();
+    const email = adresse('fuite-maj');
+    const cookie = await compteConnecte(email, ip);
+
+    simulerHibp(async () => new Response(ligneHibp('motdepasse-fuite')));
+    const changement = await appeler('/serveur/auth/change-password', {
+      ip,
+      cookie,
+      corps: { currentPassword: 'motdepasse-1', newPassword: 'motdepasse-fuite' },
+    });
+    expect(changement.status).toBe(400);
+    expect(((await changement.json()) as { code: string }).code).toBe('MOT_DE_PASSE_FUITE');
+    // L'ancien mot de passe sert encore.
+    expect((await connecter(email, 'motdepasse-1', nouvelleIp())).status).toBe(200);
+
+    expect(
+      (await appeler('/serveur/auth/request-password-reset', { ip, corps: { email } })).status,
+    ).toBe(200);
+    const courrielsRecus = await courriels(email);
+    const jeton = lien(courrielsRecus.at(-1)?.texte ?? '').param('jeton');
+    const reinit = await appeler('/serveur/auth/reset-password', {
+      ip,
+      corps: { token: jeton, newPassword: 'motdepasse-fuite' },
+    });
+    expect(reinit.status).toBe(400);
+    expect(((await reinit.json()) as { code: string }).code).toBe('MOT_DE_PASSE_FUITE');
+    // Le jeton n'a pas été consommé : un autre mot de passe passe.
+    const bon = await appeler('/serveur/auth/reset-password', {
+      ip,
+      corps: { token: jeton, newPassword: 'un-autre-mdp-1' },
+    });
+    expect(bon.status).toBe(200);
+  });
+
+  it('connexion : un mot de passe court repris de Supabase passe, sans appel à HIBP', async () => {
+    const email = adresse('migre-court');
+    await compteMigre(email, 'secret');
+    const espion = simulerHibp(async () => new Response(ligneHibp('secret')));
+    const rep = await connecter(email, 'secret', nouvelleIp());
+    expect(rep.status).toBe(200);
+    expect(appelsHibp(espion)).toEqual([]);
+  });
+
+  it('inscription : site_web rempli → 200 comme une inscription, aucun utilisateur, aucun courriel', async () => {
+    const email = adresse('robot');
+    const rep = await appeler('/serveur/auth/sign-up/email', {
+      ip: nouvelleIp(),
+      corps: {
+        email,
+        password: 'motdepasse-1',
+        name: '',
+        cgu_version: '2026-11',
+        site_web: 'http://spam.example',
+      },
+    });
+    expect(rep.status).toBe(200);
+    const corps = (await rep.json()) as { token: unknown; user: { email: string } };
+    expect(corps.token).toBeNull();
+    expect(corps.user.email).toBe(email);
+    expect(setCookies(rep).has(COOKIE_SESSION)).toBe(false);
+    expect(await utilisateur(email)).toBeUndefined();
+    const [decompte] = await systeme(
+      sql,
+      (q) => q`select count(*)::int as n from utilisateurs where email = ${email}`,
+    );
+    expect(decompte?.n).toBe(0);
+    expect(await nombreDeCourriels(email)).toBe(0);
+  });
+
+  it('inscription : site_web vide est retiré du corps, l’inscription aboutit', async () => {
+    const email = adresse('humain');
+    const rep = await appeler('/serveur/auth/sign-up/email', {
+      ip: nouvelleIp(),
+      corps: { email, password: 'motdepasse-1', name: '', cgu_version: '2026-11', site_web: '' },
+    });
+    expect(rep.status).toBe(200);
+    expect((await utilisateur(email))?.email).toBe(email);
+    expect(await nombreDeCourriels(email)).toBe(1);
+  });
+});
+
 describe('réinitialisation', () => {
   it('réinitialisation', async () => {
     const ip = nouvelleIp();
@@ -504,22 +650,22 @@ describe('réinitialisation', () => {
 
     const court = await appeler('/serveur/auth/reset-password', {
       ip,
-      corps: { token: jeton, newPassword: 'abcdefg' },
+      corps: { token: jeton, newPassword: 'abcdefghi' },
     });
     expect(court.status).toBe(400);
 
     const rep = await appeler('/serveur/auth/reset-password', {
       ip,
-      corps: { token: jeton, newPassword: 'nouveau-mdp' },
+      corps: { token: jeton, newPassword: 'nouveau-mdp-1' },
     });
     expect(rep.status).toBe(200);
     expect((await connecter(email, 'ancien-mdp', nouvelleIp())).status).toBe(401);
-    expect((await connecter(email, 'nouveau-mdp', nouvelleIp())).status).toBe(200);
+    expect((await connecter(email, 'nouveau-mdp-1', nouvelleIp())).status).toBe(200);
 
     // Le jeton ne sert qu'une fois.
     const encore = await appeler('/serveur/auth/reset-password', {
       ip: nouvelleIp(),
-      corps: { token: jeton, newPassword: 'troisieme-mdp' },
+      corps: { token: jeton, newPassword: 'troisieme-mdp-1' },
     });
     expect(encore.status).toBe(400);
   });

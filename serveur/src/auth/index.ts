@@ -22,6 +22,8 @@
  * { langue }` : à l'ouverture quand elle a changé, et avant un changement d'adresse. Une autre valeur
  * que `fr` ou `en` est refusée (400 `LANGUE`).
  */
+
+import { randomUUID } from 'node:crypto';
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import type { Context, MiddlewareHandler } from 'hono';
@@ -34,6 +36,7 @@ import { resumer } from '../app.js';
 import type { Config } from '../config.js';
 import { systeme } from '../db.js';
 import type { Envoyeur } from './courriels.js';
+import { estFuite } from './fuites.js';
 import { composer, type Gabarit, langueDuCompte } from './gabarits.js';
 import { estBcrypt, hacher, verifier } from './mots-de-passe.js';
 
@@ -95,6 +98,22 @@ function estObjet(v: unknown): v is Record<string, unknown> {
 
 /** La version des CGU acceptée, `AAAA-MM`, comme le déclencheur d'inscription l'exige. */
 const VERSION_CGU = /^[0-9]{4}-[0-9]{2}$/;
+
+/** Longueur minimale d'un nouveau mot de passe (inscription, réinitialisation, changement). */
+const LONGUEUR_MINIMALE = 10;
+
+/** Les routes qui fixent un nouveau mot de passe, et le champ du corps qui le porte. */
+const NOUVEAU_MOT_DE_PASSE: Record<string, string> = {
+  '/sign-up/email': 'password',
+  '/reset-password': 'newPassword',
+  '/change-password': 'newPassword',
+};
+
+/**
+ * Le champ leurre de l'inscription : invisible dans le Studio, un robot le remplit. Il n'est pas un
+ * champ de l'utilisateur ; le crochet `before` le retire du corps avant Better Auth.
+ */
+const PIEGE = 'site_web';
 
 /** Les routes qui écrivent la langue du compte, et dont le crochet `before` vérifie la valeur. */
 const ECRIVENT_LA_LANGUE = new Set(['/sign-up/email', '/update-user']);
@@ -281,7 +300,7 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: true,
-      minPasswordLength: 8,
+      minPasswordLength: LONGUEUR_MINIMALE,
       autoSignIn: false,
       revokeSessionsOnPasswordReset: true,
       password: { hash: hacher, verify: verifier },
@@ -338,6 +357,29 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
             message: 'Les inscriptions sont fermées pour le moment.',
           });
         }
+        // Le piège à robots : un champ `site_web` rempli répond comme une inscription qui attend sa
+        // confirmation (le jeton de session n'est de toute façon pas rendu), sans rien créer ni envoyer.
+        // Rempli ou vide, le champ ne va pas plus loin que ce crochet.
+        let corps = ctx.body as Record<string, unknown> | undefined;
+        if (ctx.path === '/sign-up/email' && estObjet(corps) && PIEGE in corps) {
+          const { [PIEGE]: leurre, ...reste } = corps;
+          if (typeof leurre === 'string' && leurre !== '') {
+            const maintenant = new Date().toISOString();
+            return ctx.json({
+              token: null,
+              user: {
+                id: randomUUID(),
+                email: typeof reste.email === 'string' ? reste.email.toLowerCase() : '',
+                name: typeof reste.name === 'string' ? reste.name : '',
+                image: null,
+                emailVerified: false,
+                createdAt: maintenant,
+                updatedAt: maintenant,
+              },
+            });
+          }
+          corps = reste;
+        }
         if (ctx.path === '/sign-up/email') {
           const version = (ctx.body as { cgu_version?: unknown } | undefined)?.cgu_version;
           if (typeof version !== 'string' || !VERSION_CGU.test(version)) {
@@ -365,6 +407,21 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
             message: 'La version des CGU ne se change pas.',
           });
         }
+        // Un nouveau mot de passe ne doit pas figurer dans une fuite connue. La connexion n'est pas
+        // concernée (comptes repris de Supabase). Un mot de passe trop court n'est pas envoyé au
+        // service : Better Auth le refuse ensuite. Une panne du service laisse passer (`estFuite`).
+        const champ = NOUVEAU_MOT_DE_PASSE[ctx.path];
+        const nouveau = champ ? corps?.[champ] : undefined;
+        if (typeof nouveau === 'string' && nouveau.length >= LONGUEUR_MINIMALE) {
+          if (await estFuite(nouveau)) {
+            throw new APIError('BAD_REQUEST', {
+              code: 'MOT_DE_PASSE_FUITE',
+              message:
+                'Ce mot de passe figure dans une fuite de données connue : choisissez-en un autre.',
+            });
+          }
+        }
+        if (corps !== ctx.body && corps) return { context: { body: corps } };
       }),
       after: createAuthMiddleware(async (ctx) => {
         const nouvelle = ctx.context.newSession;
