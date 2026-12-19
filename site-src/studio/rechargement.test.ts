@@ -38,6 +38,7 @@ describe('le module de l’émission ne se charge pas', () => {
         confirme: true,
         entrepriseId: 'e-1',
         suppressionDemandeeLe: undefined,
+        motDePasse: true,
         session: 'active',
       },
     });

@@ -19,6 +19,7 @@ describe('compte', () => {
       email: a.email,
       confirme: true,
       langue: null,
+      motDePasse: true,
       entrepriseId: a.entrepriseId,
       suppressionDemandeeLe: null,
     });

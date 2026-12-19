@@ -882,6 +882,7 @@ function demarrerLeStudio(
         confirme: true,
         entrepriseId,
         suppressionDemandeeLe: undefined,
+        motDePasse: true,
         session: 'active',
       },
     },

@@ -171,6 +171,7 @@ describe('la navigation du compte remplace le bouton Bibliothèque', () => {
         confirme: true,
         entrepriseId: 'e-1',
         suppressionDemandeeLe: undefined,
+        motDePasse: true,
         session: 'active',
       },
     });
@@ -188,6 +189,7 @@ describe('la navigation du compte remplace le bouton Bibliothèque', () => {
         confirme: true,
         entrepriseId: 'e-1',
         suppressionDemandeeLe: undefined,
+        motDePasse: true,
         session: 'active',
       },
     });
@@ -229,6 +231,7 @@ describe('la navigation du compte remplace le bouton Bibliothèque', () => {
         confirme: true,
         entrepriseId: 'e-1',
         suppressionDemandeeLe: undefined,
+        motDePasse: true,
         session: 'active',
       },
     });
@@ -260,6 +263,7 @@ describe('le module des brouillons ne se charge pas', () => {
         confirme: true,
         entrepriseId: 'e-1',
         suppressionDemandeeLe: undefined,
+        motDePasse: true,
         session: 'active',
       },
       conflit: true,
@@ -317,6 +321,7 @@ describe('le pied de l’éditeur dit où sont les données, selon le mode', () 
         confirme: true,
         entrepriseId: 'e-1',
         suppressionDemandeeLe: undefined,
+        motDePasse: true,
         session: 'active',
       },
     });

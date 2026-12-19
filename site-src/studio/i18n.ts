@@ -642,8 +642,17 @@ const fr = {
       oubli: 'Envoyer le lien',
       nouveau: 'Enregistrer le mot de passe',
     },
-    missingFields: "Renseignez l'adresse e-mail et le mot de passe.",
     missingEmail: "Renseignez l'adresse e-mail.",
+    missingPassword: 'Saisissez le mot de passe.',
+    /** « Continuer avec Google », et l'avis d'un retour de Google en échec (`#action=google-erreur`). */
+    google: {
+      bouton: 'Continuer avec Google',
+      ou: 'ou',
+      aucunCompte: 'Aucun compte avec cette adresse : créez-en un.',
+      annule: 'Connexion avec Google annulée.',
+      etat: 'La connexion avec Google a expiré : recommencez.',
+      nonVerifiee: 'Google n’a pas vérifié cette adresse.',
+    },
     acceptRequired: 'Acceptez les CGU pour créer un compte.',
     confirmationSent: (email: string) =>
       `Un e-mail de confirmation est parti vers ${email}. Ouvrez le lien qu'il contient : dans ce navigateur, votre compte s'ouvre aussitôt ; depuis un autre appareil, il suffira de vous connecter ensuite.`,
@@ -667,7 +676,8 @@ const fr = {
       rateLimit: "Trop de tentatives ou d'e-mails envoyés : réessayez dans quelques minutes.",
       signupClosed: 'Les inscriptions sont fermées pour le moment.',
       network: 'Le serveur est injoignable : vérifiez votre connexion, puis réessayez.',
-      tooShort: 'Le mot de passe doit compter au moins 8 caractères.',
+      tooShort: 'Le mot de passe doit compter au moins 10 caractères.',
+      fuite: 'Ce mot de passe figure dans une fuite de données connue : choisissez-en un autre.',
       currentWrong: 'Le mot de passe actuel est incorrect.',
       samePassword: "Choisissez un mot de passe différent de l'actuel.",
       reauth:
@@ -1344,12 +1354,28 @@ const fr = {
       actuelManquant: 'Saisissez le mot de passe actuel.',
       nouveau: 'Nouveau mot de passe',
       confirmation: 'Retapez-le',
+      /** À l'inscription, le second champ, sous le mot de passe. */
+      confirmer: 'Confirmer le mot de passe',
+      afficher: 'Afficher le mot de passe',
+      regle: '10 caractères au moins',
+      /** La jauge, de 0 à 4 (`solidite.ts`). */
+      niveaux: ['Trop court', 'Faible', 'Moyen', 'Correct', 'Solide'] as [
+        string,
+        string,
+        string,
+        string,
+        string,
+      ],
       changer: 'Changer le mot de passe',
+      /** Compte ouvert avec Google : pas de mot de passe, le lien de réinitialisation en crée un. */
+      creer: 'Créer un mot de passe',
+      creerEnvoye: (adresse: string) =>
+        `Un lien pour choisir votre mot de passe est parti à ${adresse}.`,
       manquant: 'Saisissez le nouveau mot de passe, deux fois.',
       differents: 'Les deux saisies diffèrent : retapez le nouveau mot de passe.',
       change: 'Mot de passe changé.',
       recuperationIntro:
-        'Choisissez le mot de passe que vous utiliserez désormais (8 caractères au moins) : vous pourrez ensuite vous connecter.',
+        'Choisissez le mot de passe que vous utiliserez désormais (10 caractères au moins) : vous pourrez ensuite vous connecter.',
     },
     /** Supprimer le compte en deux temps, et l'écran d'un compte dont la suppression est demandée (spec § 12). */
     suppression: {
@@ -2038,8 +2064,16 @@ const en: Strings = {
       oubli: 'Send the link',
       nouveau: 'Save the password',
     },
-    missingFields: 'Enter your email address and password.',
     missingEmail: 'Enter your email address.',
+    missingPassword: 'Enter the password.',
+    google: {
+      bouton: 'Continue with Google',
+      ou: 'or',
+      aucunCompte: 'No account with this address: create one.',
+      annule: 'Google sign-in cancelled.',
+      etat: 'Google sign-in expired: please try again.',
+      nonVerifiee: 'Google has not verified this address.',
+    },
     acceptRequired: 'Accept the terms of use to create an account.',
     confirmationSent: (email: string) =>
       `A confirmation email is on its way to ${email}. Open the link it contains: in this browser your account opens right away; from another device, you will just need to sign in afterwards.`,
@@ -2062,7 +2096,8 @@ const en: Strings = {
       rateLimit: 'Too many attempts or emails sent: try again in a few minutes.',
       signupClosed: 'Sign-ups are closed for the moment.',
       network: 'The server cannot be reached: check your connection, then try again.',
-      tooShort: 'The password must be at least 8 characters long.',
+      tooShort: 'The password must be at least 10 characters long.',
+      fuite: 'This password appears in a known data breach: choose another one.',
       currentWrong: 'The current password is incorrect.',
       samePassword: 'Choose a password different from the current one.',
       reauth:
@@ -2701,12 +2736,18 @@ const en: Strings = {
       actuelManquant: 'Enter the current password.',
       nouveau: 'New password',
       confirmation: 'Type it again',
+      confirmer: 'Confirm password',
+      afficher: 'Show password',
+      regle: 'At least 10 characters',
+      niveaux: ['Too short', 'Weak', 'Fair', 'Good', 'Strong'],
+      creer: 'Create a password',
+      creerEnvoye: (adresse: string) => `A link to choose your password was sent to ${adresse}.`,
       changer: 'Change the password',
       manquant: 'Enter the new password, twice.',
       differents: 'The two entries differ: type the new password again.',
       change: 'Password changed.',
       recuperationIntro:
-        'Choose the password you will use from now on (at least 8 characters): you can then sign in.',
+        'Choose the password you will use from now on (at least 10 characters): you can then sign in.',
     },
     suppression: {
       titre: 'Delete the account',

@@ -99,6 +99,7 @@ async function demarrerCommeMain(p: ReturnType<typeof persistenceCompte>, entrep
         confirme: true,
         entrepriseId,
         suppressionDemandeeLe: undefined,
+        motDePasse: true,
         session: 'active',
       },
     },

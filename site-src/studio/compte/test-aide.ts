@@ -413,7 +413,7 @@ export async function siteDeTest(): Promise<SiteDeTest> {
       const nav = navigateur();
       const email = `essai-${crypto.randomUUID().slice(0, 8)}@facturx.test`;
       const motDePasse = `mdp-${crypto.randomUUID()}`;
-      await nav.serveur.inscrire({ email, motDePasse, cguVersion: '2026-11' }, 'fr');
+      await nav.serveur.inscrire({ email, motDePasse, cguVersion: '2026-11', siteWeb: '' }, 'fr');
       const [courriel] = await aide.courriels(email);
       const jeton = /[#&]jeton=([^&\s"<>]+)/.exec(courriel?.texte ?? '')?.[1];
       if (!jeton) throw new Error(`aucun lien de confirmation pour ${email}`);

@@ -70,6 +70,8 @@ export interface CompteServeur {
   entrepriseId: string;
   /** La demande de suppression en vigueur (ISO), ou `null`. */
   suppressionDemandeeLe: string | null;
+  /** Le compte a-t-il un mot de passe ? Faux pour un compte créé par Google seul. */
+  motDePasse: boolean;
 }
 
 export interface Entreprise {
@@ -220,11 +222,26 @@ export interface OptionsAppel {
   delaiMs?: number;
 }
 
-/** Le corps d'une inscription : la version des CGU acceptées est exigée par le serveur (`AAAA-MM`). */
+/**
+ * Le corps d'une inscription : la version des CGU acceptées est exigée par le serveur (`AAAA-MM`).
+ * `siteWeb` est le champ piège à robots, envoyé tel quel (`site_web`) : vide pour une personne.
+ */
 export interface Inscription {
   email: string;
   motDePasse: string;
   cguVersion: string;
+  siteWeb: string;
+}
+
+/**
+ * Ce que demande « Continuer avec Google » : `cguVersion` n'est donnée que depuis Créer un compte
+ * (elle fait aussi `requestSignUp`) ; Google ne crée un compte que de ce volet.
+ */
+export interface DemandeGoogle {
+  callbackURL: string;
+  errorCallbackURL: string;
+  cguVersion?: string;
+  langue: 'fr' | 'en';
 }
 
 // ---------- l'interface ----------
@@ -237,6 +254,13 @@ export interface Serveur {
    * Pas de session.
    */
   inscrire(inscription: Inscription, langue: 'fr' | 'en'): Promise<void>;
+  /**
+   * `POST /auth/sign-in/social` : l'adresse de Google où envoyer le navigateur. Ni `idToken`, ni
+   * `scopes`, ni `additionalParams` : le serveur les refuse.
+   */
+  connexionGoogle(demande: DemandeGoogle): Promise<{ url: string; redirect: boolean }>;
+  /** `GET /connexion/fournisseurs` (public) : lesquels sont actifs sur ce serveur. */
+  fournisseurs(): Promise<{ google: boolean }>;
   /** `POST /auth/sign-in/email` : ouvre la session (cookies). 403 tant que l'adresse n'est pas confirmée. */
   connecter(identifiants: { email: string; motDePasse: string }): Promise<void>;
   /** `POST /auth/sign-out`. */
@@ -251,7 +275,7 @@ export interface Serveur {
   renvoyerConfirmation(email: string): Promise<void>;
   /** `POST /auth/request-password-reset`. */
   demanderReinitialisation(email: string): Promise<void>;
-  /** `POST /auth/reset-password` : le jeton du lien `reinitialiser` ; 8 caractères au moins. */
+  /** `POST /auth/reset-password` : le jeton du lien `reinitialiser` ; 10 caractères au moins. */
   reinitialiser(jeton: string, nouveauMotDePasse: string): Promise<void>;
   /** `POST /auth/change-password`, connecté : les autres sessions du compte sont révoquées. */
   changerMotDePasse(ancien: string, nouveau: string): Promise<void>;
@@ -561,10 +585,31 @@ export function serveurHttp(base = '/serveur', options: { fetch?: typeof fetch }
   }
 
   return {
-    inscrire: ({ email, motDePasse, cguVersion }, langue) =>
+    inscrire: ({ email, motDePasse, cguVersion, siteWeb }, langue) =>
       sans('POST', '/auth/sign-up/email', {
-        corps: { email, password: motDePasse, name: '', cgu_version: cguVersion, langue },
+        corps: {
+          email,
+          password: motDePasse,
+          name: '',
+          cgu_version: cguVersion,
+          langue,
+          site_web: siteWeb,
+        },
       }),
+    connexionGoogle: ({ callbackURL, errorCallbackURL, cguVersion, langue }) =>
+      json('POST', '/auth/sign-in/social', {
+        corps: {
+          provider: 'google',
+          callbackURL,
+          errorCallbackURL,
+          ...(cguVersion === undefined ? {} : { requestSignUp: true }),
+          additionalData: {
+            ...(cguVersion === undefined ? {} : { cgu_version: cguVersion }),
+            langue,
+          },
+        },
+      }),
+    fournisseurs: () => json('GET', '/connexion/fournisseurs'),
     connecter: ({ email, motDePasse }) =>
       sans('POST', '/auth/sign-in/email', { corps: { email, password: motDePasse } }),
     deconnecter: () => sans('POST', '/auth/sign-out', { corps: {} }),

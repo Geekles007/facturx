@@ -9,6 +9,8 @@ Toutes les évolutions notables de `facturx-sdk`. Format inspiré de [Keep a Cha
 
 - **Un back-office en lecture seule** (D85) : `GET /serveur/operateur`, une page pour téléphone réservée aux comptes listés dans `FACTURX_OPERATEURS` (comptes, factures, validations, alertes de suppression et dernières activités ; ni adresses, ni contenu de facture), et 404 pour tous les autres. Inactive tant que la variable est vide. Mise en service : `docs/compte.md` (8quinquies).
 
+- **Inscription renforcée et connexion avec Google** (D86) : le dialogue du Studio gagne la confirmation du mot de passe, un œil, une jauge, des erreurs par champ et « Continuer avec Google » (redirection OAuth ; seuls l'adresse et l'identifiant sont gardés). Mots de passe de 10 caractères au moins à l'inscription, à la réinitialisation et au changement, refus des mots de passe de fuites connues (Have I Been Pwned, par préfixe d'empreinte, sans bloquer en cas de panne) et champ leurre contre les robots. Google reste inactif sans `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`. Mise en service : `docs/compte.md` (8sexies).
+
 ### Sécurité
 - **Plus de bombe de décompression à la lecture d'un PDF.** pdf-lib décompresse un flux en entier avant qu'on en voie la taille, et un seul bloc deflate peut gonfler plus de mille fois : une pièce `factur-x.xml`, un XMP ou un flux d'objets de quelques Ko pouvaient épuiser la mémoire avant tout contrôle. La décompression s'arrête désormais à la limite, avec l'erreur `TOO_LARGE` :
   - `extractFacturX` et `extractInvoice` : la pièce Factur-X et le XMP à `xmlBytes` ;

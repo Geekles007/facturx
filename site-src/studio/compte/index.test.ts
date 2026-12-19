@@ -7,8 +7,10 @@ import {
   changerAdresse,
   changerMotDePasse,
   connecter,
+  continuerAvecGoogle,
   deconnecter,
   demarrer,
+  googleDisponible,
   inscrire,
   reinitialiser,
   reinitialiserAvecLien,
@@ -31,6 +33,8 @@ const { serveur } = vi.hoisted(() => ({
     changerMotDePasse: vi.fn(),
     demanderChangementAdresse: vi.fn(),
     changerLangue: vi.fn(),
+    fournisseurs: vi.fn(),
+    connexionGoogle: vi.fn(),
   },
 }));
 vi.mock('./serveur.js', async (original) => ({
@@ -39,6 +43,7 @@ vi.mock('./serveur.js', async (original) => ({
 }));
 
 const reload = vi.fn();
+const assign = vi.fn();
 const replaceState = vi.fn();
 const compteDuServeur = {
   userId: 'user-1',
@@ -47,6 +52,7 @@ const compteDuServeur = {
   langue: 'fr' as const,
   entrepriseId: 'e-1',
   suppressionDemandeeLe: null,
+  motDePasse: true,
 };
 
 /** Un `document` réduit à son cookie, avec ou sans le témoin de session. */
@@ -74,6 +80,7 @@ function poserAdresse(chemin = '/studio/'): void {
     search: url.search,
     hash: url.hash,
     reload,
+    assign,
   });
 }
 
@@ -188,6 +195,7 @@ describe('demarrer', () => {
       confirme: true,
       entrepriseId: 'e-1',
       suppressionDemandeeLe: '2026-11-03T08:00:00Z',
+      motDePasse: true,
       session: 'active',
     };
     expect(await demarrer()).toEqual(attendu);
@@ -278,6 +286,7 @@ describe('demarrer, et la langue du compte', () => {
     expect(compte).toMatchObject({
       email: 'a@exemple.test',
       entrepriseId: 'e-1',
+      motDePasse: true,
       session: 'active',
     });
   });
@@ -380,49 +389,159 @@ describe('demarrer, au retour d’un lien reçu par courriel (jeton dans le frag
 describe('inscrire', () => {
   it('transmet l’acceptation des CGU et la langue de la page, sans quoi le serveur refuse le compte', async () => {
     serveur.inscrire.mockResolvedValue(undefined);
-    expect(await inscrire('a@exemple.test', 'secret-long', CGU_VERSION)).toBe('confirmation');
+    expect(await inscrire('a@exemple.test', 'secret-long-1', CGU_VERSION, '')).toBe('confirmation');
     expect(serveur.inscrire).toHaveBeenCalledWith(
-      { email: 'a@exemple.test', motDePasse: 'secret-long', cguVersion: CGU_VERSION },
+      {
+        email: 'a@exemple.test',
+        motDePasse: 'secret-long-1',
+        cguVersion: CGU_VERSION,
+        siteWeb: '',
+      },
       'fr',
     );
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('mot de passe de 7 caractères : message, rien n’est envoyé', async () => {
-    await expect(inscrire('a@exemple.test', '1234567', CGU_VERSION)).rejects.toThrow(
+  it('9 caractères refusés avant envoi', async () => {
+    await expect(inscrire('a@exemple.test', '123456789', CGU_VERSION, '')).rejects.toThrow(
       t.compte.errors.tooShort,
     );
     expect(serveur.inscrire).not.toHaveBeenCalled();
-    // 8 caractères passent.
+    // 10 caractères passent.
     serveur.inscrire.mockResolvedValue(undefined);
-    await inscrire('a@exemple.test', '12345678', CGU_VERSION);
+    await inscrire('a@exemple.test', '1234567890', CGU_VERSION, '');
     expect(serveur.inscrire).toHaveBeenCalledOnce();
   });
 
-  it('le message du minimum existe en français et en anglais, et cite 8', () => {
-    expect(t.compte.errors.tooShort).toMatch(/8/);
+  it('le message du minimum cite 10', () => {
+    expect(t.compte.errors.tooShort).toMatch(/10/);
+  });
+
+  it('le champ piège part tel quel au serveur', async () => {
+    serveur.inscrire.mockResolvedValue(undefined);
+    await inscrire('a@exemple.test', '1234567890', CGU_VERSION, 'http://robot.test');
+    expect(serveur.inscrire.mock.calls[0]?.[0]).toMatchObject({ siteWeb: 'http://robot.test' });
+  });
+
+  it('traduit un mot de passe fuité (MOT_DE_PASSE_FUITE)', async () => {
+    serveur.inscrire.mockRejectedValueOnce(refus(400, 'MOT_DE_PASSE_FUITE'));
+    await expect(inscrire('a@exemple.test', '1234567890', CGU_VERSION, '')).rejects.toThrow(
+      t.compte.errors.fuite,
+    );
   });
 
   it('traduit un refus du serveur sur la longueur, une adresse déjà prise, une adresse invalide', async () => {
     serveur.inscrire.mockRejectedValueOnce(refus(400, 'PASSWORD_TOO_SHORT'));
-    await expect(inscrire('a@exemple.test', '12345678', CGU_VERSION)).rejects.toThrow(
+    await expect(inscrire('a@exemple.test', '1234567890', CGU_VERSION, '')).rejects.toThrow(
       t.compte.errors.tooShort,
     );
     serveur.inscrire.mockRejectedValueOnce(refus(422, 'USER_ALREADY_EXISTS'));
-    await expect(inscrire('a@exemple.test', '12345678', CGU_VERSION)).rejects.toThrow(
+    await expect(inscrire('a@exemple.test', '1234567890', CGU_VERSION, '')).rejects.toThrow(
       t.compte.errors.exists,
     );
     serveur.inscrire.mockRejectedValueOnce(refus(400, 'INVALID_EMAIL'));
-    await expect(inscrire('a', '12345678', CGU_VERSION)).rejects.toThrow(
+    await expect(inscrire('a', '1234567890', CGU_VERSION, '')).rejects.toThrow(
       t.compte.errors.invalidEmail,
     );
   });
 
   it('dit que les inscriptions sont fermées (403 INSCRIPTIONS_FERMEES, avant la réouverture)', async () => {
     serveur.inscrire.mockRejectedValueOnce(refus(403, 'INSCRIPTIONS_FERMEES'));
-    await expect(inscrire('a@exemple.test', '12345678', CGU_VERSION)).rejects.toThrow(
+    await expect(inscrire('a@exemple.test', '1234567890', CGU_VERSION, '')).rejects.toThrow(
       t.compte.errors.signupClosed,
     );
+  });
+});
+
+describe('Google', () => {
+  it('googleDisponible : la réponse du serveur, faux s’il ne répond pas', async () => {
+    serveur.fournisseurs.mockResolvedValueOnce({ google: true });
+    expect(await googleDisponible()).toBe(true);
+    serveur.fournisseurs.mockResolvedValueOnce({ google: false });
+    expect(await googleDisponible()).toBe(false);
+    serveur.fournisseurs.mockRejectedValueOnce(refus(0, 'RESEAU'));
+    expect(await googleDisponible()).toBe(false);
+  });
+
+  it('continuerAvecGoogle en inscription : CGU, langue, adresses du Studio, puis navigation', async () => {
+    serveur.connexionGoogle.mockResolvedValue({
+      url: 'https://accounts.google.com/x',
+      redirect: true,
+    });
+    await continuerAvecGoogle('inscription');
+    expect(serveur.connexionGoogle).toHaveBeenCalledWith({
+      callbackURL: 'https://exemple.test/studio/',
+      errorCallbackURL: '/serveur/connexion/retour?langue=fr',
+      cguVersion: CGU_VERSION,
+      langue: 'fr',
+    });
+    expect(assign).toHaveBeenCalledWith('https://accounts.google.com/x');
+  });
+
+  it('continuerAvecGoogle en connexion : ni CGU ni inscription', async () => {
+    serveur.connexionGoogle.mockResolvedValue({
+      url: 'https://accounts.google.com/x',
+      redirect: true,
+    });
+    await continuerAvecGoogle('connexion');
+    expect(serveur.connexionGoogle.mock.calls[0]?.[0]).not.toHaveProperty('cguVersion');
+  });
+
+  it('une adresse qui n’est pas celle de Google n’est pas suivie', async () => {
+    for (const url of [
+      'https://accounts.google.com.evil.test/x',
+      'http://accounts.google.com/x',
+      'https://evil.test/https://accounts.google.com/',
+      'javascript:alert(1)',
+    ]) {
+      serveur.connexionGoogle.mockResolvedValueOnce({ url, redirect: true });
+      await expect(continuerAvecGoogle('connexion')).rejects.toThrow(t.compte.errors.other);
+    }
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('un refus du serveur devient une phrase de l’interface', async () => {
+    serveur.connexionGoogle.mockRejectedValueOnce(refus(0, 'RESEAU'));
+    await expect(continuerAvecGoogle('connexion')).rejects.toThrow(t.compte.errors.network);
+    serveur.connexionGoogle.mockRejectedValueOnce(refus(400, 'CGU_ABSENTES'));
+    await expect(continuerAvecGoogle('inscription')).rejects.toThrow(t.compte.errors.other);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  describe('retour en erreur (#action=google-erreur)', () => {
+    it('AUCUN_COMPTE ouvre le volet inscription avec l’avis, et efface le fragment', async () => {
+      poserCookie(false);
+      poserAdresse('/studio/#action=google-erreur&code=AUCUN_COMPTE');
+      await demarrer();
+      expect(store.get().ui.connexion).toBe('inscription');
+      expect(store.get().ui.avisConnexion).toEqual({ google: 'AUCUN_COMPTE' });
+      expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
+      expect(serveur.confirmerAdresse).not.toHaveBeenCalled();
+    });
+
+    it('ANNULE ouvre le volet connexion', async () => {
+      poserCookie(false);
+      poserAdresse('/studio/#action=google-erreur&code=ANNULE');
+      await demarrer();
+      expect(store.get().ui.connexion).toBe('connexion');
+      expect(store.get().ui.avisConnexion).toEqual({ google: 'ANNULE' });
+    });
+
+    it('une session perdue au même démarrage n’efface pas l’avis Google', async () => {
+      poserCookie(true);
+      serveur.lireCompte.mockRejectedValue(refus(401, 'SESSION'));
+      poserAdresse('/studio/#action=google-erreur&code=AUCUN_COMPTE');
+      await demarrer();
+      expect(store.get().ui.connexion).toBe('inscription');
+      expect(store.get().ui.avisConnexion).toEqual({ google: 'AUCUN_COMPTE' });
+    });
+
+    it('un code inconnu devient AUTRE', async () => {
+      poserCookie(false);
+      poserAdresse('/studio/#action=google-erreur&code=PIRATE');
+      await demarrer();
+      expect(store.get().ui.avisConnexion).toEqual({ google: 'AUTRE' });
+    });
   });
 });
 
@@ -437,7 +556,7 @@ describe('connecter', () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
-  it('n’impose pas 8 caractères : un compte repris de Supabase a pu garder 6', async () => {
+  it('n’impose aucune longueur : un compte repris de Supabase a pu garder 6', async () => {
     serveur.connecter.mockResolvedValue(undefined);
     await connecter('a@exemple.test', 'abcdef');
     expect(serveur.connecter).toHaveBeenCalledOnce();
@@ -455,6 +574,7 @@ describe('connecter', () => {
           confirme: true,
           entrepriseId: 'e-1',
           suppressionDemandeeLe: undefined,
+          motDePasse: true,
           session: 'expiree',
         },
       },
@@ -524,11 +644,11 @@ describe('renvoyer la confirmation et réinitialiser', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('le nouveau mot de passe : 8 caractères au moins, rien n’est envoyé en dessous', async () => {
+  it('le nouveau mot de passe : 10 caractères au moins, rien n’est envoyé en dessous', async () => {
     poserCookie(false);
     poserAdresse('/studio/#action=reinitialiser&jeton=jeton-r');
     await demarrer();
-    await expect(reinitialiserAvecLien('1234567')).rejects.toThrow(t.compte.errors.tooShort);
+    await expect(reinitialiserAvecLien('123456789')).rejects.toThrow(t.compte.errors.tooShort);
     expect(serveur.reinitialiser).not.toHaveBeenCalled();
   });
 
@@ -566,6 +686,7 @@ describe('changer d’adresse et de mot de passe', () => {
           confirme: true,
           entrepriseId: 'e-1',
           suppressionDemandeeLe: undefined,
+          motDePasse: true,
           session: 'active',
         },
       },
@@ -605,8 +726,8 @@ describe('changer d’adresse et de mot de passe', () => {
     );
   });
 
-  it('mot de passe de 7 caractères : message, rien n’est envoyé', async () => {
-    await expect(changerMotDePasse('1234567', 'ancien-secret')).rejects.toThrow(
+  it('mot de passe de 9 caractères : message, rien n’est envoyé', async () => {
+    await expect(changerMotDePasse('123456789', 'ancien-secret')).rejects.toThrow(
       t.compte.errors.tooShort,
     );
     expect(serveur.changerMotDePasse).not.toHaveBeenCalled();

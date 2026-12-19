@@ -65,11 +65,11 @@ describe.skipIf(process.env.FACTURX_SERVEUR_TESTS !== '1')(
       it('une adresse non confirmée ne se connecte pas', async () => {
         const nav = site.navigateur();
         const email = `nonconf-${crypto.randomUUID().slice(0, 8)}@facturx.test`;
-        await nav.serveur.inscrire(
-          { email, motDePasse: 'motdepasse-1', cguVersion: '2026-11' },
-          'fr',
-        );
-        const e = await refus(nav.serveur.connecter({ email, motDePasse: 'motdepasse-1' }));
+        // Un mot de passe aléatoire : `motdepasse-1` figure dans les fuites connues, et le serveur
+        // de l'intégration interroge vraiment Have I Been Pwned.
+        const motDePasse = `mdp-${crypto.randomUUID()}`;
+        await nav.serveur.inscrire({ email, motDePasse, cguVersion: '2026-11', siteWeb: '' }, 'fr');
+        const e = await refus(nav.serveur.connecter({ email, motDePasse }));
         expect(e.status).toBe(403);
         expect(nav.cookies.size).toBe(0);
       });

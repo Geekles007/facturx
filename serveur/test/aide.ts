@@ -177,6 +177,8 @@ export const configDeTest = lireConfig({
   RELANCES_EXPEDITEUR: 'relances@ibird.dev',
   FACTURX_TESTS: '1',
   FACTURX_INSCRIPTIONS: '1',
+  GOOGLE_CLIENT_ID: 'test',
+  GOOGLE_CLIENT_SECRET: 'test',
 });
 
 const prefixes: string[] = [];

@@ -1948,6 +1948,111 @@ input[type="date"].input {
 .compte-form .field-hint {
   color: var(--faint);
 }
+/* L'avis d'un retour de Google en échec (annulé, aucun compte…), en tête du volet. */
+.compte-form .compte-avis {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.45;
+}
+/* « Continuer avec Google », selon la charte de Google : fond blanc, bordure grise, logo en couleurs ;
+   en thème sombre, la variante sombre de la même charte. */
+.bouton-google {
+  width: 100%;
+  gap: 10px;
+  background: #fff;
+  border-color: #747775;
+  color: #1f1f1f;
+}
+.bouton-google:hover:not(:disabled) {
+  background: #f2f2f2;
+}
+@media (prefers-color-scheme: dark) {
+  .bouton-google {
+    background: #131314;
+    border-color: #8e918f;
+    color: #e3e3e3;
+  }
+  .bouton-google:hover:not(:disabled) {
+    background: #1f1f20;
+  }
+}
+.compte-ou {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.compte-ou::before,
+.compte-ou::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+/* Le bouton œil, dans le champ, à droite. */
+.input-affix.champ-mot-de-passe .input {
+  padding-right: 40px;
+}
+.champ-mot-de-passe .oeil {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.champ-mot-de-passe .oeil[aria-pressed="true"] {
+  color: var(--fg);
+}
+/* La jauge de solidité : quatre barres, puis le niveau et la règle. */
+.jauge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.jauge-barres {
+  display: inline-grid;
+  grid-template-columns: repeat(4, 18px);
+  gap: 3px;
+  flex: none;
+}
+.jauge-barres > span {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  transition: background 0.15s var(--ease);
+}
+.jauge-texte strong {
+  font-weight: 600;
+  color: var(--fg);
+}
+.jauge[data-niveau="1"] .jauge-barres > span:nth-child(-n + 1) {
+  background: var(--ko);
+}
+.jauge[data-niveau="2"] .jauge-barres > span:nth-child(-n + 2) {
+  background: var(--warn);
+}
+.jauge[data-niveau="3"] .jauge-barres > span:nth-child(-n + 3),
+.jauge[data-niveau="4"] .jauge-barres > span {
+  background: var(--ok);
+}
+.check-field {
+  display: grid;
+  gap: 2px;
+}
+/* Le piège à robots : hors de l'écran (pas `display: none`, que des robots repèrent). */
+.compte-piege {
+  position: absolute;
+  left: -10000px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
 /* Relance : « envoyée » se lit comme une réussite ; le refus et son action, l'un sous l'autre. */
 .compte-form .relance-envoyee {
   color: var(--ok);

@@ -107,6 +107,17 @@ describe('retourDeLien : les liens des courriels du serveur, jeton dans le fragm
     expect(retourDeLien()).toMatchObject({ action: 'confirmer-adresse', langue: 'en' });
   });
 
+  it('google-erreur sans jeton est un retour valide ; un code inconnu ou absent devient AUTRE', () => {
+    poserAdresse('https://exemple.test/studio/#action=google-erreur&code=AUCUN_COMPTE');
+    expect(retourDeLien()).toEqual({ action: 'google-erreur', code: 'AUCUN_COMPTE', langue: 'fr' });
+    poserAdresse('https://exemple.test/en/studio/#action=google-erreur&code=ANNULE&langue=en');
+    expect(retourDeLien()).toEqual({ action: 'google-erreur', code: 'ANNULE', langue: 'en' });
+    poserAdresse('https://exemple.test/studio/#action=google-erreur&code=PIRATE');
+    expect(retourDeLien()).toMatchObject({ action: 'google-erreur', code: 'AUTRE' });
+    poserAdresse('https://exemple.test/studio/#action=google-erreur');
+    expect(retourDeLien()).toMatchObject({ action: 'google-erreur', code: 'AUTRE' });
+  });
+
   it('ne lit pas la requête : un jeton qui y serait ne compte pas', () => {
     poserAdresse('https://exemple.test/studio/?action=confirmer&jeton=abc');
     expect(retourDeLien()).toBeUndefined();
@@ -145,6 +156,13 @@ describe('effacerRetourDeLien', () => {
     effacerRetourDeLien();
     expect(replaceState).toHaveBeenCalledOnce();
     expect(replaceState).toHaveBeenCalledWith({ n: 1 }, '', 'https://exemple.test/studio/?lang=en');
+  });
+
+  it('retire aussi le code d’un retour google-erreur', () => {
+    poserAdresse('https://exemple.test/studio/#action=google-erreur&code=ANNULE');
+    vi.stubGlobal('history', { state: null, replaceState });
+    effacerRetourDeLien();
+    expect(replaceState).toHaveBeenCalledWith(null, '', 'https://exemple.test/studio/');
   });
 
   it('garde une ancre ordinaire du fragment', () => {
