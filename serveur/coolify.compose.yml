@@ -57,6 +57,10 @@ services:
       # Les comptes (identifiants `utilisateurs.id`, séparés par des virgules) qui ouvrent la page
       # d'activité de l'éditeur ; vide, elle n'existe pour personne.
       FACTURX_OPERATEURS: ${FACTURX_OPERATEURS:-}
+      # La connexion avec Google (docs/compte.md, 8sexies) : les deux ensemble, ou aucune. Vides, rien de
+      # Google n'est actif (routes coupées, bouton absent) : le serveur démarre sans eux.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     expose:
       - '3000'
     # `/serveur/*` de l'origine du site, directement vers ce conteneur, sans `stripprefix` (le serveur

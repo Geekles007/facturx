@@ -20,7 +20,7 @@ Conventions : le site est `https://facturxsdk.com` ; le domaine d'envoi des e-ma
 |---|---|---|
 | Base Postgres (terminal de Coolify) | les rôles `facturx_proprietaire` et `facturx_serveur`, leurs mots de passe posés par `\password` | 3 |
 | Application `serveur`, service `migrer` | `DATABASE_URL_PROPRIETAIRE` | 5 |
-| Application `serveur`, service `serveur` | `DATABASE_URL`, `FACTURX_ORIGINE`, `FACTURX_SECRET_AUTH`, `S3_*`, `BREVO_API_KEY`, `COMPTE_EXPEDITEUR`, `RELANCES_EXPEDITEUR` ; `FACTURX_INSCRIPTIONS` (`0` jusqu'à la réouverture, 12.4, 7) ; `FACTURX_OPERATEURS` (facultatif, le back-office) ; jamais `FACTURX_TESTS` | 5, 8quinquies |
+| Application `serveur`, service `serveur` | `DATABASE_URL`, `FACTURX_ORIGINE`, `FACTURX_SECRET_AUTH`, `S3_*`, `BREVO_API_KEY`, `COMPTE_EXPEDITEUR`, `RELANCES_EXPEDITEUR` ; `FACTURX_INSCRIPTIONS` (`0` jusqu'à la réouverture, 12.4, 7) ; `FACTURX_OPERATEURS` (facultatif, le back-office) ; `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` (facultatives, ensemble : la connexion avec Google, 8sexies) ; jamais `FACTURX_TESTS` | 5, 8quinquies, 8sexies |
 | Application `serveur`, tâche planifiée | `purge`, `node dist/purger-cli.js`, `17 3 * * *` | 5 |
 | Application de sauvegarde | `SAUVEGARDE_DB_URL`, `S3_*`, `SAUVEGARDE_S3_*`, `AGE_RECIPIENT` ; tâche `sauvegarde`, non planifiée tant que D77 tient | 9 |
 | Application du site (variables de construction) | `FACTURX_COMPTE=1`, `FACTURX_S3_PUBLIC` | 7 |
@@ -298,6 +298,39 @@ Une page en lecture seule, faite pour un téléphone, montre à l’éditeur seu
 Les abonnements (offres payantes, impayés) s’ajouteront à la page avec l’encaissement, qui n’est pas encore en service.
 
 **Retour arrière** : vider `FACTURX_OPERATEURS` et redéployer ferme la page ; rien d’autre n’est touché (aucune migration).
+
+## 8sexies. La connexion avec Google
+
+Le dialogue du Studio offre « Continuer avec Google », par redirection OAuth (D86 ; design : `docs/superpowers/specs/2026-12-19-inscription-et-google-design.md`). Le serveur ne reçoit de Google que l'adresse et l'identifiant du compte Google ; le Studio n'ajoute ni script ni cadre tiers (la CSP ne change pas).
+
+### La mise en service
+
+1. **Dans Google Cloud** (console.cloud.google.com, un projet à soi), créer :
+   - un **écran de consentement OAuth** : application *externe*, nom `facturx`, domaine `facturxsdk.com`, liens vers les conditions générales (`https://facturxsdk.com/cgu/`) et la politique de confidentialité (`https://facturxsdk.com/confidentialite/`). Les portées demandées sont `openid` et `email`, qui ne demandent aucune validation de Google ;
+   - un **identifiant OAuth « Application Web »**, avec l'origine JavaScript autorisée `https://facturxsdk.com` et l'**URI de redirection autorisée** `https://facturxsdk.com/serveur/auth/callback/google` (exactement : sans barre finale, en `https`).
+2. **Dans Coolify**, application `serveur`, service `serveur` : poser `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` (le second avec la case *Is Secret*). Le secret n'est affiché qu'à la création chez Google : le ranger aussitôt dans le gestionnaire de mots de passe. Puis **redéployer**.
+3. **Publier l'écran de consentement** (*Publier l'application*) quand tout marche : en mode « test », seuls les comptes Google listés comme testeurs peuvent se connecter.
+
+### Ce qui se passe sans ces variables
+
+Les deux vont ensemble : l'une sans l'autre, le serveur refuse de démarrer (`GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET vont ensemble`). Absentes, ou vides (le fichier Compose les passe vides par défaut, et une valeur vide vaut absente), rien de Google n'est actif : `POST /serveur/auth/sign-in/social` répond 404, `GET /serveur/connexion/fournisseurs` répond `{ "google": false }`, et le Studio n'affiche pas le bouton. Les comptes à mot de passe ne sont pas touchés.
+
+### Comment ça marche
+
+- Le Studio appelle `POST /serveur/auth/sign-in/social` (fournisseur `google`, portées `openid email`), puis suit la redirection vers Google. Google ramène le navigateur sur `GET /serveur/auth/callback/google`, qui ouvre la session. Les paramètres `idToken`, `scopes` et `additionalParams` sont refusés au départ.
+- **Une erreur** (l'utilisateur annule chez Google, le témoin d'état est périmé, Google est en panne) passe par `GET /serveur/connexion/retour`, qui ramène au Studio sur `/studio/#action=google-erreur&code=…` : le dialogue se rouvre avec un message, jamais une page 404.
+- Le témoin d'état `facturx.state` est en `SameSite=Lax`, parce que le retour de Google est une navigation venue d'un autre site ; les cookies de session restent en `Strict`.
+- **Ce qui est gardé** : l'adresse et l'identifiant Google (`compte_id`). Ni nom, ni photo, ni jetons.
+- **Qui peut entrer.** Google ne crée jamais un compte depuis « Se connecter » : l'utilisateur est renvoyé à « Créer un compte » (`AUCUN_COMPTE`). Il en crée un depuis « Créer un compte », case des conditions cochée, et seulement si `FACTURX_INSCRIPTIONS=1` : la fermeture des inscriptions ferme aussi la création par Google.
+- **La même adresse qu'un compte à mot de passe.** Un compte *confirmé* est rattaché : la session s'ouvre, le mot de passe reste valable. Un compte *jamais confirmé* est repris seulement depuis « Créer un compte » : son mot de passe et ses sessions sont supprimés, les conditions et la langue remplacées par celles de la demande. Cela ferme la prise de compte anticipée (quelqu'un qui aurait inscrit l'adresse d'un autre sans la confirmer).
+
+### Vérifier
+
+- `curl -s https://facturxsdk.com/serveur/connexion/fournisseurs` → `{"google":true}` (`false` sans les variables).
+- Dans le Studio, « Créer un compte » → « Continuer avec Google » avec un compte Google de test : retour sur le Studio, connecté. Annuler chez Google : retour sur le dialogue, avec un message.
+- Le même compte Google depuis « Se connecter » : ouvre la session, sans en créer un autre.
+
+**Retour arrière** : vider `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` et redéployer retire le bouton et coupe les routes ; les comptes déjà créés par Google restent, sans mot de passe (la fiche du compte envoie le lien qui en crée un).
 
 ## 9. La sauvegarde de nuit
 
