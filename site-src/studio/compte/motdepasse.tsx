@@ -8,9 +8,59 @@
 
 import { useState } from 'preact/hooks';
 import { t } from '../i18n.js';
-import { toast } from '../store.js';
-import { Button, Field, Input } from '../ui.js';
-import { changerMotDePasse } from './index.js';
+import { toast, useStudio } from '../store.js';
+import { Button, ChampMotDePasse, Field } from '../ui.js';
+import { changerMotDePasse, reinitialiser } from './index.js';
+import { Jauge } from './jauge.js';
+
+/**
+ * Un compte ouvert avec Google n'a pas de mot de passe : rien à « changer », donc pas de mot de passe
+ * actuel à demander. Le bouton envoie à l'adresse du compte le lien de réinitialisation, qui crée le mot
+ * de passe quand il sert.
+ */
+function CreerMotDePasse({ email }: { email: string }) {
+  const phrases = t.compte.motDePasse;
+  const [occupe, setOccupe] = useState(false);
+  const [envoye, setEnvoye] = useState(false);
+  const [erreur, setErreur] = useState<string>();
+
+  const envoyer = async (): Promise<void> => {
+    if (occupe) return;
+    setErreur(undefined);
+    setOccupe(true);
+    try {
+      await reinitialiser(email);
+      setEnvoye(true);
+    } catch (e) {
+      setErreur(e instanceof Error ? e.message : t.compte.errors.other);
+    } finally {
+      setOccupe(false);
+    }
+  };
+
+  return (
+    <div class="compte-form">
+      {envoye && <p role="status">{phrases.creerEnvoye(email)}</p>}
+      {erreur && (
+        <p class="field-issue" role="alert">
+          {erreur}
+        </p>
+      )}
+      <div class="row-actions">
+        <Button variant="primary" disabled={occupe} onClick={() => void envoyer()}>
+          {phrases.creer}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** La fiche du compte : le changement, ou, sans mot de passe (compte Google), la création. */
+export function FormulaireMotDePasse({ apres }: { apres?: () => void }) {
+  const compte = useStudio((s) => s.ui.compte);
+  if (compte && !compte.motDePasse) return <CreerMotDePasse email={compte.email} />;
+  return <FormulaireChangement apres={apres} />;
+}
 
 /**
  * Le mot de passe actuel, deux saisies du nouveau, puis `changerMotDePasse` (le serveur demande l'actuel,
@@ -18,7 +68,7 @@ import { changerMotDePasse } from './index.js';
  * ne part en dessous. Les erreurs sont dites sous le
  * formulaire ; une fois changé, le message le dit, les champs se vident, et `apres` est appelé.
  */
-export function FormulaireMotDePasse({ apres }: { apres?: () => void }) {
+function FormulaireChangement({ apres }: { apres: (() => void) | undefined }) {
   const phrases = t.compte.motDePasse;
   const [actuel, setActuel] = useState('');
   const [nouveau, setNouveau] = useState('');
@@ -62,9 +112,8 @@ export function FormulaireMotDePasse({ apres }: { apres?: () => void }) {
       <div class="grid">
         <Field label={phrases.actuel} span={6}>
           {(id) => (
-            <Input
+            <ChampMotDePasse
               id={id}
-              type="password"
               value={actuel}
               onValue={setActuel}
               autoComplete="current-password"
@@ -74,21 +123,23 @@ export function FormulaireMotDePasse({ apres }: { apres?: () => void }) {
         </Field>
         <Field label={phrases.nouveau} span={3}>
           {(id) => (
-            <Input
-              id={id}
-              type="password"
-              value={nouveau}
-              onValue={setNouveau}
-              autoComplete="new-password"
-              aria-invalid={erreur !== undefined && nouveau === '' ? true : undefined}
-            />
+            <>
+              <ChampMotDePasse
+                id={id}
+                value={nouveau}
+                onValue={setNouveau}
+                autoComplete="new-password"
+                aria-invalid={erreur !== undefined && nouveau === '' ? true : undefined}
+                aria-describedby={`${id}-jauge`}
+              />
+              <Jauge id={`${id}-jauge`} motDePasse={nouveau} />
+            </>
           )}
         </Field>
         <Field label={phrases.confirmation} span={3}>
           {(id) => (
-            <Input
+            <ChampMotDePasse
               id={id}
-              type="password"
               value={confirmation}
               onValue={setConfirmation}
               autoComplete="new-password"

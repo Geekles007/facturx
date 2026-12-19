@@ -25,8 +25,8 @@ import {
   reinitialiser,
   reinitialiserAvecLien,
 } from './index.js';
+import { Jauge } from './jauge.js';
 import type { CodeGoogle } from './session.js';
-import { solidite } from './solidite.js';
 
 const fermer = (): void => ui({ connexion: undefined, avisConnexion: undefined });
 
@@ -240,7 +240,6 @@ export function Connexion() {
 
   const cguHref = t.lang === 'en' ? '/en/cgu/' : '/cgu/';
   const avecJauge = volet === 'inscription' || volet === 'nouveau';
-  const niveau = solidite(motDePasse);
 
   return (
     <Dialog
@@ -347,22 +346,7 @@ export function Connexion() {
                       erreurs.motDePasse && `${id}-erreur`,
                     )}
                   />
-                  {avecJauge && (
-                    <div class="jauge" data-niveau={niveau}>
-                      <span class="jauge-barres" aria-hidden="true">
-                        <span />
-                        <span />
-                        <span />
-                        <span />
-                      </span>
-                      <span id={`${id}-jauge`} class="jauge-texte">
-                        {motDePasse && (
-                          <strong>{`${t.compte.motDePasse.niveaux[niveau]} — `}</strong>
-                        )}
-                        {t.compte.motDePasse.regle}
-                      </span>
-                    </div>
-                  )}
+                  {avecJauge && <Jauge id={`${id}-jauge`} motDePasse={motDePasse} />}
                   {erreurSous(`${id}-erreur`, erreurs.motDePasse)}
                 </>
               )}

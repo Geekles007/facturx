@@ -1367,6 +1367,10 @@ const fr = {
         string,
       ],
       changer: 'Changer le mot de passe',
+      /** Compte ouvert avec Google : pas de mot de passe, le lien de réinitialisation en crée un. */
+      creer: 'Créer un mot de passe',
+      creerEnvoye: (adresse: string) =>
+        `Un lien pour choisir votre mot de passe est parti à ${adresse}.`,
       manquant: 'Saisissez le nouveau mot de passe, deux fois.',
       differents: 'Les deux saisies diffèrent : retapez le nouveau mot de passe.',
       change: 'Mot de passe changé.',
@@ -2736,6 +2740,8 @@ const en: Strings = {
       afficher: 'Show password',
       regle: 'At least 10 characters',
       niveaux: ['Too short', 'Weak', 'Fair', 'Good', 'Strong'],
+      creer: 'Create a password',
+      creerEnvoye: (adresse: string) => `A link to choose your password was sent to ${adresse}.`,
       changer: 'Change the password',
       manquant: 'Enter the new password, twice.',
       differents: 'The two entries differ: type the new password again.',
