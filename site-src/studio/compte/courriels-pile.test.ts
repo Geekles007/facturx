@@ -78,7 +78,7 @@ describe.skipIf(sansServeur)('Les e-mails du compte, contre le serveur (Mailpit)
       const email = adresseNeuve();
       const refus = await serveur
         .inscrire(
-          { email, motDePasse: 'motdepasse-1', cguVersion: '2026-11', siteWeb: '' },
+          { email, motDePasse: `mdp-${crypto.randomUUID()}`, cguVersion: '2026-11', siteWeb: '' },
           'de' as 'fr',
         )
         .then(
