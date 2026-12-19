@@ -160,7 +160,7 @@
     <li>Your PDFs, your logos and your fonts sit in private storage. A PDF opens only through a signed link, valid for 60 seconds; a logo or a font is read only through the server.</li>
     <li>The credentials for the database and the storage exist only in the server's configuration; they are never sent to the browser.</li>
     <li>The Service does not, at present, make backup copies of the data: export yours regularly (“Export my data”).</li>
-    <li>Your sign-in session is kept in a cookie that the pages' scripts cannot read, so that you stay signed in; a second cookie, with no secret, only tells the Studio that you are signed in. So that nothing you type is lost, the open draft is also copied into the browser.</li>
+    <li>Your sign-in session is kept in a cookie that the pages' scripts cannot read, so that you stay signed in; a second cookie, with no secret, only tells the Studio that you are signed in; and, only if you choose sign-in with Google, a short-lived <code>facturx.state</code> cookie (<code>SameSite=Lax</code>) links the departure and the return, then disappears. So that nothing you type is lost, the open draft is also copied into the browser.</li>
     </ul>
     <p>The database schema, its access rules and the code of the Service's server are published in the <a href="https://github.com/Geekles007/facturx/tree/main/serveur">project repository</a>: you can read them.</p>
     </section>

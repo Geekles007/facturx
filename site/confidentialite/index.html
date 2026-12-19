@@ -160,7 +160,7 @@
     <li>Vos PDF, vos logos et vos polices sont dans des espaces privés. Un PDF ne s'ouvre que par un lien signé, valable 60 secondes&nbsp;; un logo ou une police ne se lit que par le serveur.</li>
     <li>Les accès à la base et au stockage n'existent que dans la configuration du serveur&nbsp;; ils ne sont jamais envoyés au navigateur.</li>
     <li>Le Service ne fait pas, à ce jour, de copie de sauvegarde des données&nbsp;: exportez régulièrement les vôtres («&nbsp;Exporter mes données&nbsp;»).</li>
-    <li>Votre session de connexion est gardée dans un cookie que les scripts des pages ne peuvent pas lire, pour que vous restiez connecté&nbsp;; un second cookie, sans secret, dit seulement au Studio que vous êtes connecté. Pour ne rien perdre de ce que vous tapez, le brouillon ouvert est aussi recopié dans le navigateur.</li>
+    <li>Votre session de connexion est gardée dans un cookie que les scripts des pages ne peuvent pas lire, pour que vous restiez connecté&nbsp;; un second cookie, sans secret, dit seulement au Studio que vous êtes connecté&nbsp;; et, seulement si vous choisissez la connexion avec Google, un cookie <code>facturx.state</code> de courte durée (<code>SameSite=Lax</code>) relie le départ et le retour, puis disparaît. Pour ne rien perdre de ce que vous tapez, le brouillon ouvert est aussi recopié dans le navigateur.</li>
     </ul>
     <p>Le schéma de la base, ses règles d'accès et le code du serveur du Service sont publiés dans le <a href="https://github.com/Geekles007/facturx/tree/main/serveur">dépôt du projet</a>&nbsp;: vous pouvez les lire.</p>
     </section>
