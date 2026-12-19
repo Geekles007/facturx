@@ -19,6 +19,13 @@ let dansConnexion = false;
 let effets: (() => unknown)[] = [];
 let nettoyages: (() => void)[] = [];
 
+/** Les écouteurs posés sur `window` (le test tourne sans DOM), par nom d'événement. */
+const ecouteurs = new Map<string, (e: { persisted: boolean }) => void>();
+vi.stubGlobal('window', {
+  addEventListener: (nom: string, f: (e: { persisted: boolean }) => void) => ecouteurs.set(nom, f),
+  removeEventListener: (nom: string) => ecouteurs.delete(nom),
+});
+
 vi.mock('preact/hooks', () => ({
   useState: (init: unknown) => {
     if (!dansConnexion || typeof init === 'function') {
@@ -321,6 +328,25 @@ describe('le formulaire complété', () => {
     declencher(boutonGoogle(rendre()), 'onClick');
     await attendre();
     expect(compte.continuerAvecGoogle).toHaveBeenCalledWith('connexion');
+  });
+
+  test('retour arrière depuis Google : une page restituée du cache redevient disponible', async () => {
+    compte.googleDisponible.mockResolvedValue(true);
+    compte.continuerAvecGoogle.mockReturnValue(new Promise(() => {}));
+    ui({ connexion: 'connexion' });
+    rendre();
+    await attendre();
+    declencher(boutonGoogle(rendre()), 'onClick');
+    await attendre();
+    expect(boutonGoogle(rendre())?.props.disabled).toBe(true);
+    // Une page rechargée normalement (non restituée) ne change rien.
+    ecouteurs.get('pageshow')?.({ persisted: false });
+    expect(boutonGoogle(rendre())?.props.disabled).toBe(true);
+    ecouteurs.get('pageshow')?.({ persisted: true });
+    expect(boutonGoogle(rendre())?.props.disabled).toBe(false);
+    // Le dialogue démonté ne laisse pas d'écouteur.
+    for (const n of nettoyages) n();
+    expect(ecouteurs.has('pageshow')).toBe(false);
   });
 
   test('piège : un champ site_web hors écran, tabindex -1, aria-hidden', () => {

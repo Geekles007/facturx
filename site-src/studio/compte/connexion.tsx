@@ -132,7 +132,18 @@ export function Connexion() {
     setSiteWeb('');
     setErreurs({});
     setMessage(undefined);
+    setOccupe(false);
   }, [volet]);
+
+  // Retour arrière depuis Google : le navigateur peut restituer la page telle qu'on l'a quittée
+  // (cache avant/arrière), bouton inactif compris. Une page restituée se rend à nouveau disponible.
+  useEffect(() => {
+    const restituee = (e: PageTransitionEvent) => {
+      if (e.persisted) setOccupe(false);
+    };
+    window.addEventListener('pageshow', restituee);
+    return () => window.removeEventListener('pageshow', restituee);
+  }, []);
 
   useEffect(() => {
     if (volet && expiree && adresseDuCompte) setEmail((saisie) => saisie || adresseDuCompte);
