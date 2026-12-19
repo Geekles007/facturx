@@ -65,9 +65,10 @@ export function effacerTemoin(): string {
  * `sign-out`, `get-session`, `verify-email` (appelée en interne par `/serveur/auth/verifier` ; ses
  * `GET` directs sont en 404 dans `app.ts`), `send-verification-email`, `request-password-reset`,
  * `reset-password`, `change-password`, `change-email` et `update-user`. `list-sessions` rendrait au
- * script de la page les jetons des autres sessions. Les routes à paramètre (`callback/:id`,
- * `reset-password/:token`) ne se coupent pas ainsi : aucun fournisseur social n'est configuré, et la
- * seconde est en 404 dans `app.ts`.
+ * script de la page les jetons des autres sessions. `/sign-in/social` n'est coupée que sans Google
+ * (`routesCoupees`) : elle ne sert qu'à lui. Les routes à paramètre (`callback/:id`,
+ * `reset-password/:token`) ne se coupent pas ainsi : sans fournisseur social configuré, le retour
+ * `callback/google` ne trouve aucun fournisseur, et la seconde est en 404 dans `app.ts`.
  */
 const ROUTES_COUPEES = [
   '/list-sessions',
@@ -80,7 +81,6 @@ const ROUTES_COUPEES = [
   '/get-access-token',
   '/refresh-token',
   '/account-info',
-  '/sign-in/social',
   '/delete-user',
   '/delete-user/callback',
   '/update-session',
@@ -88,6 +88,28 @@ const ROUTES_COUPEES = [
   '/ok',
   '/error',
 ];
+
+/** Les routes coupées : celles de `ROUTES_COUPEES`, plus `/sign-in/social` tant que Google n'est pas configuré. */
+function routesCoupees(config: Config): string[] {
+  return config.google ? ROUTES_COUPEES : [...ROUTES_COUPEES, '/sign-in/social'];
+}
+
+/**
+ * Le faux Google des tests : il remplace l'échange du code et la lecture du profil, sans appel
+ * réseau. Seul `creerAuth(…, { google })` l'installe ; aucune variable d'environnement ni option de
+ * `Config` ne l'active.
+ */
+export interface FauxGoogle {
+  email: string;
+  emailVerifie: boolean;
+  /** L'identifiant Google du compte (`sub`), qui devient `comptes_auth.compte_id`. */
+  id: string;
+}
+
+/** Ce que `creerAuth` accepte en plus de la production : les points d'appui des tests. */
+export interface Essais {
+  google?: FauxGoogle;
+}
 
 /** Les routes dont la réponse perd le jeton de session (voir le crochet `after`). */
 const SANS_JETON = new Set(['/sign-in/email', '/sign-up/email', '/get-session']);
@@ -151,7 +173,7 @@ interface Destinataire {
   langue?: unknown;
 }
 
-function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) {
+function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur, essais: Essais) {
   /**
    * Envoie `gabarit` à `a`, dans la langue du compte `user`. `email` et `nouvelleAdresse` sont les
    * adresses que le courriel cite (celle du compte ; pour un changement, l'ancienne et la nouvelle).
@@ -196,7 +218,7 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
     }
   }
 
-  return betterAuth({
+  const auth = betterAuth({
     appName: 'facturx',
     baseURL: config.facturxOrigine,
     basePath: '/serveur/auth',
@@ -204,7 +226,22 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
     trustedOrigins: [config.facturxOrigine],
     database: pool,
     telemetry: { enabled: false },
-    disabledPaths: ROUTES_COUPEES,
+    disabledPaths: routesCoupees(config),
+    // Google : le seul fournisseur social, présent seulement si configuré. De Google, on ne garde que
+    // l'adresse et l'identifiant : la portée est `openid email` (sans `profile`), et aucun jeton n'est
+    // gardé (voir la tâche suivante).
+    ...(config.google
+      ? {
+          socialProviders: {
+            google: {
+              clientId: config.google.clientId,
+              clientSecret: config.google.clientSecret,
+              disableDefaultScope: true,
+              scope: ['openid', 'email'],
+            },
+          },
+        }
+      : {}),
     // Une ligne JSON par erreur, le message seul : les arguments de Better Auth peuvent porter une
     // requête SQL et ses valeurs (adresse, empreinte, jeton).
     logger: {
@@ -345,6 +382,9 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
       useSecureCookies: true,
       cookiePrefix: 'facturx',
       defaultCookieAttributes: { secure: true, httpOnly: true, sameSite: 'strict', path: '/' },
+      // Le cookie d'état OAuth : Google ramène le navigateur par une navigation de haut niveau
+      // depuis un autre site, où un cookie `Strict` ne part pas. `Lax` le laisse partir (GET seulement).
+      cookies: { state: { attributes: { sameSite: 'lax' } } },
     },
 
     hooks: {
@@ -453,20 +493,38 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur) 
       }),
     },
   });
+
+  const faux = essais.google;
+  if (faux && config.google) {
+    // Le point d'appui des tests : l'échange du code (`validateAuthorizationCode`, qui irait chez
+    // Google) et la lecture du profil (`getUserInfo`, qui lirait le jeton d'identité) du fournisseur
+    // déjà construit sont remplacés. Le reste du retour (état, PKCE, rattachement, session) est celui
+    // de Better Auth. Ce `then` est inscrit avant toute requête, qui attend le même contexte.
+    void auth.$context.then((contexte) => {
+      const fournisseur = contexte.socialProviders.find((p) => p.id === 'google');
+      if (!fournisseur) return;
+      fournisseur.validateAuthorizationCode = async () => ({ accessToken: 'faux-google' });
+      fournisseur.getUserInfo = async () => ({
+        user: { email: faux.email, emailVerified: faux.emailVerifie },
+        data: { sub: faux.id, email: faux.email, email_verified: faux.emailVerifie },
+      });
+    });
+  }
+  return auth;
 }
 
 export type Auth = ReturnType<typeof construire>;
 
 const pools = new WeakMap<Auth, pg.Pool>();
 
-export function creerAuth(config: Config, sql: Sql, envoyer: Envoyeur): Auth {
+export function creerAuth(config: Config, sql: Sql, envoyer: Envoyeur, essais: Essais = {}): Auth {
   const pool = new pg.Pool({
     connectionString: config.databaseUrl,
     options: '-c role=facturx_systeme',
     max: 5,
     idleTimeoutMillis: 20_000,
   });
-  const auth = construire(config, pool, sql, envoyer);
+  const auth = construire(config, pool, sql, envoyer, essais);
   pools.set(auth, pool);
   return auth;
 }

@@ -793,7 +793,6 @@ describe('sessions', () => {
       ['POST', 'get-access-token'],
       ['POST', 'refresh-token'],
       ['GET', 'account-info'],
-      ['POST', 'sign-in/social'],
       ['POST', 'delete-user'],
       ['GET', 'delete-user/callback'],
       ['POST', 'update-session'],
@@ -939,3 +938,106 @@ describe('brevoEnvoyeur', () => {
     }
   });
 });
+
+describe('Google : configuration', () => {
+  const corpsSocial = { provider: 'google', callbackURL: '/studio/', requestSignUp: true };
+
+  it('sans Google : POST /serveur/auth/sign-in/social → 404', async () => {
+    const { google: _, ...sansLaCle } = configDeTest;
+    const config = { ...sansLaCle, databaseUrl: urlDe(sql) };
+    const sansGoogle = creerAuth(config, sql, mailpitEnvoyeur);
+    const appSans = creerApp({
+      config,
+      sql,
+      stockage: {} as Stockage,
+      auth: sansGoogle,
+      validateur: validateurDeTest,
+    });
+    try {
+      const rep = await appSans.request('/serveur/auth/sign-in/social', {
+        method: 'POST',
+        headers: { origin: ORIGINE, 'x-real-ip': nouvelleIp(), 'content-type': 'application/json' },
+        body: JSON.stringify(corpsSocial),
+      });
+      expect(rep.status).toBe(404);
+    } finally {
+      await fermerAuth(sansGoogle);
+    }
+  });
+
+  it('avec Google : sign-in/social rend l’adresse de Google, et pose facturx.state en Lax', async () => {
+    const rep = await appeler('/serveur/auth/sign-in/social', {
+      ip: nouvelleIp(),
+      corps: corpsSocial,
+    });
+    expect(rep.status).toBe(200);
+    const corps = (await rep.json()) as { url: string; redirect: boolean };
+    expect(corps.url.startsWith('https://accounts.google.com/')).toBe(true);
+    const adresseGoogle = new URL(corps.url);
+    expect(adresseGoogle.searchParams.get('redirect_uri')).toBe(
+      `${ORIGINE}/serveur/auth/callback/google`,
+    );
+    // Ni nom ni photo : la portée est `openid email`, sans `profile`.
+    expect(adresseGoogle.searchParams.get('scope')?.split(' ').sort()).toEqual(['email', 'openid']);
+    expect(setCookies(rep).get('__Secure-facturx.state')).toMatch(/SameSite=Lax/i);
+  });
+
+  it('sign-in/social : un autre fournisseur que google → 400 ou 404', async () => {
+    const rep = await appeler('/serveur/auth/sign-in/social', {
+      ip: nouvelleIp(),
+      corps: { ...corpsSocial, provider: 'github' },
+    });
+    expect([400, 404]).toContain(rep.status);
+  });
+
+  it('FauxGoogle : le retour de Google crée la session sans appel réseau, seulement par `essais`', async () => {
+    const faux = { email: adresse('faux'), emailVerifie: true, id: randomUUID() };
+    // Le compte existe déjà (confirmé) : le retour le rattache. La création d'un compte par Google
+    // (`cgu_version`, langue) est le sujet de la tâche suivante.
+    await creerUtilisateur(sql, faux.email);
+    const config = { ...configDeTest, databaseUrl: urlDe(sql) };
+    const avecFaux = creerAuth(config, sql, mailpitEnvoyeur, { google: faux });
+    const appFaux = creerApp({
+      config,
+      sql,
+      stockage: {} as Stockage,
+      auth: avecFaux,
+      validateur: validateurDeTest,
+    });
+    const espion = vi.spyOn(globalThis, 'fetch');
+    try {
+      const ip = nouvelleIp();
+      const entetes = { origin: ORIGINE, 'x-real-ip': ip, 'content-type': 'application/json' };
+      const depart = await appFaux.request('/serveur/auth/sign-in/social', {
+        method: 'POST',
+        headers: entetes,
+        body: JSON.stringify(corpsSocial),
+      });
+      const etat = new URL(((await depart.json()) as { url: string }).url).searchParams.get(
+        'state',
+      );
+      const retour = await appFaux.request(`/serveur/auth/callback/google?code=x&state=${etat}`, {
+        headers: { origin: ORIGINE, 'x-real-ip': ip, cookie: enTeteCookie(depart) },
+      });
+      expect(retour.status).toBe(302);
+      expect(retour.headers.get('location')).not.toMatch(/error=/);
+      expect(setCookies(retour).has(COOKIE_SESSION)).toBe(true);
+      const [compte] = await systeme(
+        sql,
+        (q) => q`select c.compte_id, u.email_verifie
+                 from comptes_auth c join utilisateurs u on u.id = c.utilisateur_id
+                 where u.email = ${faux.email.toLowerCase()} and c.fournisseur = 'google'`,
+      );
+      expect(compte?.compte_id).toBe(faux.id);
+      expect(compte?.email_verifie).toBe(true);
+      expect(appelsGoogle(espion)).toEqual([]);
+    } finally {
+      await fermerAuth(avecFaux);
+    }
+  });
+});
+
+/** Les appels réseau vers Google (échange du code, clés publiques). */
+function appelsGoogle(espion: { mock: { calls: unknown[][] } }): string[] {
+  return espion.mock.calls.map((a) => String(a[0])).filter((u) => /google/.test(u));
+}

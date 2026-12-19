@@ -31,6 +31,11 @@ export interface Config {
    * d'activité de l'éditeur, séparés par des virgules. Absente ou vide : la page n'existe pour personne.
    */
   operateurs: readonly string[];
+  /**
+   * `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` : la connexion avec Google. Présent seulement si les
+   * deux sont posés ; sans lui, rien de Google n'est actif (routes coupées, bouton absent).
+   */
+  google?: { clientId: string; clientSecret: string };
 }
 
 /** Les variables obligatoires, dans l'ordre où l'absence est signalée. */
@@ -67,6 +72,12 @@ export function lireConfig(env: Record<string, string | undefined> = process.env
     throw new Error('FACTURX_SECRET_AUTH doit faire 32 octets au moins');
   }
 
+  const clientId = env.GOOGLE_CLIENT_ID ?? '';
+  const clientSecret = env.GOOGLE_CLIENT_SECRET ?? '';
+  if ((clientId === '') !== (clientSecret === '')) {
+    throw new Error('GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET vont ensemble');
+  }
+
   return {
     databaseUrl: v('DATABASE_URL'),
     facturxOrigine: v('FACTURX_ORIGINE'),
@@ -83,5 +94,6 @@ export function lireConfig(env: Record<string, string | undefined> = process.env
     facturxTests: env.FACTURX_TESTS === '1',
     facturxInscriptions: env.FACTURX_INSCRIPTIONS === '1',
     operateurs: lireOperateurs(env.FACTURX_OPERATEURS),
+    ...(clientId !== '' ? { google: { clientId, clientSecret } } : {}),
   };
 }
