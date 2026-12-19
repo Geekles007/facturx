@@ -34,9 +34,11 @@
  *      - `signup_disabled` : adresse sans compte, sans `requestSignUp` (le Studio dit `AUCUN_COMPTE`) ;
  *      - `INSCRIPTIONS_FERMEES` : une création alors que `FACTURX_INSCRIPTIONS` ne vaut pas `1` ;
  *      - `ADRESSE_NON_VERIFIEE` : Google ne garantit pas l'adresse ; rien n'est créé ni rattaché.
- *   Une adresse qui a déjà un compte s'y rattache (`accountLinking`). Si ce compte n'a jamais été
- *   confirmé, son mot de passe et ses sessions sont supprimés d'abord : un tiers a pu le créer avec
- *   l'adresse de la victime (prise de compte anticipée) ; le compte est ensuite confirmé. De Google,
+ *   Une adresse qui a déjà un compte confirmé s'y rattache (`accountLinking`). Un compte jamais
+ *   confirmé (un tiers a pu le créer avec l'adresse de la victime : prise de compte anticipée) compte
+ *   pour aucun : depuis Se connecter, `signup_disabled` ; depuis Créer un compte, il est repris (mot
+ *   de passe et sessions supprimés, CGU et langue de la personne de Google, adresse confirmée).
+ *   `scopes` et `additionalParams` sont refusés au départ (400 `PARAMETRES_REFUSES`). De Google,
  *   on ne garde que l'adresse et l'identifiant (`comptes_auth.compte_id`) : ni nom, ni photo, ni jeton.
  */
 
@@ -502,19 +504,41 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur, 
       },
       account: {
         create: {
-          // Un compte Google, créé ou rattaché. Rattaché à un compte jamais confirmé, il en retire
-          // d'abord le mot de passe et les sessions (prise de compte anticipée) ; Better Auth
-          // confirme ensuite l'adresse, que Google garantit (`validateUserInfo`).
+          // Un compte Google, créé ou rattaché. Un compte jamais confirmé (peut-être créé par un tiers
+          // avec l'adresse de la victime : prise de compte anticipée) compte pour aucun compte :
+          //   - depuis Se connecter, refus `signup_disabled`, comme pour une adresse inconnue, et le
+          //     compte reste tel quel ;
+          //   - depuis Créer un compte (`requestSignUp` et des CGU valides dans l'état), le compte
+          //     est repris : son mot de passe et ses sessions sont supprimés, et les CGU et la langue
+          //     deviennent celles de la personne qui prouve l'adresse par Google. Better Auth
+          //     confirme ensuite l'adresse, que Google garantit (`validateUserInfo`).
+          // Ces écritures ne sont pas dans la même transaction que l'insertion du compte Google.
           before: async (compte, ctx) => {
             if (compte.providerId !== 'google') return;
             const adaptateur = ctx?.context.internalAdapter;
             if (!adaptateur) throw new Error('Rattachement Google sans contexte de requête.');
             const proprietaire = await adaptateur.findUserById(compte.userId);
             if (proprietaire && !proprietaire.emailVerified) {
+              const etat = await getOAuthState();
+              const depart = (etat?.serverContext ?? {}) as DepartGoogle;
+              const inscription =
+                etat?.requestSignUp === true &&
+                typeof depart.cgu_version === 'string' &&
+                VERSION_CGU.test(depart.cgu_version);
+              if (!inscription) {
+                throw new APIError('UNAUTHORIZED', {
+                  code: 'signup_disabled',
+                  message: 'Aucun compte confirmé à cette adresse.',
+                });
+              }
               for (const autre of await adaptateur.findAccounts(compte.userId)) {
                 if (autre.providerId === 'credential') await adaptateur.deleteAccount(autre.id);
               }
               await adaptateur.deleteUserSessions(compte.userId);
+              await adaptateur.updateUser(compte.userId, {
+                cgu_version: depart.cgu_version,
+                ...(depart.langue ? { langue: depart.langue } : {}),
+              });
             }
             return { data: { ...compte, ...SANS_JETONS } };
           },
@@ -532,6 +556,13 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur, 
             throw new APIError('BAD_REQUEST', {
               code: 'JETON_ID_REFUSE',
               message: 'Google passe par la redirection, sans jeton d’identité.',
+            });
+          }
+          // Ni portée ni paramètre de plus : la demande faite à Google est celle du serveur.
+          if (corps.scopes !== undefined || corps.additionalParams !== undefined) {
+            throw new APIError('BAD_REQUEST', {
+              code: 'PARAMETRES_REFUSES',
+              message: 'La demande à Google ne se complète pas.',
             });
           }
           const donnees = estObjet(corps.additionalData) ? corps.additionalData : {};

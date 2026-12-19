@@ -1214,11 +1214,37 @@ describe('google', () => {
     expect((await connecter(profil.email, 'motdepasse-rattache', ip)).status).toBe(200);
   });
 
+  it('google : compte non confirmé depuis Se connecter → signup_disabled, compte intact', async () => {
+    const profil = profilGoogle('non-confirme');
+    const ip = nouvelleIp();
+    expect((await inscrire(profil.email, ip, 'motdepasse-pirate', 'fr')).status).toBe(200);
+    const avant = await utilisateur(profil.email);
+    await systeme(
+      sql,
+      (q) => q`insert into sessions (utilisateur_id, jeton, expire_le)
+               values (${avant?.id}, ${randomUUID()}, now() + interval '1 day')`,
+    );
+    const comptesAvant = await comptesAuth(profil.email);
+    await avecGoogle(profil, async ({ parcours }) => {
+      const retour = await parcours(departGoogle());
+      expect(erreurDuRetour(retour)).toBe('signup_disabled');
+      expect(setCookies(retour).has(COOKIE_SESSION)).toBe(false);
+    });
+    expect(await utilisateur(profil.email)).toEqual(avant);
+    expect(await comptesAuth(profil.email)).toEqual(comptesAvant);
+    const sessions = await systeme(
+      sql,
+      (q) => q`select count(*)::int as n from sessions where utilisateur_id = ${avant?.id}`,
+    );
+    expect(sessions[0]?.n).toBe(1);
+  });
+
   it('google : un compte jamais confirmé perd son mot de passe au rattachement', async () => {
     const profil = profilGoogle('anticipe');
     const ip = nouvelleIp();
-    // Quelqu'un a créé le compte avec l'adresse de la victime et un mot de passe à lui.
-    expect((await inscrire(profil.email, ip, 'motdepasse-pirate')).status).toBe(200);
+    // Quelqu'un a créé le compte avec l'adresse de la victime, un mot de passe, des CGU et une langue
+    // à lui ; la victime passe par Créer un compte avec Google.
+    expect((await inscrire(profil.email, ip, 'motdepasse-pirate', 'fr')).status).toBe(200);
     const avant = await utilisateur(profil.email);
     expect(avant?.email_verifie).toBe(false);
     // Une session qu'il aurait gardée (un compte non confirmé n'en ouvre pas, mais rien n'en reste).
@@ -1227,14 +1253,20 @@ describe('google', () => {
       (q) => q`insert into sessions (utilisateur_id, jeton, expire_le)
                values (${avant?.id}, ${randomUUID()}, now() + interval '1 day')`,
     );
+    expect(avant?.cgu_version).toBe('2026-11');
     await avecGoogle(profil, async ({ parcours }) => {
-      const retour = await parcours(departGoogle());
+      const retour = await parcours(departGoogle(CREATION));
       expect(retour.status).toBe(302);
       expect(erreurDuRetour(retour)).toBeNull();
       expect(setCookies(retour).has(COOKIE_SESSION)).toBe(true);
     });
     expect((await comptesAuth(profil.email)).map((c) => c.fournisseur)).toEqual(['google']);
-    expect((await utilisateur(profil.email))?.email_verifie).toBe(true);
+    const apres = await utilisateur(profil.email);
+    expect(apres?.id).toBe(avant?.id);
+    expect(apres?.email_verifie).toBe(true);
+    // Les CGU et la langue sont celles de la personne de Google, pas celles du tiers.
+    expect(apres?.cgu_version).toBe('2026-12');
+    expect(apres?.langue).toBe('en');
     // Seule reste la session ouverte par Google.
     const sessions = await systeme(
       sql,
@@ -1265,6 +1297,46 @@ describe('google', () => {
         expect(((await rep.json()) as { code: string }).code).toBe('LANGUE');
       }
     });
+  });
+
+  it('google : scopes ou additionalParams au départ → PARAMETRES_REFUSES', async () => {
+    await avecGoogle(profilGoogle('parametres'), async ({ depart }) => {
+      for (const corps of [
+        { ...CREATION, scopes: ['profile'] },
+        { additionalParams: { prompt: 'none' } },
+      ]) {
+        const rep = await depart(departGoogle(corps));
+        expect(rep.status).toBe(400);
+        expect(((await rep.json()) as { code: string }).code).toBe('PARAMETRES_REFUSES');
+      }
+    });
+  });
+
+  it('google : additionalData ne remplace ni requestSignUp, ni serverContext, ni link', async () => {
+    // Better Auth range `additionalData` à la racine de l'état, puis ses propres champs par-dessus :
+    // ce test fige cet ordre (1.7.30).
+    const profil = profilGoogle('etat');
+    const victime = await creerUtilisateur(sql, adresse('etat-victime'));
+    await avecGoogle(profil, async ({ parcours }) => {
+      const retour = await parcours(
+        departGoogle({
+          additionalData: {
+            requestSignUp: true,
+            serverContext: { cgu_version: '2026-12' },
+            link: { userId: victime, email: profil.email },
+          },
+        }),
+      );
+      expect(erreurDuRetour(retour)).toBe('signup_disabled');
+      expect(setCookies(retour).has(COOKIE_SESSION)).toBe(false);
+    });
+    expect(await utilisateur(profil.email)).toBeUndefined();
+    const rattaches = await systeme(
+      sql,
+      (q) => q`select count(*)::int as n from comptes_auth
+               where utilisateur_id = ${victime} or compte_id = ${profil.id}`,
+    );
+    expect(rattaches[0]?.n).toBe(0);
   });
 
   it('google : sign-in/social avec idToken → 400', async () => {
