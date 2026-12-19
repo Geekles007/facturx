@@ -21,11 +21,33 @@
  * (`langue` dans le corps de `sign-up/email`) et la change par `POST /serveur/auth/update-user
  * { langue }` : à l'ouverture quand elle a changé, et avant un changement d'adresse. Une autre valeur
  * que `fr` ou `en` est refusée (400 `LANGUE`).
+ *
+ * Google (seulement si `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` sont posés), par redirection :
+ *   1. le Studio appelle `POST /serveur/auth/sign-in/social { provider: 'google', callbackURL,
+ *      errorCallbackURL, requestSignUp?: true, additionalData: { cgu_version, langue? } }` et suit
+ *      l'adresse rendue (`url`) ; `requestSignUp` ne part que du volet Créer un compte. Le crochet
+ *      `before` vérifie les CGU (`AAAA-MM`, exigées avec `requestSignUp` : 400 `CGU_ABSENTES`) et la
+ *      langue (400 `LANGUE`), et les range dans l'état OAuth côté serveur ; un `idToken` (connexion
+ *      sans redirection, que nous n'utilisons pas) est refusé (400 `JETON_ID_REFUSE`) ;
+ *   2. Google ramène le navigateur sur `GET /serveur/auth/callback/google`, qui ouvre la session et
+ *      redirige vers `callbackURL`, ou vers `errorCallbackURL?error=…` :
+ *      - `signup_disabled` : adresse sans compte, sans `requestSignUp` (le Studio dit `AUCUN_COMPTE`) ;
+ *      - `INSCRIPTIONS_FERMEES` : une création alors que `FACTURX_INSCRIPTIONS` ne vaut pas `1` ;
+ *      - `ADRESSE_NON_VERIFIEE` : Google ne garantit pas l'adresse ; rien n'est créé ni rattaché.
+ *   Une adresse qui a déjà un compte s'y rattache (`accountLinking`). Si ce compte n'a jamais été
+ *   confirmé, son mot de passe et ses sessions sont supprimés d'abord : un tiers a pu le créer avec
+ *   l'adresse de la victime (prise de compte anticipée) ; le compte est ensuite confirmé. De Google,
+ *   on ne garde que l'adresse et l'identifiant (`comptes_auth.compte_id`) : ni nom, ni photo, ni jeton.
  */
 
 import { randomUUID } from 'node:crypto';
 import { betterAuth } from 'better-auth';
-import { APIError, createAuthMiddleware } from 'better-auth/api';
+import {
+  APIError,
+  addOAuthServerContext,
+  createAuthMiddleware,
+  getOAuthState,
+} from 'better-auth/api';
 import type { Context, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie } from 'hono/cookie';
 import { serialize } from 'hono/utils/cookie';
@@ -137,6 +159,42 @@ const NOUVEAU_MOT_DE_PASSE: Record<string, string> = {
  */
 const PIEGE = 'site_web';
 
+/** Ce que l'état OAuth retient du départ vers Google, après vérification (crochet `before`). */
+interface DepartGoogle {
+  cgu_version?: string;
+  langue?: 'fr' | 'en';
+}
+
+/** Les colonnes de jetons d'un compte Google : vides, rien de Google n'est gardé que l'identifiant. */
+const SANS_JETONS = {
+  accessToken: null,
+  refreshToken: null,
+  idToken: null,
+  accessTokenExpiresAt: null,
+  refreshTokenExpiresAt: null,
+  scope: null,
+};
+
+/** Refuse une version des CGU absente ou mal formée (400 `CGU_ABSENTES`). */
+function exigerVersionCgu(version: unknown): asserts version is string {
+  if (typeof version !== 'string' || !VERSION_CGU.test(version)) {
+    throw new APIError('BAD_REQUEST', {
+      code: 'CGU_ABSENTES',
+      message: 'L’acceptation des CGU (version AAAA-MM) est requise.',
+    });
+  }
+}
+
+/** Refuse une langue autre que `fr` ou `en` (400 `LANGUE`). */
+function exigerLangue(langue: unknown): asserts langue is 'fr' | 'en' {
+  if (langue !== 'fr' && langue !== 'en') {
+    throw new APIError('BAD_REQUEST', {
+      code: 'LANGUE',
+      message: 'La langue du compte est fr ou en.',
+    });
+  }
+}
+
 /** Les routes qui écrivent la langue du compte, et dont le crochet `before` vérifie la valeur. */
 const ECRIVENT_LA_LANGUE = new Set(['/sign-up/email', '/update-user']);
 
@@ -229,7 +287,7 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur, 
     disabledPaths: routesCoupees(config),
     // Google : le seul fournisseur social, présent seulement si configuré. De Google, on ne garde que
     // l'adresse et l'identifiant : la portée est `openid email` (sans `profile`), et aucun jeton n'est
-    // gardé (voir la tâche suivante).
+    // gardé (`databaseHooks.account`).
     ...(config.google
       ? {
           socialProviders: {
@@ -238,6 +296,9 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur, 
               clientSecret: config.google.clientSecret,
               disableDefaultScope: true,
               scope: ['openid', 'email'],
+              // Sans `requestSignUp: true` (volet Créer un compte), une adresse inconnue est
+              // refusée (`signup_disabled`) au lieu de créer un compte.
+              disableImplicitSignUp: true,
             },
           },
         }
@@ -260,10 +321,24 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur, 
         updatedAt: 'modifie_le',
       },
       additionalFields: {
-        // Requise à l'inscription ; le crochet `before` en vérifie la forme et refuse de la changer.
-        cgu_version: { type: 'string', required: true, input: true },
+        // Requise à toute création de compte, mais pas déclarée `required` : au retour de Google, Better
+        // Auth contrôlerait les champs requis sur le seul profil de Google, avant nos crochets. Elle
+        // est exigée par le crochet `before` (`sign-up/email`, et `sign-in/social` avec
+        // `requestSignUp`), par `databaseHooks.user.create.before` (Google) et, en dernier, par le
+        // déclencheur d'inscription (CGU_ABSENTES). Le crochet `before` refuse aussi de la changer.
+        cgu_version: { type: 'string', required: false, input: true },
         // `fr`, `en` ou rien (D76) ; le crochet `before` refuse toute autre valeur.
         langue: { type: 'string', required: false, input: true },
+      },
+      // Google doit garantir l'adresse, à la création, au rattachement comme à chaque connexion :
+      // sinon, n'importe qui pourrait entrer dans le compte d'une adresse qu'il ne détient pas.
+      validateUserInfo: ({ user, source }) => {
+        if (source.method === 'oauth' && user.emailVerified !== true) {
+          return {
+            error: 'ADRESSE_NON_VERIFIEE',
+            errorDescription: 'Google ne garantit pas cette adresse.',
+          };
+        }
       },
       // Better Auth envoie d'abord la demande à l'ancienne adresse (`changement-ancienne`) ; une fois
       // confirmée, le lien de la nouvelle (`changement-nouvelle`, par `sendVerificationEmail`) ;
@@ -297,6 +372,15 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur, 
     },
     account: {
       modelName: 'comptes_auth',
+      // Google se rattache au compte de même adresse, même non confirmé : `databaseHooks.account`
+      // lui retire alors son mot de passe et ses sessions. Les jetons rendus à chaque connexion ne
+      // sont pas recopiés sur le compte (`updateAccountOnSignIn`).
+      accountLinking: {
+        enabled: true,
+        trustedProviders: ['google'],
+        requireLocalEmailVerified: false,
+      },
+      updateAccountOnSignIn: false,
       fields: {
         userId: 'utilisateur_id',
         accountId: 'compte_id',
@@ -387,8 +471,82 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur, 
       cookies: { state: { attributes: { sameSite: 'lax' } } },
     },
 
+    databaseHooks: {
+      user: {
+        create: {
+          // Un compte créé au retour de Google : les CGU et la langue viennent de l'état OAuth
+          // (vérifiées au départ, revérifiées ici), ni nom ni photo de Google.
+          before: async (utilisateur) => {
+            const etat = await getOAuthState();
+            if (!etat) return;
+            if (!config.facturxInscriptions) {
+              throw new APIError('FORBIDDEN', {
+                code: 'INSCRIPTIONS_FERMEES',
+                message: 'Les inscriptions sont fermées pour le moment.',
+              });
+            }
+            const depart = (etat.serverContext ?? {}) as DepartGoogle;
+            exigerVersionCgu(depart.cgu_version);
+            if (depart.langue !== undefined) exigerLangue(depart.langue);
+            return {
+              data: {
+                ...utilisateur,
+                name: '',
+                image: null,
+                cgu_version: depart.cgu_version,
+                ...(depart.langue ? { langue: depart.langue } : {}),
+              },
+            };
+          },
+        },
+      },
+      account: {
+        create: {
+          // Un compte Google, créé ou rattaché. Rattaché à un compte jamais confirmé, il en retire
+          // d'abord le mot de passe et les sessions (prise de compte anticipée) ; Better Auth
+          // confirme ensuite l'adresse, que Google garantit (`validateUserInfo`).
+          before: async (compte, ctx) => {
+            if (compte.providerId !== 'google') return;
+            const adaptateur = ctx?.context.internalAdapter;
+            if (!adaptateur) throw new Error('Rattachement Google sans contexte de requête.');
+            const proprietaire = await adaptateur.findUserById(compte.userId);
+            if (proprietaire && !proprietaire.emailVerified) {
+              for (const autre of await adaptateur.findAccounts(compte.userId)) {
+                if (autre.providerId === 'credential') await adaptateur.deleteAccount(autre.id);
+              }
+              await adaptateur.deleteUserSessions(compte.userId);
+            }
+            return { data: { ...compte, ...SANS_JETONS } };
+          },
+        },
+      },
+    },
+
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === '/sign-in/social') {
+          const corps = estObjet(ctx.body) ? ctx.body : {};
+          // La connexion par jeton d'identité (One Tap) contourne le cookie d'état et la règle de
+          // création ; le Studio ne s'en sert pas.
+          if (corps.idToken !== undefined) {
+            throw new APIError('BAD_REQUEST', {
+              code: 'JETON_ID_REFUSE',
+              message: 'Google passe par la redirection, sans jeton d’identité.',
+            });
+          }
+          const donnees = estObjet(corps.additionalData) ? corps.additionalData : {};
+          const depart: DepartGoogle = {};
+          if (corps.requestSignUp === true) {
+            exigerVersionCgu(donnees.cgu_version);
+            depart.cgu_version = donnees.cgu_version;
+          }
+          if ('langue' in donnees) {
+            exigerLangue(donnees.langue);
+            depart.langue = donnees.langue;
+          }
+          // Rangées côté serveur : `additionalData` reste à la main du client.
+          await addOAuthServerContext({ ...depart });
+        }
         // Fermées tant que `FACTURX_INSCRIPTIONS` ne vaut pas `1` (config.ts) : avant tout le reste,
         // pour qu'aucun compte ne se crée ni qu'aucun courriel ne parte.
         if (ctx.path === '/sign-up/email' && !config.facturxInscriptions) {
@@ -421,24 +579,12 @@ function construire(config: Config, pool: pg.Pool, sql: Sql, envoyer: Envoyeur, 
           corps = reste;
         }
         if (ctx.path === '/sign-up/email') {
-          const version = (ctx.body as { cgu_version?: unknown } | undefined)?.cgu_version;
-          if (typeof version !== 'string' || !VERSION_CGU.test(version)) {
-            throw new APIError('BAD_REQUEST', {
-              code: 'CGU_ABSENTES',
-              message: 'L’acceptation des CGU (version AAAA-MM) est requise.',
-            });
-          }
+          exigerVersionCgu((ctx.body as { cgu_version?: unknown } | undefined)?.cgu_version);
         }
         // La langue du compte : `fr` ou `en`. À l'inscription, la clé peut manquer (le compte n'en a
         // pas) ; présente, elle doit valoir `fr` ou `en` : `langue: null` est refusé (400 LANGUE).
         if (ECRIVENT_LA_LANGUE.has(ctx.path) && ctx.body && 'langue' in ctx.body) {
-          const langue = (ctx.body as { langue?: unknown }).langue;
-          if (langue !== 'fr' && langue !== 'en') {
-            throw new APIError('BAD_REQUEST', {
-              code: 'LANGUE',
-              message: 'La langue du compte est fr ou en.',
-            });
-          }
+          exigerLangue((ctx.body as { langue?: unknown }).langue);
         }
         // La version des CGU est celle acceptée à l'inscription : le compte ne la change pas.
         if (ctx.path === '/update-user' && ctx.body && 'cgu_version' in ctx.body) {

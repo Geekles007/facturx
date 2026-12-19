@@ -5,7 +5,13 @@ import type { Sql } from 'postgres';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { creerApp, type EnvServeur } from '../src/app.ts';
 import { brevoEnvoyeur, mailpitEnvoyeur } from '../src/auth/courriels.ts';
-import { type Auth, creerAuth, exigerSession, fermerAuth } from '../src/auth/index.ts';
+import {
+  type Auth,
+  creerAuth,
+  exigerSession,
+  type FauxGoogle,
+  fermerAuth,
+} from '../src/auth/index.ts';
 import { systeme } from '../src/db.ts';
 import type { Stockage } from '../src/stockage.ts';
 import {
@@ -940,7 +946,12 @@ describe('brevoEnvoyeur', () => {
 });
 
 describe('Google : configuration', () => {
-  const corpsSocial = { provider: 'google', callbackURL: '/studio/', requestSignUp: true };
+  const corpsSocial = {
+    provider: 'google',
+    callbackURL: '/studio/',
+    requestSignUp: true,
+    additionalData: { cgu_version: '2026-12' },
+  };
 
   it('sans Google : POST /serveur/auth/sign-in/social → 404', async () => {
     const { google: _, ...sansLaCle } = configDeTest;
@@ -992,8 +1003,8 @@ describe('Google : configuration', () => {
 
   it('FauxGoogle : le retour de Google crée la session sans appel réseau, seulement par `essais`', async () => {
     const faux = { email: adresse('faux'), emailVerifie: true, id: randomUUID() };
-    // Le compte existe déjà (confirmé) : le retour le rattache. La création d'un compte par Google
-    // (`cgu_version`, langue) est le sujet de la tâche suivante.
+    // Le compte existe déjà (confirmé) : le retour le rattache. La création, le rattachement et les
+    // refus sont dans le bloc `google`.
     await creerUtilisateur(sql, faux.email);
     const config = { ...configDeTest, databaseUrl: urlDe(sql) };
     const avecFaux = creerAuth(config, sql, mailpitEnvoyeur, { google: faux });
@@ -1041,3 +1052,283 @@ describe('Google : configuration', () => {
 function appelsGoogle(espion: { mock: { calls: unknown[][] } }): string[] {
   return espion.mock.calls.map((a) => String(a[0])).filter((u) => /google/.test(u));
 }
+
+/** Le départ vers Google tel que le Studio l'envoie : `requestSignUp` depuis Créer un compte seulement. */
+function departGoogle(supplement: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    provider: 'google',
+    callbackURL: '/studio/',
+    errorCallbackURL: '/studio/?google=erreur',
+    ...supplement,
+  };
+}
+
+const CREATION = { requestSignUp: true, additionalData: { cgu_version: '2026-12', langue: 'en' } };
+
+/**
+ * Un serveur dont le faux Google rend `profil`, le temps de `fn`. `parcours(corps)` simule le
+ * parcours entier : `sign-in/social` (l'adresse de Google, son `state`, le cookie `facturx.state`),
+ * puis le retour `callback/google` avec ce cookie.
+ */
+async function avecGoogle(
+  profil: FauxGoogle,
+  fn: (g: {
+    depart: (corps: Record<string, unknown>) => Promise<Response>;
+    parcours: (corps: Record<string, unknown>) => Promise<Response>;
+  }) => Promise<void>,
+  { inscriptions = true }: { inscriptions?: boolean } = {},
+): Promise<void> {
+  const config = { ...configDeTest, databaseUrl: urlDe(sql), facturxInscriptions: inscriptions };
+  const authG = creerAuth(config, sql, mailpitEnvoyeur, { google: profil });
+  const appG = creerApp({
+    config,
+    sql,
+    stockage: {} as Stockage,
+    auth: authG,
+    validateur: validateurDeTest,
+  });
+  // Une adresse IP par départ : `sign-in/social` est limité à 3 appels par 10 s et par adresse.
+  const depart = async (corps: Record<string, unknown>, ip = nouvelleIp()) =>
+    appG.request('/serveur/auth/sign-in/social', {
+      method: 'POST',
+      headers: { origin: ORIGINE, 'x-real-ip': ip, 'content-type': 'application/json' },
+      body: JSON.stringify(corps),
+    });
+  const parcours = async (corps: Record<string, unknown>) => {
+    const ip = nouvelleIp();
+    const rep = await depart(corps, ip);
+    expect(rep.status).toBe(200);
+    const etat = new URL(((await rep.json()) as { url: string }).url).searchParams.get('state');
+    expect(etat).toBeTruthy();
+    return appG.request(`/serveur/auth/callback/google?code=x&state=${etat}`, {
+      headers: { 'x-real-ip': ip, cookie: enTeteCookie(rep) },
+    });
+  };
+  try {
+    await fn({ depart: (corps) => depart(corps), parcours });
+  } finally {
+    await fermerAuth(authG);
+  }
+}
+
+/** Le code d'erreur d'une redirection de retour (`?error=…`), ou `null`. */
+function erreurDuRetour(rep: Response): string | null {
+  const ou = rep.headers.get('location');
+  return ou ? new URL(ou, ORIGINE).searchParams.get('error') : null;
+}
+
+function profilGoogle(prefixe: string, emailVerifie = true): FauxGoogle {
+  return { email: adresse(prefixe), emailVerifie, id: randomUUID() };
+}
+
+async function comptesAuth(email: string) {
+  return systeme(
+    sql,
+    (q) => q`select c.fournisseur, c.compte_id, c.mot_de_passe, c.jeton_acces,
+                    c.jeton_rafraichissement, c.jeton_id, c.portee
+             from comptes_auth c join utilisateurs u on u.id = c.utilisateur_id
+             where u.email = ${email} order by c.fournisseur`,
+  );
+}
+
+describe('google', () => {
+  it('google : création depuis Créer un compte', async () => {
+    const profil = profilGoogle('creation');
+    await avecGoogle(profil, async ({ parcours }) => {
+      const retour = await parcours(departGoogle(CREATION));
+      expect(retour.status).toBe(302);
+      expect(erreurDuRetour(retour)).toBeNull();
+      expect(new URL(retour.headers.get('location') ?? '', ORIGINE).pathname).toBe('/studio/');
+      const cookies = setCookies(retour);
+      expect(cookies.get(COOKIE_SESSION)).toMatch(/SameSite=Strict/i);
+      expect(cookies.get('facturx_connecte')).toMatch(/^facturx_connecte=1/);
+      const [u] = await systeme(
+        sql,
+        (q) => q`select email_verifie, cgu_version, langue, nom, image
+                 from utilisateurs where email = ${profil.email}`,
+      );
+      // `nom` est `not null default ''` (migration 0001) : vide, comme à l'inscription par courriel.
+      expect(u).toEqual({
+        email_verifie: true,
+        cgu_version: '2026-12',
+        langue: 'en',
+        nom: '',
+        image: null,
+      });
+      expect(await comptesAuth(profil.email)).toEqual([
+        {
+          fournisseur: 'google',
+          compte_id: profil.id,
+          mot_de_passe: null,
+          jeton_acces: null,
+          jeton_rafraichissement: null,
+          jeton_id: null,
+          portee: null,
+        },
+      ]);
+      expect(await nombreDeCourriels(profil.email)).toBe(0);
+    });
+  });
+
+  it('google : une nouvelle connexion ne garde toujours aucun jeton', async () => {
+    const profil = profilGoogle('reconnexion');
+    await avecGoogle(profil, async ({ parcours }) => {
+      expect(erreurDuRetour(await parcours(departGoogle(CREATION)))).toBeNull();
+      const retour = await parcours(departGoogle());
+      expect(retour.status).toBe(302);
+      expect(erreurDuRetour(retour)).toBeNull();
+      expect(setCookies(retour).has(COOKIE_SESSION)).toBe(true);
+      const [compte] = await comptesAuth(profil.email);
+      expect(compte?.jeton_acces).toBeNull();
+      expect(compte?.jeton_id).toBeNull();
+      expect(compte?.portee).toBeNull();
+    });
+  });
+
+  it('google : sans requestSignUp, adresse inconnue → AUCUN_COMPTE, aucun compte créé', async () => {
+    const profil = profilGoogle('inconnue');
+    await avecGoogle(profil, async ({ parcours }) => {
+      const retour = await parcours(departGoogle({ additionalData: { langue: 'fr' } }));
+      expect(retour.status).toBe(302);
+      // Better Auth rend `signup_disabled` ; la relais (tâche 4) le montre sous `AUCUN_COMPTE`.
+      expect(erreurDuRetour(retour)).toBe('signup_disabled');
+      expect(new URL(retour.headers.get('location') ?? '', ORIGINE).pathname).toBe('/studio/');
+      expect(setCookies(retour).has(COOKIE_SESSION)).toBe(false);
+      expect(await utilisateur(profil.email)).toBeUndefined();
+    });
+  });
+
+  it('google : un compte confirmé existant se rattache depuis Se connecter', async () => {
+    const profil = profilGoogle('rattache');
+    const ip = nouvelleIp();
+    await compteConnecte(profil.email, ip, 'motdepasse-rattache');
+    await avecGoogle(profil, async ({ parcours }) => {
+      const retour = await parcours(departGoogle());
+      expect(retour.status).toBe(302);
+      expect(erreurDuRetour(retour)).toBeNull();
+      expect(setCookies(retour).has(COOKIE_SESSION)).toBe(true);
+    });
+    const comptes = await comptesAuth(profil.email);
+    expect(comptes.map((c) => c.fournisseur)).toEqual(['credential', 'google']);
+    expect(comptes[1]?.jeton_acces).toBeNull();
+    expect((await connecter(profil.email, 'motdepasse-rattache', ip)).status).toBe(200);
+  });
+
+  it('google : un compte jamais confirmé perd son mot de passe au rattachement', async () => {
+    const profil = profilGoogle('anticipe');
+    const ip = nouvelleIp();
+    // Quelqu'un a créé le compte avec l'adresse de la victime et un mot de passe à lui.
+    expect((await inscrire(profil.email, ip, 'motdepasse-pirate')).status).toBe(200);
+    const avant = await utilisateur(profil.email);
+    expect(avant?.email_verifie).toBe(false);
+    // Une session qu'il aurait gardée (un compte non confirmé n'en ouvre pas, mais rien n'en reste).
+    await systeme(
+      sql,
+      (q) => q`insert into sessions (utilisateur_id, jeton, expire_le)
+               values (${avant?.id}, ${randomUUID()}, now() + interval '1 day')`,
+    );
+    await avecGoogle(profil, async ({ parcours }) => {
+      const retour = await parcours(departGoogle());
+      expect(retour.status).toBe(302);
+      expect(erreurDuRetour(retour)).toBeNull();
+      expect(setCookies(retour).has(COOKIE_SESSION)).toBe(true);
+    });
+    expect((await comptesAuth(profil.email)).map((c) => c.fournisseur)).toEqual(['google']);
+    expect((await utilisateur(profil.email))?.email_verifie).toBe(true);
+    // Seule reste la session ouverte par Google.
+    const sessions = await systeme(
+      sql,
+      (q) => q`select count(*)::int as n from sessions where utilisateur_id = ${avant?.id}`,
+    );
+    expect(sessions[0]?.n).toBe(1);
+    expect((await connecter(profil.email, 'motdepasse-pirate', ip)).status).toBe(401);
+  });
+
+  it('google : CGU absentes ou mal formées → CGU_ABSENTES au départ', async () => {
+    await avecGoogle(profilGoogle('cgu'), async ({ depart }) => {
+      for (const additionalData of [undefined, {}, { cgu_version: '2026-1' }, { cgu_version: 7 }]) {
+        const rep = await depart(departGoogle({ requestSignUp: true, additionalData }));
+        expect(rep.status).toBe(400);
+        expect(((await rep.json()) as { code: string }).code).toBe('CGU_ABSENTES');
+      }
+    });
+  });
+
+  it('google : langue autre que fr ou en → LANGUE au départ', async () => {
+    await avecGoogle(profilGoogle('langue'), async ({ depart }) => {
+      for (const corps of [
+        { requestSignUp: true, additionalData: { cgu_version: '2026-12', langue: 'de' } },
+        { additionalData: { langue: null } },
+      ]) {
+        const rep = await depart(departGoogle(corps));
+        expect(rep.status).toBe(400);
+        expect(((await rep.json()) as { code: string }).code).toBe('LANGUE');
+      }
+    });
+  });
+
+  it('google : sign-in/social avec idToken → 400', async () => {
+    await avecGoogle(profilGoogle('jeton'), async ({ depart }) => {
+      const rep = await depart(departGoogle({ ...CREATION, idToken: { token: 'x.y.z' } }));
+      expect(rep.status).toBe(400);
+      expect(((await rep.json()) as { code: string }).code).toBe('JETON_ID_REFUSE');
+    });
+  });
+
+  it('google : inscriptions fermées → INSCRIPTIONS_FERMEES pour une création, connexion d’un compte existant acceptée', async () => {
+    const nouveau = profilGoogle('fermees');
+    await avecGoogle(
+      nouveau,
+      async ({ parcours }) => {
+        const retour = await parcours(departGoogle(CREATION));
+        expect(erreurDuRetour(retour)).toBe('INSCRIPTIONS_FERMEES');
+        expect(setCookies(retour).has(COOKIE_SESSION)).toBe(false);
+      },
+      { inscriptions: false },
+    );
+    expect(await utilisateur(nouveau.email)).toBeUndefined();
+    const existant = profilGoogle('fermees-existant');
+    await creerUtilisateur(sql, existant.email);
+    await avecGoogle(
+      existant,
+      async ({ parcours }) => {
+        const retour = await parcours(departGoogle());
+        expect(erreurDuRetour(retour)).toBeNull();
+        expect(setCookies(retour).has(COOKIE_SESSION)).toBe(true);
+      },
+      { inscriptions: false },
+    );
+  });
+
+  it('google : adresse non vérifiée par Google → ADRESSE_NON_VERIFIEE, rien de créé', async () => {
+    const profil = profilGoogle('non-verifiee', false);
+    await avecGoogle(profil, async ({ parcours }) => {
+      const retour = await parcours(departGoogle(CREATION));
+      expect(erreurDuRetour(retour)).toBe('ADRESSE_NON_VERIFIEE');
+      expect(setCookies(retour).has(COOKIE_SESSION)).toBe(false);
+    });
+    expect(await utilisateur(profil.email)).toBeUndefined();
+    expect(await nombreDeCourriels(profil.email)).toBe(0);
+    // Ni rattachement : un compte existant à cette adresse ne reçoit pas ce Google.
+    const ip = nouvelleIp();
+    expect((await inscrire(profil.email, ip, 'motdepasse-garde')).status).toBe(200);
+    await avecGoogle(profil, async ({ parcours }) => {
+      expect(erreurDuRetour(await parcours(departGoogle()))).toBe('ADRESSE_NON_VERIFIEE');
+    });
+    expect((await comptesAuth(profil.email)).map((c) => c.fournisseur)).toEqual(['credential']);
+  });
+
+  it('google : la réponse de retour ne porte pas le jeton de session dans son corps', async () => {
+    const profil = profilGoogle('corps');
+    await avecGoogle(profil, async ({ parcours }) => {
+      const retour = await parcours(departGoogle(CREATION));
+      const cookie = setCookies(retour).get(COOKIE_SESSION) ?? '';
+      const jeton = decodeURIComponent(cookie.split(';')[0]?.split('=').slice(1).join('=') ?? '');
+      const brut = jeton.split('.')[0] ?? '';
+      expect(brut.length).toBeGreaterThan(10);
+      const corps = await retour.text();
+      expect(corps).not.toContain(brut);
+      expect(retour.headers.get('location') ?? '').not.toContain(brut);
+    });
+  });
+});
