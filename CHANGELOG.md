@@ -11,6 +11,11 @@ Toutes les évolutions notables de `facturx-sdk`. Format inspiré de [Keep a Cha
 
 - **Inscription renforcée et connexion avec Google** (D86) : le dialogue du Studio gagne la confirmation du mot de passe, un œil, une jauge, des erreurs par champ et « Continuer avec Google » (redirection OAuth ; seuls l'adresse et l'identifiant sont gardés). Mots de passe de 10 caractères au moins à l'inscription, à la réinitialisation et au changement, refus des mots de passe de fuites connues (Have I Been Pwned, par préfixe d'empreinte, sans bloquer en cas de panne) et champ leurre contre les robots. Google reste inactif sans `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`. Mise en service : `docs/compte.md` (8sexies).
 
+### Modifié (Studio)
+- **Studio** : un vendeur sans adresse électronique voit l'anomalie BR-FR-13 sur le champ « Adresse électronique » du vendeur, où « Utiliser le SIREN » la remplit (SIREN, schéma `0225`). Rien n'est rempli à sa place : l'adresse reste un choix visible. L'API `/v1`, elle, prend le SIREN par défaut (règle R9).
+
+## [1.11.0] — 2026-12-29
+
 ### Sécurité
 - **Plus de bombe de décompression à la lecture d'un PDF.** pdf-lib décompresse un flux en entier avant qu'on en voie la taille, et un seul bloc deflate peut gonfler plus de mille fois : une pièce `factur-x.xml`, un XMP ou un flux d'objets de quelques Ko pouvaient épuiser la mémoire avant tout contrôle. La décompression s'arrête désormais à la limite, avec l'erreur `TOO_LARGE` :
   - `extractFacturX` et `extractInvoice` : la pièce Factur-X et le XMP à `xmlBytes` ;
@@ -24,7 +29,6 @@ Toutes les évolutions notables de `facturx-sdk`. Format inspiré de [Keep a Cha
 ### Modifié
 - **Le site a son domaine, `facturxsdk.com`** (D83) : la page d'accueil du paquet (`homepage`), le README et le lien du verdict de la CLI y mènent. L'ancienne adresse, `facturx.ibird.dev`, redirige vers la même page.
 - **BR-FR-13 : l'adresse électronique du vendeur (BT-34) est exigée sur toute facture** d'un vendeur établi en France, et plus seulement en autofacturation `B2B`. Le schematron BR-FR v1.4.0.04 l'exige sans condition : ni l'acheteur particulier, ni un traitement `B2C`, `OUTOFSCOPE` ou `ARCHIVEONLY` n'y font exception. Le SDK acceptait une facture sans BT-34 que la plateforme refuse. Le code et le chemin ne changent pas (`BR-FR-13 @ seller.electronicAddress`). Pour s'y conformer : `seller.electronicAddress = electronicAddress0225(siren)`. Les cas sont confrontés au schematron officiel (`test/fixtures/french-v14.ts`). Nouvelle exigence pouvant refuser une facture acceptée jusque-là : version mineure (1.11.0).
-- **Studio** : un vendeur sans adresse électronique voit l'anomalie BR-FR-13 sur le champ « Adresse électronique » du vendeur, où « Utiliser le SIREN » la remplit (SIREN, schéma `0225`). Rien n'est rempli à sa place : l'adresse reste un choix visible. L'API `/v1`, elle, prend le SIREN par défaut (règle R9).
 
 ## [1.10.0] — 2026-10-15
 
@@ -293,6 +297,7 @@ Première version publiée : la boucle complète émission → réception pour l
 ### Documentation
 - Guide de la réforme (`docs/reforme.md`), journal des décisions (`docs/decisions.md`), trois exemples exécutés en CI (émission Node, réception Node, handler HTTP Web standard).
 
+[1.11.0]: https://github.com/Geekles007/facturx/releases/tag/v1.11.0
 [1.10.0]: https://github.com/Geekles007/facturx/releases/tag/v1.10.0
 [1.9.0]: https://github.com/Geekles007/facturx/releases/tag/v1.9.0
 [1.8.0]: https://github.com/Geekles007/facturx/releases/tag/v1.8.0
