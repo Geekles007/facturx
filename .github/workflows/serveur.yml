@@ -17,7 +17,7 @@ permissions:
 
 # veraPDF, épinglé comme dans ci.yml (voir le commentaire qui l'y accompagne).
 env:
-  VERAPDF_IMAGE: ghcr.io/verapdf/cli:v1.31.258
+  VERAPDF_IMAGE: ghcr.io/verapdf/cli:v1.31.273
 
 jobs:
   serveur:

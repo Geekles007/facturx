@@ -6,12 +6,12 @@ on:
   pull_request:
 
 # veraPDF, épinglé : la version que CI tire, et non `latest`, qui changerait sous les tests. Le shim
-# scripts/verapdf lit VERAPDF_IMAGE. v1.31.258 est le `latest` du 14 décembre 2026 (même empreinte,
-# sha256:01c91e29…). Le registre ne garde que ses dernières versions (cinq ce jour-là, de v1.31.254 à
-# v1.31.258 ; v1.31.217, épinglée le 7 novembre, n'y était plus) : quand `docker pull` ne trouve
+# scripts/verapdf lit VERAPDF_IMAGE. v1.31.273 est le `latest` du 29 décembre 2026 (même empreinte,
+# sha256:5293b735…). Le registre ne garde que ses dernières versions (quatre ce jour-là, de v1.31.270 à
+# v1.31.273 ; v1.31.258, épinglée le 14 décembre, n'y était plus) : quand `docker pull` ne trouve
 # plus celle-ci, la remonter à une version publiée, ici, dans serveur.yml et dans release.yml.
 env:
-  VERAPDF_IMAGE: ghcr.io/verapdf/cli:v1.31.258
+  VERAPDF_IMAGE: ghcr.io/verapdf/cli:v1.31.273
 
 jobs:
   ci:

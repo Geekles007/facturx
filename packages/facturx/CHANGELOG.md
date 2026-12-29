@@ -2,6 +2,34 @@
 
 Toutes les évolutions notables de `facturx-sdk`. Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; versions selon [SemVer](https://semver.org/lang/fr/). Depuis 1.0.0, une rupture d'API n'arrive que dans une version majeure ; une nouvelle règle de validation est une version mineure.
 
+## [Non publié]
+
+### Ajouté (serveur et documentation)
+- **L'API publique `/v1`**, par clé, sur `api.facturxsdk.com` : `POST /v1/factures` (modes live et test), lecture des factures, `GET /v1/compte`, `POST /v1/validations`, schéma OpenAPI et documentation. Les clés se créent et se révoquent dans la rubrique « API » du Studio. Le routage Traefik et la mise en service sont décrits dans `docs/compte.md` (8bis) ; les décisions, dans la note du 15 décembre 2026 de la spec.
+
+- **Un back-office en lecture seule** (D85) : `GET /serveur/operateur`, une page pour téléphone réservée aux comptes listés dans `FACTURX_OPERATEURS` (comptes, factures, validations, alertes de suppression et dernières activités ; ni adresses, ni contenu de facture), et 404 pour tous les autres. Inactive tant que la variable est vide. Mise en service : `docs/compte.md` (8quinquies).
+
+- **Inscription renforcée et connexion avec Google** (D86) : le dialogue du Studio gagne la confirmation du mot de passe, un œil, une jauge, des erreurs par champ et « Continuer avec Google » (redirection OAuth ; seuls l'adresse et l'identifiant sont gardés). Mots de passe de 10 caractères au moins à l'inscription, à la réinitialisation et au changement, refus des mots de passe de fuites connues (Have I Been Pwned, par préfixe d'empreinte, sans bloquer en cas de panne) et champ leurre contre les robots. Google reste inactif sans `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`. Mise en service : `docs/compte.md` (8sexies).
+
+### Modifié (Studio)
+- **Studio** : un vendeur sans adresse électronique voit l'anomalie BR-FR-13 sur le champ « Adresse électronique » du vendeur, où « Utiliser le SIREN » la remplit (SIREN, schéma `0225`). Rien n'est rempli à sa place : l'adresse reste un choix visible. L'API `/v1`, elle, prend le SIREN par défaut (règle R9).
+
+## [1.11.0] — 2026-12-29
+
+### Sécurité
+- **Plus de bombe de décompression à la lecture d'un PDF.** pdf-lib décompresse un flux en entier avant qu'on en voie la taille, et un seul bloc deflate peut gonfler plus de mille fois : une pièce `factur-x.xml`, un XMP ou un flux d'objets de quelques Ko pouvaient épuiser la mémoire avant tout contrôle. La décompression s'arrête désormais à la limite, avec l'erreur `TOO_LARGE` :
+  - `extractFacturX` et `extractInvoice` : la pièce Factur-X et le XMP à `xmlBytes` ;
+  - `loadPdf` (et tout ce qui charge un PDF) : chaque flux décompressé au chargement à `pdfBytes`.
+
+  Le décodage lui-même ne change pas : un PDF que le SDK lisait se lit de même, tant qu'il reste sous ces limites. La mémoire d'une lecture reste bornée à deux fois la limite.
+
+### Ajouté
+- `readXmp(doc, maxBytes?)` prend une limite de taille décompressée (défaut : `xmlBytes`, 64 Mio) et lève `TOO_LARGE` au-delà.
+
+### Modifié
+- **Le site a son domaine, `facturxsdk.com`** (D83) : la page d'accueil du paquet (`homepage`), le README et le lien du verdict de la CLI y mènent. L'ancienne adresse, `facturx.ibird.dev`, redirige vers la même page.
+- **BR-FR-13 : l'adresse électronique du vendeur (BT-34) est exigée sur toute facture** d'un vendeur établi en France, et plus seulement en autofacturation `B2B`. Le schematron BR-FR v1.4.0.04 l'exige sans condition : ni l'acheteur particulier, ni un traitement `B2C`, `OUTOFSCOPE` ou `ARCHIVEONLY` n'y font exception. Le SDK acceptait une facture sans BT-34 que la plateforme refuse. Le code et le chemin ne changent pas (`BR-FR-13 @ seller.electronicAddress`). Pour s'y conformer : `seller.electronicAddress = electronicAddress0225(siren)`. Les cas sont confrontés au schematron officiel (`test/fixtures/french-v14.ts`). Nouvelle exigence pouvant refuser une facture acceptée jusque-là : version mineure (1.11.0).
+
 ## [1.10.0] — 2026-10-15
 
 ### Ajouté
@@ -269,6 +297,7 @@ Première version publiée : la boucle complète émission → réception pour l
 ### Documentation
 - Guide de la réforme (`docs/reforme.md`), journal des décisions (`docs/decisions.md`), trois exemples exécutés en CI (émission Node, réception Node, handler HTTP Web standard).
 
+[1.11.0]: https://github.com/Geekles007/facturx/releases/tag/v1.11.0
 [1.10.0]: https://github.com/Geekles007/facturx/releases/tag/v1.10.0
 [1.9.0]: https://github.com/Geekles007/facturx/releases/tag/v1.9.0
 [1.8.0]: https://github.com/Geekles007/facturx/releases/tag/v1.8.0
