@@ -1212,13 +1212,21 @@ async function numerotationDe(entrepriseId: string) {
   return ligne;
 }
 
+/**
+ * Place la numérotation du compte en 2026, l'année des factures d'essai : un compte neuf prend
+ * l'année en cours, et les rangs d'une autre année n'avancent pas une suite remise à zéro chaque année.
+ */
+async function numerotationEn2026(entrepriseId: string): Promise<void> {
+  await requete('update numerotation set annee = 2026 where entreprise_id = $1', [entrepriseId]);
+}
+
 describe.skipIf(sansServeur)('importer pour de vrai, contre le serveur', () => {
   test('trois factures dont un avoir : importées, l’avoir rattaché, la numérotation reprise', async () => {
     const { serveur, entrepriseId } = await compteDeTest();
+    await numerotationEn2026(entrepriseId);
     session.serveur = serveur satisfies Serveur;
     store.set((s) => ({ ui: { ...s.ui, compte: compteUi(entrepriseId) } }));
     const p = persistenceCompte(serveur, entrepriseId);
-    const anneeAvant = (await numerotationDe(entrepriseId)).annee;
     const dump = await sauvegardeReelle();
 
     const rapport = await importerLocal(dump, p, importerSurServeur);
@@ -1240,7 +1248,7 @@ describe.skipIf(sansServeur)('importer pour de vrai, contre le serveur', () => {
       gabarit: 'F-{AAAA}-{NNNN}',
       prochain: 3,
       annuelle: true,
-      annee: anneeAvant,
+      annee: 2026,
     });
     // L'entreprise, les clients, le catalogue et le logo.
     expect((await p.get<{ seller: { name: string } }>('company'))?.seller.name).toBe(
@@ -1273,6 +1281,7 @@ describe.skipIf(sansServeur)('importer pour de vrai, contre le serveur', () => {
 
   test('ce navigateur : le brouillon local devient un brouillon du compte, sans écraser l’existant', async () => {
     const { serveur, entrepriseId } = await compteDeTest();
+    await numerotationEn2026(entrepriseId);
     session.serveur = serveur satisfies Serveur;
     // Ce que le Studio sans compte a laissé dans ce navigateur.
     const dump = await sauvegardeReelle();
