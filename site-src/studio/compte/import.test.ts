@@ -1215,9 +1215,16 @@ async function numerotationDe(entrepriseId: string) {
 /**
  * Place la numérotation du compte en 2026, l'année des factures d'essai : un compte neuf prend
  * l'année en cours, et les rangs d'une autre année n'avancent pas une suite remise à zéro chaque année.
+ * La base ne laisse changer l'année que sous le drapeau de l'émission, posé dans la même requête.
  */
 async function numerotationEn2026(entrepriseId: string): Promise<void> {
-  await requete('update numerotation set annee = 2026 where entreprise_id = $1', [entrepriseId]);
+  const lignes = await requete(
+    `with emission as materialized (select set_config('facturx.emission', 'on', true))
+     update numerotation set annee = 2026 from emission
+     where entreprise_id = $1 returning annee`,
+    [entrepriseId],
+  );
+  expect(lignes).toEqual([{ annee: 2026 }]);
 }
 
 describe.skipIf(sansServeur)('importer pour de vrai, contre le serveur', () => {
