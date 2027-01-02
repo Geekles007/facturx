@@ -27,5 +27,6 @@ Sur npmjs.com → paquet `facturx-sdk` → *Settings* → *Trusted Publisher* �
 
 - **Comparer avec les claims réels** : lancer le workflow `OIDC debug` (*Actions → OIDC debug → Run workflow*) — il imprime `repository`, `workflow_ref`, `environment` tels que GitHub les signe, à reporter à l'identique dans npm.
 - **`npm publish` renvoie E404** : chez npm, c'est « non autorisé » — trusted publisher absent, propriétaire/dépôt/nom de workflow qui ne correspondent pas exactement, ou case « Allow npm publish » non cochée. Les lignes `npm verbose oidc …` du log donnent la raison de l'échec d'échange.
+- **veraPDF introuvable (`docker pull`)** : la CI tire notre copie, `ghcr.io/geekles007/verapdf-cli`, puis à défaut l'image officielle, qui ne garde que ses dernières versions. Vérifier que le paquet est public ; s'il n'existe pas, lancer le workflow *Copie de veraPDF*. Pour changer de version : `VERSION` et `EMPREINTE` dans `scripts/verapdf-image.sh`.
 - **Garde-fou en échec** : corriger, supprimer le tag (`git tag -d vX.Y.Z && git push origin :vX.Y.Z`), recommencer à l'étape 3.
 - **Publication manuelle de secours** : `cd packages/facturx && npm publish --access public` (OTP demandé), puis `gh release create vX.Y.Z --notes-file <(node scripts/release-notes.mjs vX.Y.Z)`.
