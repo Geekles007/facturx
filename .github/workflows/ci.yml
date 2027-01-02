@@ -5,14 +5,6 @@ on:
     branches: [main]
   pull_request:
 
-# veraPDF, épinglé : la version que CI tire, et non `latest`, qui changerait sous les tests. Le shim
-# scripts/verapdf lit VERAPDF_IMAGE. v1.31.273 est le `latest` du 29 décembre 2026 (même empreinte,
-# sha256:5293b735…). Le registre ne garde que ses dernières versions (quatre ce jour-là, de v1.31.270 à
-# v1.31.273 ; v1.31.258, épinglée le 14 décembre, n'y était plus) : quand `docker pull` ne trouve
-# plus celle-ci, la remonter à une version publiée, ici, dans serveur.yml et dans release.yml.
-env:
-  VERAPDF_IMAGE: ghcr.io/verapdf/cli:v1.31.273
-
 jobs:
   ci:
     runs-on: ubuntu-latest
@@ -46,9 +38,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libxml2-utils >/dev/null
       - name: veraPDF (shim Docker) dans le PATH
-        run: |
-          docker pull --quiet "$VERAPDF_IMAGE"
-          echo "$GITHUB_WORKSPACE/scripts" >> "$GITHUB_PATH"
+        run: scripts/verapdf-image.sh tirer
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
@@ -79,9 +69,7 @@ jobs:
           version: 3.0.0
       - uses: denoland/setup-deno@v2
       - name: veraPDF (shim Docker) dans le PATH
-        run: |
-          docker pull --quiet "$VERAPDF_IMAGE"
-          echo "$GITHUB_WORKSPACE/scripts" >> "$GITHUB_PATH"
+        run: scripts/verapdf-image.sh tirer
       # Avant la pile : `supabase start` lit les fonctions, dont les modules partagés que
       # `compte:preparer` copie dans supabase/functions/_vendor/ (ignoré par git).
       - name: SDK, Studio et modules partagés des fonctions

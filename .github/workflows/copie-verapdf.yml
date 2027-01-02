@@ -1,0 +1,61 @@
+name: Copie de veraPDF
+
+# Garde dans les paquets GitHub du dépôt une copie de l'image veraPDF épinglée, que le registre
+# officiel supprime au bout de quelques semaines (voir scripts/verapdf-image.sh).
+# Sur `main`, la copie est publiée. Sur une pull request, elle est seulement essayée, dans un
+# registre jetable : rien n'est publié.
+#
+# À la première copie, le paquet est privé. Le rendre public, une fois : page du paquet, Package
+# settings, Change visibility. Tant qu'il est privé, la CI se rabat sur l'image officielle.
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/verapdf-image.sh
+      - .github/workflows/copie-verapdf.yml
+  pull_request:
+    paths:
+      - scripts/verapdf-image.sh
+      - .github/workflows/copie-verapdf.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  essai:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    services:
+      registre:
+        image: registry:2
+        ports: ['5000:5000']
+    env:
+      VERAPDF_COPIE: localhost:5000/verapdf-cli
+    steps:
+      - uses: actions/checkout@v7
+      - name: Copier, puis recopier (sans effet la seconde fois)
+        run: |
+          scripts/verapdf-image.sh copier
+          scripts/verapdf-image.sh copier | grep 'existe déjà'
+      - name: Tirer la copie
+        run: scripts/verapdf-image.sh tirer
+      - name: La copie fonctionne
+        run: |
+          case "$VERAPDF_IMAGE" in "$VERAPDF_COPIE"@*) ;; *) echo "pas la copie : $VERAPDF_IMAGE"; exit 1 ;; esac
+          verapdf --version
+
+  copie:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Connexion au registre de GitHub
+        env:
+          JETON: ${{ github.token }}
+        run: echo "$JETON" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Copier
+        run: scripts/verapdf-image.sh copier

@@ -15,10 +15,6 @@ on:
 permissions:
   contents: read
 
-# veraPDF, épinglé comme dans ci.yml (voir le commentaire qui l'y accompagne).
-env:
-  VERAPDF_IMAGE: ghcr.io/verapdf/cli:v1.31.273
-
 jobs:
   serveur:
     runs-on: ubuntu-latest
@@ -31,9 +27,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: veraPDF (shim Docker) dans le PATH
-        run: |
-          docker pull --quiet "$VERAPDF_IMAGE"
-          echo "$GITHUB_WORKSPACE/scripts" >> "$GITHUB_PATH"
+        run: scripts/verapdf-image.sh tirer
       - name: Pile Compose (Postgres 17 et pgTAP, MinIO, Mailpit)
         run: docker compose up -d --wait --quiet-pull
       # Le serveur et le Studio embarquent le SDK depuis son dist/.
